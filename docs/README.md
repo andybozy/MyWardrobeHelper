@@ -312,7 +312,7 @@ It is a native SwiftUI application that talks to the backend API over the local 
 - show backend runtime info
 - list items
 - open item detail
-- create a basic item
+- create richer item records
 - analyze a selected photo during item creation and prefill fields
 - upload images and videos
 - resolve physical tags manually
@@ -373,6 +373,7 @@ Default runtime storage:
     items/
   backups/
   exports/
+  codex/
 ```
 
 ### What lives where
@@ -385,6 +386,8 @@ Default runtime storage:
   Timestamped SQLite copies
 - `exports/`
   Structured JSON exports
+- `codex/`
+  Backend-managed scratch workspace for local photo-analysis runs
 
 ### Backup and recovery notes
 

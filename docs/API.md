@@ -254,8 +254,13 @@ Response: `200 OK`
     "color_secondary": null,
     "material": "Wool",
     "season": "Winter",
+    "usage_contexts": ["winter"],
     "formality": "Smart Casual",
     "status": null,
+    "condition_level": "good",
+    "condition_issues": ["minor pilling"],
+    "fit_notes": "Relaxed overcoat fit.",
+    "alteration_notes": null,
     "notes": "Long wool overcoat.",
     "summary": "The image appears to show a camel wool coat.",
     "warnings": []
@@ -280,7 +285,7 @@ Request:
 
 ```json
 {
-  "content": "```json\n{\n  \"format\": \"MWH_ITEM_SUGGESTION_V1\",\n  \"suggestion\": {\n    \"name\": \"White Linen Shirt\",\n    \"category\": \"Tops\",\n    \"subcategory\": null,\n    \"brand\": null,\n    \"size\": null,\n    \"color_primary\": \"White\",\n    \"color_secondary\": null,\n    \"material\": \"Linen\",\n    \"season\": \"Summer\",\n    \"formality\": null,\n    \"status\": null,\n    \"notes\": \"Breathable long-sleeve shirt.\",\n    \"summary\": \"The image appears to show a white linen shirt.\",\n    \"warnings\": []\n  }\n}\n```"
+  "content": "```json\n{\n  \"format\": \"MWH_ITEM_SUGGESTION_V1\",\n  \"suggestion\": {\n    \"name\": \"White Linen Shirt\",\n    \"category\": \"Tops\",\n    \"subcategory\": null,\n    \"brand\": null,\n    \"size\": null,\n    \"color_primary\": \"White\",\n    \"color_secondary\": null,\n    \"material\": \"Linen\",\n    \"season\": \"Summer\",\n    \"usage_contexts\": [\"summer\", \"resort\"],\n    \"formality\": null,\n    \"status\": null,\n    \"condition_level\": \"good\",\n    \"condition_issues\": [],\n    \"fit_notes\": \"Light relaxed fit.\",\n    \"alteration_notes\": null,\n    \"notes\": \"Breathable long-sleeve shirt.\",\n    \"summary\": \"The image appears to show a white linen shirt.\",\n    \"warnings\": []\n  }\n}\n```"
 }
 ```
 
@@ -298,8 +303,13 @@ Response: `200 OK`
     "color_secondary": null,
     "material": "Linen",
     "season": "Summer",
+    "usage_contexts": ["summer", "resort"],
     "formality": null,
     "status": null,
+    "condition_level": "good",
+    "condition_issues": [],
+    "fit_notes": "Light relaxed fit.",
+    "alteration_notes": null,
     "notes": "Breathable long-sleeve shirt.",
     "summary": "The image appears to show a white linen shirt.",
     "warnings": []

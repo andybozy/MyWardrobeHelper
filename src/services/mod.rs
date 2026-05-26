@@ -692,7 +692,9 @@ fn normalize_usage_contexts(
         .map(|value| value.to_lowercase())
         .collect::<Vec<_>>();
 
-    if normalized.is_empty() && let Some(season) = normalize_optional(legacy_season) {
+    if normalized.is_empty()
+        && let Some(season) = normalize_optional(legacy_season)
+    {
         normalized.push(season.to_lowercase());
     }
 
@@ -1717,8 +1719,13 @@ mod tests {
                     "color_secondary":"White",
                     "material":"Cotton",
                     "season":"Spring",
+                    "usage_contexts":["spring","business-casual"],
                     "formality":"Smart Casual",
                     "status":null,
+                    "condition_level":"good",
+                    "condition_issues":["slight wrinkling"],
+                    "fit_notes":"Classic regular fit.",
+                    "alteration_notes":null,
                     "notes":"Looks like a striped oxford shirt.",
                     "summary":"The photo appears to show a blue striped button-down shirt.",
                     "warnings":["Brand is not visible."]
@@ -1765,8 +1772,13 @@ mod tests {
     "color_secondary": null,
     "material": " Cotton ",
     "season": " Autumn ",
+    "usage_contexts": [" Autumn ", " weekend "],
     "formality": null,
     "status": null,
+    "condition_level": " good ",
+    "condition_issues": [" Fading at collar ", ""],
+    "fit_notes": " Boxy fit. ",
+    "alteration_notes": null,
     "notes": " Layering piece. ",
     "summary": "  The image appears to show a navy overshirt. ",
     "warnings": [" Brand label is hidden. ", ""]
@@ -1781,6 +1793,10 @@ mod tests {
         assert_eq!(suggestion.brand, None);
         assert_eq!(suggestion.color_primary.as_deref(), Some("Navy"));
         assert_eq!(suggestion.material.as_deref(), Some("Cotton"));
+        assert_eq!(suggestion.usage_contexts, vec!["Autumn", "weekend"]);
+        assert_eq!(suggestion.condition_level.as_deref(), Some("good"));
+        assert_eq!(suggestion.condition_issues, vec!["Fading at collar"]);
+        assert_eq!(suggestion.fit_notes.as_deref(), Some("Boxy fit."));
         assert_eq!(
             suggestion.summary,
             "The image appears to show a navy overshirt."
@@ -1807,8 +1823,13 @@ mod tests {
     "color_secondary": null,
     "material": "Leather",
     "season": null,
+    "usage_contexts": [],
     "formality": null,
     "status": null,
+    "condition_level": null,
+    "condition_issues": [],
+    "fit_notes": null,
+    "alteration_notes": null,
     "notes": null,
     "summary": "The image appears to show a brown leather belt.",
     "warnings": []

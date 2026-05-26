@@ -1823,8 +1823,13 @@ mod tests {
                         "color_secondary":null,
                         "material":"Wool",
                         "season":"Winter",
+                        "usage_contexts":["winter","formal"],
                         "formality":"Smart Casual",
                         "status":null,
+                        "condition_level":"good",
+                        "condition_issues":["minor creasing"],
+                        "fit_notes":"Long overcoat silhouette.",
+                        "alteration_notes":null,
                         "notes":"Long wool overcoat.",
                         "summary":"The image appears to show a camel wool coat.",
                         "warnings":[]
@@ -1856,6 +1861,7 @@ mod tests {
         let body = to_json(response.into_body()).await;
         assert_eq!(body["suggestion"]["name"], "Camel Wool Coat");
         assert_eq!(body["suggestion"]["category"], "Outerwear");
+        assert_eq!(body["suggestion"]["usage_contexts"][0], "winter");
         assert_eq!(
             body["suggestion"]["summary"],
             "The image appears to show a camel wool coat."
@@ -1901,7 +1907,7 @@ mod tests {
                     .header("content-type", "application/json")
                     .body(Body::from(
                         json!({
-                            "content": "```json\n{\n  \"format\": \"MWH_ITEM_SUGGESTION_V1\",\n  \"suggestion\": {\n    \"name\": \"  Linen Shirt  \",\n    \"category\": \" Tops \",\n    \"subcategory\": null,\n    \"brand\": null,\n    \"size\": null,\n    \"color_primary\": \" White \",\n    \"color_secondary\": null,\n    \"material\": \" Linen \",\n    \"season\": \" Summer \",\n    \"formality\": null,\n    \"status\": null,\n    \"notes\": \" Breathable layer. \",\n    \"summary\": \"  The image appears to show a white linen shirt. \",\n    \"warnings\": [\" Collar is partly folded. \"]\n  }\n}\n```"
+                            "content": "```json\n{\n  \"format\": \"MWH_ITEM_SUGGESTION_V1\",\n  \"suggestion\": {\n    \"name\": \"  Linen Shirt  \",\n    \"category\": \" Tops \",\n    \"subcategory\": null,\n    \"brand\": null,\n    \"size\": null,\n    \"color_primary\": \" White \",\n    \"color_secondary\": null,\n    \"material\": \" Linen \",\n    \"season\": \" Summer \",\n    \"usage_contexts\": [\" Summer \", \" resort \"],\n    \"formality\": null,\n    \"status\": null,\n    \"condition_level\": \" good \",\n    \"condition_issues\": [],\n    \"fit_notes\": \" Relaxed warm-weather fit. \",\n    \"alteration_notes\": null,\n    \"notes\": \" Breathable layer. \",\n    \"summary\": \"  The image appears to show a white linen shirt. \",\n    \"warnings\": [\" Collar is partly folded. \"]\n  }\n}\n```"
                         })
                         .to_string(),
                     ))
@@ -1915,6 +1921,7 @@ mod tests {
         assert_eq!(body["suggestion"]["name"], "Linen Shirt");
         assert_eq!(body["suggestion"]["category"], "Tops");
         assert_eq!(body["suggestion"]["color_primary"], "White");
+        assert_eq!(body["suggestion"]["usage_contexts"][0], "Summer");
         assert_eq!(
             body["suggestion"]["summary"],
             "The image appears to show a white linen shirt."

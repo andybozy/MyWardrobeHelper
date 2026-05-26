@@ -418,3 +418,22 @@ Acceptance criteria met:
 Notes:
 - This section stayed documentation- and workflow-focused and did not change runtime behavior.
 - `SEC-026` remains the next cleanup section for broader post-implementation drift across help text and examples.
+
+## SEC-026 - Post-implementation drift cleanup across docs, help text, and examples
+Completed: 2026-05-26
+Summary:
+- Audited the repository for stale wording and outdated examples after the richer item-metadata and operator-workflow sections.
+- Fixed the CLI help text so `run`, `serve`, `export`, and `--lan` describe the current behavior instead of older placeholder wording.
+- Refreshed the public item-suggestion examples and test fixtures so the `MWH_ITEM_SUGGESTION_V1` shape matches the current shared suggestion model with `usage_contexts`, condition fields, and fit/alteration notes.
+- Removed stale “basic item” and placeholder wording across README-level and iOS-facing docs, and refreshed storage-layout summaries to include the managed `codex/` scratch directory.
+Acceptance criteria met:
+- `src/cli.rs` help text no longer describes `export` as a placeholder flow and now explains the current `run`, `serve`, and `--lan` behavior.
+- `docs/API.md` example payloads for `POST /api/v1/items/analyze-photo` and `POST /api/v1/items/import-suggestion` include the current suggestion fields such as `usage_contexts`, `condition_level`, `condition_issues`, `fit_notes`, and `alteration_notes`.
+- The manual `MWH_ITEM_SUGGESTION_V1` examples used in docs and test fixtures were refreshed to match the current shared suggestion model.
+- `README.md`, `docs/README.md`, `docs/IOS.md`, and `ios/README.md` remove stale “basic item” or “placeholder” language where richer item creation and metadata flows already exist.
+- `docs/README.md` storage-layout docs now include the current `codex/` scratch directory.
+- The iOS-facing docs now describe the current create-item flow with richer metadata entry, backend photo analysis, and the manual ChatGPT import path consistently.
+- Repository-level workflow docs distinguish config defaults from command-specific runtime behavior clearly enough to avoid ambiguity.
+- Documentation examples and support text were reviewed against the current Rust domain model, OpenAPI contract, and iOS client models before completion.
+Notes:
+- This section focused on operator truthfulness and example drift, not new runtime functionality.

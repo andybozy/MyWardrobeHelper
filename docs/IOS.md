@@ -17,7 +17,7 @@ The repository contains a native SwiftUI companion app at:
 
 - the app can list items from the backend
 - the app can open an item detail screen backed by `/api/v1/items/:id`
-- the app can create a basic item record through `/api/v1/items`
+- the app can create item records through `/api/v1/items`
 
 `SEC-024` is now in place:
 
@@ -67,7 +67,7 @@ The current app focuses on local-network connection setup:
 - show backend health counts and runtime details after a successful test
 - browse the backend item list
 - open item detail screens
-- create a basic item record from iOS
+- create item records from iOS
 - create a richer item record with lifecycle, condition, care, acquisition, and usage-context metadata
 - select one photo during item creation and let the backend prefill fields
 - copy the reusable manual ChatGPT bootstrap prompt during item creation
@@ -186,5 +186,5 @@ When full Xcode is genuinely unavailable, fall back to:
 
 ## Next steps
 
-- richer item editing on iOS beyond the current basic create flow
+- richer item editing on iOS beyond the current create-only metadata flow
 - real NFC and/or QR scanning integration behind the existing scanner abstraction

@@ -15,21 +15,21 @@ Usage:
   mywardrobehelper [--data-dir PATH] [--host HOST] [--port PORT] [--lan] [command]
 
 Commands:
-  run          Start the local HTTP server, LAN-ready API, and embedded MCP listener.
+  run          Start the full local stack: browser UI, LAN-ready API, and embedded MCP listener.
   init         Create the external data directory layout and run SQLite migrations.
   doctor       Check config resolution, filesystem readiness, and database schema health.
-  serve        Start the local HTTP server for the browser UI.
+  serve        Start the local HTTP server for the browser UI and JSON API.
   backup       Copy the current database file into the backups directory.
-  export       Write a placeholder JSON export into the exports directory.
+  export       Write a structured JSON export into the exports directory.
   mcp serve    Start the embedded MCP server over STDIO.
   mcp connect  Bridge STDIO to the local embedded MCP listener started by `run`.
   help         Show this message.
 
 Flags:
   --data-dir PATH  Override the external data directory.
-  --host HOST      Override the bind host.
-  --port PORT      Override the bind port.
-  --lan            Use 0.0.0.0 as the default bind host when none is provided.
+  --host HOST      Override the bind host for `run`, `serve`, and `mcp connect`.
+  --port PORT      Override the HTTP bind port; the shared MCP TCP listener uses the next port.
+  --lan            With `run` and no explicit host, default to 0.0.0.0 for LAN access.
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

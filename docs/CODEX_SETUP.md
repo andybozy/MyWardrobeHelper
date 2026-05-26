@@ -129,5 +129,6 @@ This keeps the backend as the source of truth for parsing and field normalizatio
 - Create a structured durability snapshot with `cargo run -- export`.
 - Create a SQLite backup with `cargo run -- backup`.
 - Inspect the current command surface with `cargo run -- help`.
+- Inspect backend and MCP runtime behavior with `.data/logs/operations.log` and `.data/logs/audit.log`.
 - Normal local startup now applies pending migrations automatically on an existing initialized data directory; re-run `cargo run -- init` only when you want an explicit bootstrap/migration pass without starting the server.
 - Review the next planned milestones in `TODO.md`.

@@ -1,6 +1,7 @@
 use std::io::{self, BufRead, BufReader as StdBufReader, BufWriter as StdBufWriter, Write};
 use std::net::{Shutdown, TcpStream as StdTcpStream};
 use std::thread;
+use std::time::Instant;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -18,6 +19,7 @@ use crate::domain::{
     UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
+use crate::infra::{LogLevel, log_operation, next_request_id, with_transport_surface};
 
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
     &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -235,13 +237,22 @@ pub async fn serve(context: AppContext) -> AppResult<()> {
     let mut server = McpServer::new(context);
     let mut writer = StdBufWriter::new(stdout.lock());
 
+    log_operation(
+        LogLevel::Info,
+        "mcp.stdio",
+        "Starting embedded MCP server over STDIO",
+        serde_json::json!({
+            "surface": "mcp",
+        }),
+    );
+
     for line in StdBufReader::new(stdin.lock()).lines() {
         let line = line.map_err(|error| AppError::io("read MCP stdin", error))?;
         if line.trim().is_empty() {
             continue;
         }
 
-        let responses = server.handle_line(&line).await;
+        let responses = with_transport_surface("mcp", server.handle_line(&line)).await;
         for response in responses {
             serde_json::to_writer(&mut writer, &response)
                 .map_err(|error| AppError::config(format!("serialize MCP response: {error}")))?;
@@ -263,6 +274,16 @@ pub async fn serve_tcp(context: AppContext) -> AppResult<()> {
     let listener = TcpListener::bind((MCP_TCP_HOST, port))
         .await
         .map_err(|error| AppError::io(format!("bind MCP TCP listener at {bind_target}"), error))?;
+
+    log_operation(
+        LogLevel::Info,
+        "mcp.tcp",
+        "Bound embedded MCP TCP listener",
+        serde_json::json!({
+            "bind_target": bind_target,
+            "tcp_url": tcp_url(port),
+        }),
+    );
 
     println!("Codex MCP: {}", tcp_url(port));
     println!("Codex bridge: cargo run --release -- mcp connect");
@@ -347,7 +368,7 @@ async fn serve_tcp_session(stream: TcpStream, context: AppContext) -> AppResult<
             continue;
         }
 
-        let responses = server.handle_line(&line).await;
+        let responses = with_transport_surface("mcp", server.handle_line(&line)).await;
         for response in responses {
             let payload = serde_json::to_string(&response).map_err(|error| {
                 AppError::config(format!("serialize MCP TCP response: {error}"))
@@ -392,6 +413,15 @@ impl McpServer {
     async fn handle_line(&mut self, line: &str) -> Vec<Value> {
         match serde_json::from_str::<Value>(line) {
             Ok(Value::Array(messages)) if messages.is_empty() => {
+                log_operation(
+                    LogLevel::Warn,
+                    "mcp.request",
+                    "Rejected empty MCP batch request",
+                    serde_json::json!({
+                        "request_id": next_request_id("mcp"),
+                        "reason": "empty-batch",
+                    }),
+                );
                 vec![error_response(None, -32600, "Invalid Request", None)]
             }
             Ok(Value::Array(messages)) => {
@@ -404,12 +434,23 @@ impl McpServer {
                 responses
             }
             Ok(message) => self.handle_message(message).await.into_iter().collect(),
-            Err(error) => vec![error_response(
-                None,
-                -32700,
-                "Parse error",
-                Some(json!({ "details": error.to_string() })),
-            )],
+            Err(error) => {
+                log_operation(
+                    LogLevel::Warn,
+                    "mcp.request",
+                    "Rejected malformed MCP input",
+                    serde_json::json!({
+                        "request_id": next_request_id("mcp"),
+                        "error": error.to_string(),
+                    }),
+                );
+                vec![error_response(
+                    None,
+                    -32700,
+                    "Parse error",
+                    Some(json!({ "details": error.to_string() })),
+                )]
+            }
         }
     }
 
@@ -421,8 +462,10 @@ impl McpServer {
         let method = object.get("method").and_then(Value::as_str)?;
         let id = object.get("id").cloned();
         let params = object.get("params").cloned();
+        let request_id = mcp_request_id(id.as_ref());
+        let start = Instant::now();
 
-        match method {
+        let response = match method {
             "initialize" => {
                 let request_id = id?;
                 let parsed = parse_params::<InitializeParams>(params);
@@ -440,6 +483,15 @@ impl McpServer {
                 if self.negotiated_protocol_version.is_some() {
                     self.initialized = true;
                 }
+                log_operation(
+                    LogLevel::Debug,
+                    "mcp.request",
+                    "Processed MCP initialized notification",
+                    serde_json::json!({
+                        "request_id": request_id,
+                        "method": method,
+                    }),
+                );
                 None
             }
             "ping" => id.map(|request_id| success_response(request_id, json!({}))),
@@ -473,7 +525,27 @@ impl McpServer {
             _ => id.map(|request_id| {
                 error_response(Some(request_id), -32601, "Method not found", None)
             }),
+        };
+
+        if let Some(response) = response.as_ref() {
+            log_operation(
+                if response_is_success(response) {
+                    LogLevel::Info
+                } else {
+                    LogLevel::Warn
+                },
+                "mcp.request",
+                "Handled MCP request",
+                serde_json::json!({
+                    "request_id": request_id,
+                    "method": method,
+                    "duration_ms": start.elapsed().as_millis() as u64,
+                    "success": response_is_success(response),
+                }),
+            );
         }
+
+        response
     }
 
     fn handle_initialize(&mut self, request_id: Value, params: InitializeParams) -> Value {
@@ -510,6 +582,8 @@ impl McpServer {
 
     async fn handle_tool_call(&mut self, request_id: Value, params: ToolCallParams) -> Value {
         let service = self.context.service.clone();
+        let start = Instant::now();
+        let tool_name = params.name.clone();
 
         let result = match params.name.as_str() {
             "wardrobe.health" => tool_success(service.health().await.map(|health| {
@@ -986,16 +1060,44 @@ impl McpServer {
                 .await,
             ),
             _ => {
-                return error_response(
+                let response = error_response(
                     Some(request_id),
                     -32601,
                     "Unknown tool",
                     Some(json!({ "tool": params.name })),
                 );
+                log_operation(
+                    LogLevel::Warn,
+                    "mcp.tool",
+                    "Rejected MCP tool call",
+                    serde_json::json!({
+                        "request_id": mcp_request_id(Some(&response["id"])),
+                        "tool": tool_name,
+                        "duration_ms": start.elapsed().as_millis() as u64,
+                        "success": false,
+                    }),
+                );
+                return response;
             }
         };
 
-        success_response(request_id, result)
+        let response = success_response(request_id, result);
+        log_operation(
+            if response["result"]["isError"].as_bool().unwrap_or(false) {
+                LogLevel::Warn
+            } else {
+                LogLevel::Info
+            },
+            "mcp.tool",
+            "Handled MCP tool call",
+            serde_json::json!({
+                "request_id": mcp_request_id(Some(&response["id"])),
+                "tool": tool_name,
+                "duration_ms": start.elapsed().as_millis() as u64,
+                "success": !response["result"]["isError"].as_bool().unwrap_or(false),
+            }),
+        );
+        response
     }
 }
 
@@ -1073,6 +1175,20 @@ fn success_response(id: Value, result: Value) -> Value {
         "id": id,
         "result": result
     })
+}
+
+fn mcp_request_id(id: Option<&Value>) -> String {
+    match id {
+        Some(Value::String(value)) => format!("mcp-{value}"),
+        Some(Value::Number(value)) => format!("mcp-{value}"),
+        Some(Value::Bool(value)) => format!("mcp-{value}"),
+        Some(other) => format!("mcp-{}", other),
+        None => next_request_id("mcp"),
+    }
+}
+
+fn response_is_success(response: &Value) -> bool {
+    response.get("error").is_none()
 }
 
 fn error_response(id: Option<Value>, code: i64, message: &str, data: Option<Value>) -> Value {
@@ -2004,6 +2120,7 @@ mod tests {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
             };
 
             init_app(&config).await.expect("initialize database");
@@ -2015,6 +2132,7 @@ mod tests {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
             };
 
             init_app(&config).await.expect("initialize database");

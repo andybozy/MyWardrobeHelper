@@ -32,6 +32,10 @@ The current API is still request/response oriented. The planned stronger paired-
 
 The iOS app now uses the pairing and session primitives below for trusted-device identity and keepalive behavior, but the overall transport is still the normal local JSON API rather than full mutual TLS.
 
+Operational note:
+
+- HTTP responses now include `x-request-id` for easier correlation with `.data/logs/operations.log`
+
 ## Implemented endpoints
 
 Health and runtime:
@@ -111,6 +115,12 @@ Trusted device pairing and session primitives:
   "trip_count": 1
 }
 ```
+
+## Diagnostics
+
+- Every HTTP/API request is logged locally with `request_id`, route path, status, and duration.
+- Use the `x-request-id` response header to correlate a client-visible failure with the backend operation log.
+- State-changing API calls also emit audit records under `.data/logs/audit.log`.
 
 `GET /api/v1/server-info`
 

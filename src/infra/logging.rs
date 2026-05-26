@@ -1,0 +1,414 @@
+use std::fs::{self, File, OpenOptions};
+use std::future::Future;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Map, Value};
+
+use crate::error::{AppError, AppResult};
+
+pub const ENV_LOG_LEVEL: &str = "MYWARDROBEHELPER_LOG_LEVEL";
+const OPERATIONS_LOG_FILE_NAME: &str = "operations.log";
+const AUDIT_LOG_FILE_NAME: &str = "audit.log";
+const ROTATE_AFTER_BYTES: u64 = 5 * 1024 * 1024;
+const ROTATED_FILE_COUNT: usize = 3;
+
+static GLOBAL_LOGGER: OnceLock<AppLogger> = OnceLock::new();
+static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+tokio::task_local! {
+    static TRANSPORT_SURFACE: &'static str;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogPaths {
+    pub root: PathBuf,
+    pub operations_log_file: PathBuf,
+    pub audit_log_file: PathBuf,
+}
+
+pub struct AppLogger {
+    level: LogLevel,
+    paths: LogPaths,
+    operations_writer: Mutex<File>,
+    audit_writer: Mutex<File>,
+}
+
+impl LogLevel {
+    pub fn parse(value: &str) -> AppResult<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "error" => Ok(Self::Error),
+            "warn" | "warning" => Ok(Self::Warn),
+            "info" => Ok(Self::Info),
+            "debug" => Ok(Self::Debug),
+            other => Err(AppError::config(format!(
+                "log level must be one of error, warn, info, or debug; got `{other}`"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
+        }
+    }
+
+    fn allows(self, level: Self) -> bool {
+        self >= level
+    }
+}
+
+impl LogPaths {
+    pub fn from_data_dir(data_dir: &Path) -> Self {
+        let root = data_dir.join("logs");
+        Self {
+            operations_log_file: root.join(OPERATIONS_LOG_FILE_NAME),
+            audit_log_file: root.join(AUDIT_LOG_FILE_NAME),
+            root,
+        }
+    }
+}
+
+impl AppLogger {
+    pub fn new(paths: LogPaths, level: LogLevel) -> AppResult<Self> {
+        fs::create_dir_all(&paths.root).map_err(|error| {
+            AppError::io(
+                format!("create logs directory {}", paths.root.display()),
+                error,
+            )
+        })?;
+
+        rotate_if_needed(&paths.operations_log_file)?;
+        rotate_if_needed(&paths.audit_log_file)?;
+
+        let operations_writer = open_append_file(&paths.operations_log_file)?;
+        let audit_writer = open_append_file(&paths.audit_log_file)?;
+
+        Ok(Self {
+            level,
+            paths,
+            operations_writer: Mutex::new(operations_writer),
+            audit_writer: Mutex::new(audit_writer),
+        })
+    }
+
+    pub fn level(&self) -> LogLevel {
+        self.level
+    }
+
+    pub fn paths(&self) -> &LogPaths {
+        &self.paths
+    }
+
+    pub fn write_operation(
+        &self,
+        level: LogLevel,
+        target: &str,
+        message: &str,
+        fields: Value,
+    ) -> AppResult<()> {
+        if !self.level.allows(level) {
+            return Ok(());
+        }
+
+        let mut record = base_record("operations");
+        record.insert(
+            "level".to_string(),
+            Value::String(level.as_str().to_string()),
+        );
+        record.insert("target".to_string(), Value::String(target.to_string()));
+        record.insert("message".to_string(), Value::String(message.to_string()));
+        merge_fields(&mut record, fields);
+        self.write_record(&self.operations_writer, Value::Object(record), level)
+    }
+
+    pub fn write_audit(&self, event: &str, fields: Value) -> AppResult<()> {
+        let mut record = base_record("audit");
+        record.insert("event".to_string(), Value::String(event.to_string()));
+        record.insert(
+            "surface".to_string(),
+            Value::String(current_transport_surface().to_string()),
+        );
+        merge_fields(&mut record, fields);
+        self.write_record(&self.audit_writer, Value::Object(record), LogLevel::Info)
+    }
+
+    fn write_record(
+        &self,
+        writer: &Mutex<File>,
+        record: Value,
+        terminal_level: LogLevel,
+    ) -> AppResult<()> {
+        let sanitized = sanitize_value(record);
+        let serialized = serde_json::to_string(&sanitized)
+            .map_err(|error| AppError::config(format!("serialize log entry: {error}")))?;
+
+        {
+            let mut file = writer
+                .lock()
+                .map_err(|_| AppError::config("log writer mutex was poisoned"))?;
+            file.write_all(serialized.as_bytes())
+                .and_then(|_| file.write_all(b"\n"))
+                .and_then(|_| file.flush())
+                .map_err(|error| AppError::io("write log file", error))?;
+        }
+
+        match terminal_level {
+            LogLevel::Error | LogLevel::Warn | LogLevel::Info | LogLevel::Debug => {
+                eprintln!("{serialized}");
+            }
+        }
+
+        Ok(())
+    }
+}
+
+pub fn init_global_logger(data_dir: &Path, level: LogLevel) -> AppResult<()> {
+    let logger = AppLogger::new(LogPaths::from_data_dir(data_dir), level)?;
+
+    match GLOBAL_LOGGER.set(logger) {
+        Ok(()) => Ok(()),
+        Err(_) => Ok(()),
+    }
+}
+
+pub fn global_log_paths(data_dir: &Path) -> LogPaths {
+    LogPaths::from_data_dir(data_dir)
+}
+
+pub fn global_log_level() -> Option<LogLevel> {
+    GLOBAL_LOGGER.get().map(AppLogger::level)
+}
+
+pub fn log_operation(level: LogLevel, target: &str, message: &str, fields: Value) {
+    if let Some(logger) = GLOBAL_LOGGER.get() {
+        let _ = logger.write_operation(level, target, message, fields);
+    }
+}
+
+pub fn log_audit(event: &str, fields: Value) {
+    if let Some(logger) = GLOBAL_LOGGER.get() {
+        let _ = logger.write_audit(event, fields);
+    }
+}
+
+pub fn next_request_id(prefix: &str) -> String {
+    let counter = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{}-{counter}", timestamp_unix_ms())
+}
+
+pub async fn with_transport_surface<T, Fut>(surface: &'static str, future: Fut) -> T
+where
+    Fut: Future<Output = T>,
+{
+    TRANSPORT_SURFACE.scope(surface, future).await
+}
+
+pub fn current_transport_surface() -> &'static str {
+    TRANSPORT_SURFACE
+        .try_with(|surface| *surface)
+        .unwrap_or("system")
+}
+
+fn open_append_file(path: &Path) -> AppResult<File> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| AppError::io(format!("open log file {}", path.display()), error))
+}
+
+fn rotate_if_needed(path: &Path) -> AppResult<()> {
+    let Ok(metadata) = fs::metadata(path) else {
+        return Ok(());
+    };
+
+    if metadata.len() < ROTATE_AFTER_BYTES {
+        return Ok(());
+    }
+
+    let oldest_rotation = rotated_path(path, ROTATED_FILE_COUNT);
+    if oldest_rotation.exists() {
+        fs::remove_file(&oldest_rotation).map_err(|error| {
+            AppError::io(
+                format!("remove rotated log file {}", oldest_rotation.display()),
+                error,
+            )
+        })?;
+    }
+
+    for index in (1..ROTATED_FILE_COUNT).rev() {
+        let source = rotated_path(path, index);
+        let destination = rotated_path(path, index + 1);
+
+        if source.exists() {
+            fs::rename(&source, &destination).map_err(|error| {
+                AppError::io(
+                    format!(
+                        "rotate log file {} to {}",
+                        source.display(),
+                        destination.display()
+                    ),
+                    error,
+                )
+            })?;
+        }
+    }
+
+    let first_rotation = rotated_path(path, 1);
+    fs::rename(path, &first_rotation).map_err(|error| {
+        AppError::io(
+            format!(
+                "rotate log file {} to {}",
+                path.display(),
+                first_rotation.display()
+            ),
+            error,
+        )
+    })?;
+
+    Ok(())
+}
+
+fn rotated_path(path: &Path, index: usize) -> PathBuf {
+    PathBuf::from(format!("{}.{}", path.display(), index))
+}
+
+fn base_record(stream: &str) -> Map<String, Value> {
+    let mut record = Map::new();
+    record.insert(
+        "timestamp_unix_ms".to_string(),
+        Value::Number(timestamp_unix_ms().into()),
+    );
+    record.insert("stream".to_string(), Value::String(stream.to_string()));
+    record.insert(
+        "surface".to_string(),
+        Value::String(current_transport_surface().to_string()),
+    );
+    record
+}
+
+fn merge_fields(record: &mut Map<String, Value>, fields: Value) {
+    match fields {
+        Value::Object(map) => {
+            for (key, value) in map {
+                record.insert(key, value);
+            }
+        }
+        Value::Null => {}
+        other => {
+            record.insert("details".to_string(), other);
+        }
+    }
+}
+
+fn sanitize_value(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut sanitized = Map::new();
+            for (key, value) in map {
+                if is_sensitive_key(&key) {
+                    sanitized.insert(key, Value::String("[REDACTED]".to_string()));
+                } else {
+                    sanitized.insert(key, sanitize_value(value));
+                }
+            }
+            Value::Object(sanitized)
+        }
+        Value::Array(values) => Value::Array(values.into_iter().map(sanitize_value).collect()),
+        other => other,
+    }
+}
+
+fn is_sensitive_key(key: &str) -> bool {
+    matches!(
+        key,
+        "private_key_pem"
+            | "session_token"
+            | "session_token_sha256"
+            | "certificate_pem"
+            | "ca_certificate_pem"
+            | "pairing_code"
+    ) || key.ends_with("_private_key")
+        || key.ends_with("_session_token")
+        || key.ends_with("_certificate_pem")
+}
+
+fn timestamp_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn test_root() -> PathBuf {
+        let root = std::env::temp_dir().join(format!("mwh-logging-test-{}", timestamp_unix_ms()));
+        fs::create_dir_all(&root).expect("create test root");
+        root
+    }
+
+    #[test]
+    fn parses_log_levels_case_insensitively() {
+        assert_eq!(LogLevel::parse("DEBUG").expect("parse"), LogLevel::Debug);
+        assert_eq!(LogLevel::parse("warn").expect("parse"), LogLevel::Warn);
+        assert!(LogLevel::parse("verbose").is_err());
+    }
+
+    #[test]
+    fn writes_redacted_operation_and_audit_logs() {
+        let root = test_root();
+        let logger =
+            AppLogger::new(LogPaths::from_data_dir(&root), LogLevel::Debug).expect("create logger");
+
+        logger
+            .write_operation(
+                LogLevel::Info,
+                "test.operation",
+                "operation log",
+                json!({
+                    "session_token": "secret",
+                    "path": "/api/v1/items"
+                }),
+            )
+            .expect("write operation");
+        logger
+            .write_audit(
+                "item.create",
+                json!({
+                    "item_id": "item-1",
+                    "pairing_code": "ABC123"
+                }),
+            )
+            .expect("write audit");
+
+        let operations =
+            fs::read_to_string(&logger.paths.operations_log_file).expect("read operations log");
+        let audit = fs::read_to_string(&logger.paths.audit_log_file).expect("read audit log");
+
+        assert!(operations.contains("\"target\":\"test.operation\""));
+        assert!(operations.contains("\"session_token\":\"[REDACTED]\""));
+        assert!(audit.contains("\"event\":\"item.create\""));
+        assert!(audit.contains("\"pairing_code\":\"[REDACTED]\""));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use crate::app;
 use crate::config::{AppConfig, ConfigOverrides, EnvConfig};
 use crate::error::{AppError, AppResult};
+use crate::infra::{LogLevel, init_global_logger, log_operation};
 use crate::mcp;
 use crate::web;
 
@@ -12,7 +13,7 @@ const HELP_TEXT: &str = "\
 MyWardrobeHelper
 
 Usage:
-  mywardrobehelper [--data-dir PATH] [--host HOST] [--port PORT] [--lan] [command]
+  mywardrobehelper [--data-dir PATH] [--host HOST] [--port PORT] [--lan] [--log-level LEVEL] [command]
 
 Commands:
   run          Start the full local stack: browser UI, LAN-ready API, and embedded MCP listener.
@@ -30,6 +31,7 @@ Flags:
   --host HOST      Override the bind host for `run`, `serve`, and `mcp connect`.
   --port PORT      Override the HTTP bind port; the shared MCP TCP listener uses the next port.
   --lan            With `run` and no explicit host, default to 0.0.0.0 for LAN access.
+  --log-level LVL  Set the operational log verbosity: error, warn, info, or debug.
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,18 +55,41 @@ pub struct Cli {
 
 pub async fn run() -> ExitCode {
     match parse_from_process() {
-        Ok(cli) => match dispatch(cli).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(AppError::InvalidArgument(message)) => {
-                eprintln!("error: {message}\n");
-                eprintln!("{HELP_TEXT}");
-                ExitCode::from(2)
-            }
-            Err(error) => {
+        Ok(cli) => {
+            if cli.command != Command::Help
+                && let Err(error) = init_global_logger(&cli.config.data_dir, cli.config.log_level)
+            {
                 eprintln!("error: {error}");
-                ExitCode::from(1)
+                return ExitCode::from(1);
             }
-        },
+
+            log_operation(
+                LogLevel::Info,
+                "cli.startup",
+                "Starting MyWardrobeHelper command",
+                serde_json::json!({
+                    "command": command_name(&cli.command),
+                    "bind_url": cli.config.bind_url(),
+                    "local_url": cli.config.local_url(),
+                    "lan_url": cli.config.lan_url(),
+                    "data_dir": cli.config.data_dir.display().to_string(),
+                    "log_level": cli.config.log_level.as_str(),
+                }),
+            );
+
+            match dispatch(cli).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(AppError::InvalidArgument(message)) => {
+                    eprintln!("error: {message}\n");
+                    eprintln!("{HELP_TEXT}");
+                    ExitCode::from(2)
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         Err(AppError::InvalidArgument(message)) => {
             eprintln!("error: {message}\n");
             eprintln!("{HELP_TEXT}");
@@ -127,6 +152,10 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
             "--lan" => {
                 overrides.lan = true;
                 position += 1;
+            }
+            "--log-level" => {
+                let value = next_value(args, &mut position, "--log-level")?;
+                overrides.log_level = Some(LogLevel::parse(value)?);
             }
             "init" => {
                 set_command(&mut command, Command::Init)?;
@@ -337,6 +366,20 @@ fn set_command(slot: &mut Option<Command>, command: Command) -> AppResult<()> {
     Ok(())
 }
 
+fn command_name(command: &Command) -> &'static str {
+    match command {
+        Command::Help => "help",
+        Command::Run => "run",
+        Command::Init => "init",
+        Command::Doctor => "doctor",
+        Command::Serve => "serve",
+        Command::Backup => "backup",
+        Command::Export => "export",
+        Command::McpServe => "mcp-serve",
+        Command::McpConnect => "mcp-connect",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +399,7 @@ mod tests {
         assert_eq!(cli.config.data_dir, cwd.join("custom-data"));
         assert_eq!(cli.config.host, DEFAULT_HOST);
         assert_eq!(cli.config.port, DEFAULT_PORT);
+        assert_eq!(cli.config.log_level, LogLevel::Info);
     }
 
     #[test]
@@ -400,5 +444,19 @@ mod tests {
         let error = parse_args(&args, cwd, EnvConfig::default()).expect_err("cli should fail");
 
         assert!(matches!(error, AppError::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn parses_log_level_override() {
+        let args = vec![
+            "--log-level".to_string(),
+            "debug".to_string(),
+            "doctor".to_string(),
+        ];
+        let cwd = Path::new("/tmp/mywardrobehelper-tests");
+        let cli = parse_args(&args, cwd, EnvConfig::default()).expect("cli parses");
+
+        assert_eq!(cli.command, Command::Doctor);
+        assert_eq!(cli.config.log_level, LogLevel::Debug);
     }
 }

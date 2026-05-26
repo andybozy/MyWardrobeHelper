@@ -58,6 +58,7 @@ The repository now has a working local-first stack:
 - Items now support richer lifecycle, acquisition, care, condition, fit, and usage-context metadata with backend-derived wear metrics
 - The native iOS companion app now covers connection setup, item browsing, richer item detail, metadata-heavy item creation, media upload, and tag-resolution groundwork
 - The native iOS companion app can now pair as a trusted device, store its backend-issued certificate bundle in Keychain, and maintain a reconnecting keepalive session against the backend pairing/session APIs
+- Structured operational logs and a separate audit trail now persist under `.data/logs/` with CLI- and env-configurable verbosity
 
 ## Repository layout
 
@@ -115,6 +116,7 @@ Current command behavior:
 - `export` writes a structured JSON snapshot of items, media metadata, locations, movements, trips, trip items, and physical tags
 - `mcp serve` starts the embedded MCP server over STDIO
 - `mcp connect` bridges STDIO to the local MCP listener started by the default `run` mode
+- `--log-level error|warn|info|debug` changes the operational logging verbosity for any command
 
 ## Configuration
 
@@ -130,9 +132,11 @@ Overrides:
 - `--port PORT`
 - `--data-dir PATH`
 - `--lan` to use `0.0.0.0` as the default bind host when no explicit host is provided
+- `--log-level LEVEL`
 - `MYWARDROBEHELPER_HOST`
 - `MYWARDROBEHELPER_PORT`
 - `MYWARDROBEHELPER_DATA_DIR`
+- `MYWARDROBEHELPER_LOG_LEVEL`
 
 ## Data directory layout
 
@@ -145,6 +149,7 @@ The backend keeps mutable state outside the binary:
     items/
   backups/
   exports/
+  logs/
   codex/
 ```
 
@@ -166,6 +171,7 @@ SQLite migrations live in `migrations/` and are applied during `init`. The curre
 - `cargo run -- export` creates a structured JSON snapshot under `exports/`
 - current JSON exports include media metadata but not the media file bytes themselves
 - media files stay on disk under `media/items/`, so a full manual backup should include both the SQLite backup and the media tree
+- operational logs and audit logs stay on disk under `logs/`; see [docs/LOGGING.md](docs/LOGGING.md)
 
 ## Checks
 

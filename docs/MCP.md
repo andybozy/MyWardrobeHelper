@@ -23,6 +23,11 @@ Current transport:
 
 The server supports initialization, `tools/list`, `tools/call`, and `ping`.
 
+Operational note:
+
+- MCP requests and tool calls are now logged to `.data/logs/operations.log`
+- state-changing MCP tool calls also emit audit records to `.data/logs/audit.log`
+
 ## Recommended local workflow
 
 For one-command local use across the browser UI, iOS, and Codex:

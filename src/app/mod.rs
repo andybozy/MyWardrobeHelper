@@ -9,7 +9,10 @@ use crate::config::AppConfig;
 use crate::db;
 use crate::domain::{Item, ItemMedia, Location, Movement, PhysicalTag, Trip, TripItem};
 use crate::error::{AppError, AppResult, io_error, io_error_path};
-use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
+use crate::infra::{
+    CodexItemAnalyzer, LogLevel, MediaStorage, TrustedDeviceAuthority, global_log_level,
+    global_log_paths, log_operation,
+};
 use crate::repositories::SqliteWardrobeRepository;
 use crate::services::WardrobeService;
 
@@ -21,6 +24,9 @@ pub struct AppLayout {
     pub item_media_root: PathBuf,
     pub backups_root: PathBuf,
     pub exports_root: PathBuf,
+    pub logs_root: PathBuf,
+    pub operations_log_file: PathBuf,
+    pub audit_log_file: PathBuf,
     pub certs_root: PathBuf,
     pub ca_cert_file: PathBuf,
     pub ca_key_file: PathBuf,
@@ -91,6 +97,7 @@ impl AppLayout {
         let backups_root = root.join("backups");
         let exports_root = root.join("exports");
         let certs_root = root.join("certs");
+        let log_paths = global_log_paths(&root);
 
         Self {
             database_file: root.join("wardrobe.sqlite3"),
@@ -99,6 +106,9 @@ impl AppLayout {
             item_media_root,
             backups_root,
             exports_root,
+            logs_root: log_paths.root,
+            operations_log_file: log_paths.operations_log_file,
+            audit_log_file: log_paths.audit_log_file,
             ca_cert_file: certs_root.join("ca-cert.pem"),
             ca_key_file: certs_root.join("ca-key.pem"),
             certs_root,
@@ -120,6 +130,8 @@ impl AppLayout {
             "create exports directory",
             &self.exports_root,
         ))?;
+        fs::create_dir_all(&self.logs_root)
+            .map_err(io_error_path("create logs directory", &self.logs_root))?;
         fs::create_dir_all(&self.certs_root).map_err(io_error_path(
             "create certificates directory",
             &self.certs_root,
@@ -183,6 +195,15 @@ impl DoctorReport {
 }
 
 pub async fn init_app(config: &AppConfig) -> AppResult<InitReport> {
+    log_operation(
+        LogLevel::Info,
+        "app.init",
+        "Initializing application data directory",
+        serde_json::json!({
+            "data_dir": config.data_dir.display().to_string(),
+            "log_level": config.log_level.as_str(),
+        }),
+    );
     AppLayout::from_data_dir(config.data_dir.clone())
         .init()
         .await
@@ -202,6 +223,7 @@ async fn open_context_with_options(
 ) -> AppResult<AppContext> {
     let layout = AppLayout::from_data_dir(config.data_dir.clone());
     layout.require_initialized()?;
+    let _ = fs::create_dir_all(&layout.logs_root);
     if apply_pending_migrations {
         db::migrate_database(&layout.database_file).await?;
     }
@@ -269,6 +291,13 @@ pub async fn doctor(config: &AppConfig) -> DoctorReport {
         "exports directory is missing; run `cargo run -- init`",
     ));
 
+    checks.push(check_directory(
+        "logs_dir",
+        &layout.logs_root,
+        "logs directory exists",
+        "logs directory is missing; run `cargo run -- init` or start a normal command",
+    ));
+
     if layout.root.is_dir() && layout.database_file.is_file() {
         match OpenOptions::new()
             .read(true)
@@ -302,6 +331,7 @@ pub async fn doctor(config: &AppConfig) -> DoctorReport {
         ("media_write", &layout.item_media_root),
         ("backups_write", &layout.backups_root),
         ("exports_write", &layout.exports_root),
+        ("logs_write", &layout.logs_root),
     ] {
         checks.push(check_writable_directory(label, path));
     }
@@ -388,6 +418,20 @@ pub async fn doctor(config: &AppConfig) -> DoctorReport {
             .to_string(),
     ));
 
+    let log_level = global_log_level()
+        .unwrap_or(config.log_level)
+        .as_str()
+        .to_string();
+    checks.push(pass(
+        "logging",
+        format!(
+            "operational logs: {} ; audit logs: {} ; level: {}",
+            layout.operations_log_file.display(),
+            layout.audit_log_file.display(),
+            log_level
+        ),
+    ));
+
     DoctorReport { layout, checks }
 }
 
@@ -417,6 +461,16 @@ pub async fn create_backup(config: &AppConfig) -> AppResult<BackupReport> {
         backup_file.display()
     )))?;
 
+    log_operation(
+        LogLevel::Info,
+        "app.backup",
+        "Created SQLite backup",
+        serde_json::json!({
+            "database_file": layout.database_file.display().to_string(),
+            "backup_file": backup_file.display().to_string(),
+        }),
+    );
+
     Ok(BackupReport {
         backup_file,
         media_included: false,
@@ -437,6 +491,16 @@ pub async fn export_layout(config: &AppConfig) -> AppResult<ExportReport> {
         "write export file {}",
         export_file.display()
     )))?;
+
+    log_operation(
+        LogLevel::Info,
+        "app.export",
+        "Wrote structured wardrobe export",
+        serde_json::json!({
+            "export_file": export_file.display().to_string(),
+            "data_dir": layout.root.display().to_string(),
+        }),
+    );
 
     Ok(ExportReport {
         export_file,
@@ -868,6 +932,7 @@ mod tests {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
             }
         }
     }

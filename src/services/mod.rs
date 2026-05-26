@@ -16,7 +16,7 @@ use crate::domain::{
     UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
-use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
+use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority, log_audit};
 use crate::repositories::SqliteWardrobeRepository;
 
 #[derive(Debug, Clone)]
@@ -184,9 +184,20 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository
+        let item = self
+            .repository
             .create_item(&generate_id("item"), &normalized)
-            .await
+            .await?;
+        audit(
+            "item.create",
+            serde_json::json!({
+                "item_id": item.id,
+                "name": item.name,
+                "category": item.category,
+                "status": item.status,
+            }),
+        );
+        Ok(item)
     }
 
     pub async fn list_items(&self) -> AppResult<Vec<Item>> {
@@ -253,7 +264,17 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository.update_item(item_id, &normalized).await
+        let item = self.repository.update_item(item_id, &normalized).await?;
+        audit(
+            "item.update",
+            serde_json::json!({
+                "item_id": item.id,
+                "name": item.name,
+                "category": item.category,
+                "status": item.status,
+            }),
+        );
+        Ok(item)
     }
 
     pub async fn list_item_media(&self, item_id: &str) -> AppResult<Vec<ItemMedia>> {
@@ -303,14 +324,25 @@ impl WardrobeService {
             )
             .await?;
 
-        self.repository
+        let media = self
+            .repository
             .add_item_media(
                 &generate_id("media"),
                 item_id,
                 &normalized,
                 &stored_file.relative_file_path,
             )
-            .await
+            .await?;
+        audit(
+            "item.media.attach",
+            serde_json::json!({
+                "item_id": media.item_id,
+                "media_id": media.id,
+                "media_kind": media.media_kind,
+                "relative_file_path": media.relative_file_path,
+            }),
+        );
+        Ok(media)
     }
 
     pub async fn move_item(
@@ -325,9 +357,21 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository
+        let result = self
+            .repository
             .move_item(&generate_id("movement"), item_id, &normalized)
-            .await
+            .await?;
+        audit(
+            "item.move",
+            serde_json::json!({
+                "item_id": result.item.id,
+                "movement_id": result.movement.id,
+                "from_location_id": result.movement.from_location_id,
+                "to_location_id": result.movement.to_location_id,
+                "reason": result.movement.reason,
+            }),
+        );
+        Ok(result)
     }
 
     pub async fn get_item_movements(&self, item_id: &str) -> AppResult<Vec<Movement>> {
@@ -453,9 +497,20 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository
+        let location = self
+            .repository
             .create_location(&generate_id("location"), &normalized)
-            .await
+            .await?;
+        audit(
+            "location.create",
+            serde_json::json!({
+                "location_id": location.id,
+                "name": location.name,
+                "location_type": location.location_type,
+                "parent_id": location.parent_id,
+            }),
+        );
+        Ok(location)
     }
 
     pub async fn list_locations(&self) -> AppResult<Vec<Location>> {
@@ -503,9 +558,20 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository
+        let tag = self
+            .repository
             .create_physical_tag(&generate_id("tag"), &normalized)
-            .await
+            .await?;
+        audit(
+            "tag.create",
+            serde_json::json!({
+                "tag_id": tag.id,
+                "tag_type": tag.tag_type,
+                "bound_entity_type": tag.bound_entity_type,
+                "bound_entity_id": tag.bound_entity_id,
+            }),
+        );
+        Ok(tag)
     }
 
     pub async fn list_physical_tags(&self) -> AppResult<Vec<PhysicalTag>> {
@@ -579,9 +645,20 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository
+        let tag = self
+            .repository
             .update_physical_tag(tag_id, &normalized)
-            .await
+            .await?;
+        audit(
+            "tag.update",
+            serde_json::json!({
+                "tag_id": tag.id,
+                "tag_type": tag.tag_type,
+                "bound_entity_type": tag.bound_entity_type,
+                "bound_entity_id": tag.bound_entity_id,
+            }),
+        );
+        Ok(tag)
     }
 
     pub async fn delete_physical_tag(&self, tag_id: &str) -> AppResult<()> {
@@ -592,7 +669,14 @@ impl WardrobeService {
             )));
         }
 
-        self.repository.delete_physical_tag(tag_id).await
+        self.repository.delete_physical_tag(tag_id).await?;
+        audit(
+            "tag.delete",
+            serde_json::json!({
+                "tag_id": tag_id,
+            }),
+        );
+        Ok(())
     }
 
     pub async fn resolve_physical_tag(
@@ -604,7 +688,19 @@ impl WardrobeService {
             external_identifier: require_name("external identifier", input.external_identifier)?,
         };
 
-        self.repository.resolve_physical_tag(&normalized).await
+        let resolved = self.repository.resolve_physical_tag(&normalized).await?;
+        if let Some(resolved_tag) = resolved.as_ref() {
+            audit(
+                "tag.resolve",
+                serde_json::json!({
+                    "tag_id": resolved_tag.tag.id,
+                    "tag_type": resolved_tag.tag.tag_type,
+                    "bound_entity_type": resolved_tag.tag.bound_entity_type,
+                    "bound_entity_id": resolved_tag.tag.bound_entity_id,
+                }),
+            );
+        }
+        Ok(resolved)
     }
 
     pub async fn create_pairing_approval(
@@ -615,13 +711,24 @@ impl WardrobeService {
             let mut rng = rand::rng();
             Alphanumeric.sample_string(&mut rng, 6).to_uppercase()
         };
-        self.repository
+        let approval = self
+            .repository
             .create_pairing_approval(
                 &generate_id("pairing"),
                 &pairing_code,
                 input.requested_device_name.as_deref(),
             )
-            .await
+            .await?;
+        audit(
+            "pairing.approval.create",
+            serde_json::json!({
+                "approval_id": approval.id,
+                "requested_device_name": approval.requested_device_name,
+                "status": approval.status,
+                "expires_at": approval.expires_at,
+            }),
+        );
+        Ok(approval)
     }
 
     pub async fn list_pairing_approvals(&self) -> AppResult<Vec<PairingApproval>> {
@@ -639,7 +746,9 @@ impl WardrobeService {
             .repository
             .get_pairing_approval_by_code(&pairing_code)
             .await?
-            .ok_or_else(|| AppError::invalid_argument("pairing approval does not exist or has expired"))?;
+            .ok_or_else(|| {
+                AppError::invalid_argument("pairing approval does not exist or has expired")
+            })?;
 
         let issued = self
             .trusted_device_authority
@@ -657,12 +766,22 @@ impl WardrobeService {
             .consume_pairing_approval(&approval.id)
             .await?;
 
-        Ok(TrustedDeviceBundle {
+        let bundle = TrustedDeviceBundle {
             device,
             certificate_pem: issued.certificate_pem,
             private_key_pem: issued.private_key_pem,
             ca_certificate_pem: issued.ca_certificate_pem,
-        })
+        };
+        audit(
+            "pairing.complete",
+            serde_json::json!({
+                "approval_id": approval.id,
+                "device_id": bundle.device.id,
+                "display_name": bundle.device.display_name,
+                "certificate_fingerprint_sha256": bundle.device.certificate_fingerprint_sha256,
+            }),
+        );
+        Ok(bundle)
     }
 
     pub async fn list_trusted_devices(&self) -> AppResult<Vec<TrustedDevice>> {
@@ -680,7 +799,9 @@ impl WardrobeService {
     ) -> AppResult<DeviceSessionLease> {
         let device_id = require_identifier("device id", &input.device_id)?.to_string();
         let certificate_pem = if input.certificate_pem.trim().is_empty() {
-            return Err(AppError::invalid_argument("certificate pem cannot be empty"));
+            return Err(AppError::invalid_argument(
+                "certificate pem cannot be empty",
+            ));
         } else {
             input.certificate_pem
         };
@@ -724,10 +845,21 @@ impl WardrobeService {
             .touch_trusted_device_last_seen(&device_id)
             .await?;
 
-        Ok(DeviceSessionLease {
+        let lease = DeviceSessionLease {
             session,
             session_token,
-        })
+        };
+        audit(
+            "session.open",
+            serde_json::json!({
+                "session_id": lease.session.id,
+                "device_id": lease.session.device_id,
+                "transport_kind": lease.session.transport_kind,
+                "transport_address": lease.session.transport_address,
+                "expires_at": lease.session.expires_at,
+            }),
+        );
+        Ok(lease)
     }
 
     pub async fn list_device_sessions(&self) -> AppResult<Vec<DeviceSession>> {
@@ -757,6 +889,14 @@ impl WardrobeService {
         self.repository
             .touch_trusted_device_last_seen(&existing.device_id)
             .await?;
+        audit(
+            "session.heartbeat",
+            serde_json::json!({
+                "session_id": session.id,
+                "device_id": session.device_id,
+                "expires_at": session.expires_at,
+            }),
+        );
         Ok(session)
     }
 
@@ -765,7 +905,15 @@ impl WardrobeService {
         let reason = require_name("session close reason", reason.to_string())?;
         self.repository
             .close_device_session(session_id, &reason)
-            .await
+            .await?;
+        audit(
+            "session.close",
+            serde_json::json!({
+                "session_id": session_id,
+                "reason": reason,
+            }),
+        );
+        Ok(())
     }
 
     pub async fn create_trip(&self, input: NewTrip) -> AppResult<Trip> {
@@ -779,9 +927,19 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository
+        let trip = self
+            .repository
             .create_trip(&generate_id("trip"), &normalized)
-            .await
+            .await?;
+        audit(
+            "trip.create",
+            serde_json::json!({
+                "trip_id": trip.id,
+                "name": trip.name,
+                "destination": trip.destination,
+            }),
+        );
+        Ok(trip)
     }
 
     pub async fn list_trips(&self) -> AppResult<Vec<Trip>> {
@@ -811,7 +969,16 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository.update_trip(trip_id, &normalized).await
+        let trip = self.repository.update_trip(trip_id, &normalized).await?;
+        audit(
+            "trip.update",
+            serde_json::json!({
+                "trip_id": trip.id,
+                "name": trip.name,
+                "destination": trip.destination,
+            }),
+        );
+        Ok(trip)
     }
 
     pub async fn add_trip_item(&self, trip_id: &str, input: NewTripItem) -> AppResult<TripItem> {
@@ -836,9 +1003,20 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository
+        let trip_item = self
+            .repository
             .add_trip_item(&generate_id("trip-item"), trip_id, &normalized)
-            .await
+            .await?;
+        audit(
+            "trip_item.add",
+            serde_json::json!({
+                "trip_id": trip_item.trip_id,
+                "trip_item_id": trip_item.id,
+                "item_id": trip_item.item_id,
+                "status": trip_item.status,
+            }),
+        );
+        Ok(trip_item)
     }
 
     pub async fn list_trip_items(&self, trip_id: &str) -> AppResult<Vec<TripItem>> {
@@ -872,9 +1050,20 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        self.repository
+        let trip_item = self
+            .repository
             .update_trip_item(trip_id, trip_item_id, &normalized)
-            .await
+            .await?;
+        audit(
+            "trip_item.update",
+            serde_json::json!({
+                "trip_id": trip_item.trip_id,
+                "trip_item_id": trip_item.id,
+                "item_id": trip_item.item_id,
+                "status": trip_item.status,
+            }),
+        );
+        Ok(trip_item)
     }
 
     pub async fn remove_trip_item(&self, trip_id: &str, trip_item_id: &str) -> AppResult<()> {
@@ -888,8 +1077,20 @@ impl WardrobeService {
 
         self.repository
             .delete_trip_item(trip_id, trip_item_id)
-            .await
+            .await?;
+        audit(
+            "trip_item.delete",
+            serde_json::json!({
+                "trip_id": trip_id,
+                "trip_item_id": trip_item_id,
+            }),
+        );
+        Ok(())
     }
+}
+
+fn audit(event: &str, fields: serde_json::Value) {
+    log_audit(event, fields);
 }
 
 fn require_name(field: &str, value: String) -> AppResult<String> {
@@ -2395,6 +2596,7 @@ mod tests {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
             };
 
             init_app(&config).await.expect("initialize database");
@@ -2409,6 +2611,7 @@ mod tests {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
             };
 
             init_app(&config).await.expect("initialize database");

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{AppError, AppResult};
+use crate::infra::{LogLevel, log_operation};
 
 #[derive(Debug, Clone)]
 pub struct MediaStorage {
@@ -55,6 +56,18 @@ impl MediaStorage {
                 )
             })?;
 
+        log_operation(
+            LogLevel::Info,
+            "media.storage",
+            "Stored item media on disk",
+            serde_json::json!({
+                "item_id": item_id,
+                "relative_file_path": format!("media/items/{item_id}/{stored_filename}"),
+                "original_filename": safe_original,
+                "file_size_bytes": bytes.len(),
+            }),
+        );
+
         Ok(StoredMediaFile {
             relative_file_path: format!("media/items/{item_id}/{stored_filename}"),
             original_filename: safe_original,
@@ -65,12 +78,25 @@ impl MediaStorage {
     pub async fn read_relative(&self, relative_file_path: &str) -> AppResult<Vec<u8>> {
         let relative_path = validate_relative_path(relative_file_path)?;
         let absolute_path = self.data_dir.join(relative_path);
-        tokio::fs::read(&absolute_path).await.map_err(|error| {
+        let bytes = tokio::fs::read(&absolute_path).await.map_err(|error| {
             AppError::io(
                 format!("read media file {}", absolute_path.display()),
                 error,
             )
-        })
+        })?;
+
+        log_operation(
+            LogLevel::Debug,
+            "media.storage",
+            "Read media file from disk",
+            serde_json::json!({
+                "relative_file_path": relative_file_path,
+                "absolute_path": absolute_path.display().to_string(),
+                "file_size_bytes": bytes.len(),
+            }),
+        );
+
+        Ok(bytes)
     }
 
     pub fn absolute_path(&self, relative_file_path: &str) -> AppResult<PathBuf> {

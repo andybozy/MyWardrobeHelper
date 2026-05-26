@@ -619,3 +619,23 @@ Acceptance criteria met:
 - The documented iOS build validation path still passes.
 Notes:
 - The current trust model uses a backend-issued device bundle stored in Keychain. Future hardening can still move private-key generation fully on-device or add stricter transport-level proof without rewriting the client UX.
+
+## SEC-039 - Comprehensive local logging, audit trail, and diagnostics
+Completed: 2026-05-26
+Summary:
+- Added a real local JSONL logging foundation under `.data/logs/` with separate operational and audit streams plus simple size-based rotation.
+- Added configurable operational verbosity through `--log-level` and `MYWARDROBEHELPER_LOG_LEVEL`, then wired logs through CLI startup, migrations, HTTP/API requests, MCP requests/tool calls, media filesystem operations, backup/export flows, and the shared service-layer audit events.
+- Added doctor/status visibility for log paths and log level plus a dedicated logging guide that explains storage, redaction, retention, and troubleshooting workflows.
+- Added tests for log-level parsing and representative redacted operation/audit emission behavior, then live-smoked the request/audit path against a throwaway local data directory.
+Acceptance criteria met:
+- The backend writes structured logs with timestamp, level, target, message, and contextual fields for normal runtime behavior.
+- Logs are emitted both to the terminal and to persistent local files under the configured data directory.
+- The log file layout is deterministic and local-first.
+- Log verbosity is configurable through CLI and environment configuration.
+- HTTP/API requests and MCP tool calls include route/tool context, status or success, duration, and request identifiers in operational logs.
+- Important state-changing operations emit audit records, including item, location, trip, tag, pairing, and session lifecycle events.
+- Sensitive fields such as private keys, session tokens, certificate PEM blobs, and pairing codes are redacted in persistent logs.
+- The log system has a documented rotation policy, doctor/status visibility, and dedicated documentation.
+- Tests cover logging configuration and representative log/audit emission behavior.
+Notes:
+- The current implementation keeps the stack dependency-light and grep-friendly by using a small in-repo logger rather than adding a remote or SaaS logging dependency.

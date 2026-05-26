@@ -6,6 +6,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, Row, SqliteConnection};
 
 use crate::error::{AppError, AppResult};
+use crate::infra::{LogLevel, log_operation};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -36,6 +37,14 @@ pub struct SchemaStatus {
 }
 
 pub async fn migrate_database(database_file: &Path) -> AppResult<MigrationReport> {
+    log_operation(
+        LogLevel::Info,
+        "db.migrate",
+        "Applying SQLite migrations",
+        serde_json::json!({
+            "database_file": database_file.display().to_string(),
+        }),
+    );
     let mut connection = connect(database_file, true).await?;
     MIGRATOR
         .run(&mut connection)
@@ -43,6 +52,16 @@ pub async fn migrate_database(database_file: &Path) -> AppResult<MigrationReport
         .map_err(|error| AppError::database("run SQLite migrations", error.into()))?;
 
     let status = schema_status_with_connection(&mut connection).await?;
+    log_operation(
+        LogLevel::Info,
+        "db.migrate",
+        "SQLite migrations ready",
+        serde_json::json!({
+            "database_file": database_file.display().to_string(),
+            "applied_migration_count": status.applied_migration_count,
+            "known_tables": status.known_tables,
+        }),
+    );
     Ok(MigrationReport {
         applied_migration_count: status.applied_migration_count,
         known_tables: status.known_tables,

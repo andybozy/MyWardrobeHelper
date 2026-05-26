@@ -12,6 +12,7 @@ If you open the `docs/` folder on GitHub, this page is meant to work as the docu
 - manual personal-ChatGPT item suggestion import
 - richer item lifecycle and condition metadata
 - the native iOS app
+- trusted local logging and audit diagnostics
 - storage, backup, export, and local development workflows
 
 For operators, there are two distinct item-suggestion paths:
@@ -32,6 +33,7 @@ Both are supported first-class, but they solve different workflow needs.
 - [MCP and Codex](#mcp-and-codex)
 - [iOS app](#ios-app)
 - [Trusted Connections](#trusted-connections)
+- [Logging and Diagnostics](#logging-and-diagnostics)
 - [Data layout](#data-layout)
 - [Repository structure](#repository-structure)
 - [Development workflow](#development-workflow)
@@ -155,6 +157,9 @@ cargo run -- mcp connect
 - `cargo run -- mcp serve`
   Starts the standalone STDIO MCP server.
 - `cargo run -- mcp connect`
+  Bridges STDIO to the local MCP listener created by the unified startup path.
+- `cargo run -- --log-level debug doctor`
+  Runs a command with more verbose operational logging.
   Bridges STDIO to the local MCP listener created by the unified startup path.
 
 ### Current backend domain areas
@@ -370,6 +375,17 @@ The iOS app now supports trusted-device pairing, Keychain-backed certificate-bun
 
 The broader connection model and remaining hardening direction are documented in [CONNECTIONS.md](CONNECTIONS.md).
 
+## Logging and Diagnostics
+
+The backend now keeps two local JSONL log streams:
+
+- `logs/operations.log`
+- `logs/audit.log`
+
+They are documented in [LOGGING.md](LOGGING.md).
+
+Use `--log-level` or `MYWARDROBEHELPER_LOG_LEVEL` to change operational verbosity.
+
 ## Data layout
 
 Default runtime storage:
@@ -381,6 +397,7 @@ Default runtime storage:
     items/
   backups/
   exports/
+  logs/
   codex/
 ```
 
@@ -394,6 +411,8 @@ Default runtime storage:
   Timestamped SQLite copies
 - `exports/`
   Structured JSON exports
+- `logs/`
+  Operational JSONL logs plus audit JSONL history
 - `codex/`
   Backend-managed scratch workspace for local photo-analysis runs
 
@@ -452,6 +471,8 @@ cargo run -- doctor
   iOS app behavior and build validation
 - [CONNECTIONS.md](CONNECTIONS.md)
   Trusted device pairing and persistent local session architecture
+- [LOGGING.md](LOGGING.md)
+  Local logging, audit trail, and diagnostics behavior
 - [TAGS.md](TAGS.md)
   Physical tag model and current scope
 

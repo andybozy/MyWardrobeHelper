@@ -2914,6 +2914,7 @@ mod tests {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
             };
 
             init_app(&config).await.expect("initialize database");
@@ -2925,6 +2926,7 @@ mod tests {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
             };
 
             init_app(&config).await.expect("initialize database");

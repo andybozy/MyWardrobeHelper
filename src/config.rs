@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
+use crate::infra::{ENV_LOG_LEVEL, LogLevel};
 
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_LAN_HOST: &str = "0.0.0.0";
@@ -18,6 +19,7 @@ pub struct AppConfig {
     pub host: String,
     pub port: u16,
     pub data_dir: PathBuf,
+    pub log_level: LogLevel,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,6 +27,7 @@ pub struct ConfigOverrides {
     pub host: Option<String>,
     pub port: Option<u16>,
     pub data_dir: Option<PathBuf>,
+    pub log_level: Option<LogLevel>,
     pub lan: bool,
 }
 
@@ -33,6 +36,7 @@ pub struct EnvConfig {
     pub host: Option<String>,
     pub port: Option<u16>,
     pub data_dir: Option<PathBuf>,
+    pub log_level: Option<LogLevel>,
 }
 
 impl AppConfig {
@@ -64,11 +68,16 @@ impl AppConfig {
             .or(env_config.data_dir)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR));
         let data_dir = normalize_path(cwd, data_dir);
+        let log_level = overrides
+            .log_level
+            .or(env_config.log_level)
+            .unwrap_or(LogLevel::Info);
 
         Ok(Self {
             host,
             port,
             data_dir,
+            log_level,
         })
     }
 
@@ -97,6 +106,7 @@ impl EnvConfig {
             host: read_env_string(ENV_HOST),
             port: read_env_port(ENV_PORT)?,
             data_dir: env::var_os(ENV_DATA_DIR).map(PathBuf::from),
+            log_level: read_env_log_level(ENV_LOG_LEVEL)?,
         })
     }
 }
@@ -123,6 +133,14 @@ fn read_env_port(name: &str) -> AppResult<Option<u16>> {
     }
 
     Ok(Some(port))
+}
+
+fn read_env_log_level(name: &str) -> AppResult<Option<LogLevel>> {
+    let Some(raw) = env::var(name).ok() else {
+        return Ok(None);
+    };
+
+    Ok(Some(LogLevel::parse(&raw)?))
 }
 
 fn normalize_path(cwd: &Path, candidate: PathBuf) -> PathBuf {
@@ -166,6 +184,7 @@ mod tests {
         assert_eq!(config.host, DEFAULT_HOST);
         assert_eq!(config.port, DEFAULT_PORT);
         assert_eq!(config.data_dir, cwd.join(DEFAULT_DATA_DIR));
+        assert_eq!(config.log_level, LogLevel::Info);
     }
 
     #[test]
@@ -194,5 +213,19 @@ mod tests {
             AppConfig::from_sources(overrides, EnvConfig::default(), cwd).expect("config parses");
 
         assert_eq!(config.data_dir, cwd.join("custom-data"));
+    }
+
+    #[test]
+    fn env_log_level_is_applied() {
+        let cwd = Path::new("/tmp/mywardrobehelper-tests");
+        let env_config = EnvConfig {
+            log_level: Some(LogLevel::Debug),
+            ..EnvConfig::default()
+        };
+
+        let config = AppConfig::from_sources(ConfigOverrides::default(), env_config, cwd)
+            .expect("config parses");
+
+        assert_eq!(config.log_level, LogLevel::Debug);
     }
 }

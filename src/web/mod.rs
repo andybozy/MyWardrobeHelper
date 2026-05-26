@@ -1,9 +1,12 @@
 use askama::Template;
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use axum::Router;
+use axum::extract::Request;
 use axum::extract::{Form, Multipart, Path, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect};
 use axum::routing::{get, post};
 use mime_guess::MimeGuess;
@@ -17,7 +20,9 @@ use crate::domain::{
     NewLocation, NewTrip, NewTripItem, Trip, UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
-use crate::infra::MediaStorage;
+use crate::infra::{
+    LogLevel, MediaStorage, log_operation, next_request_id, with_transport_surface,
+};
 
 #[derive(Clone)]
 struct WebState {
@@ -471,6 +476,42 @@ fn router(context: AppContext) -> Router {
             context: context.clone(),
         })
         .nest("/api/v1", api::router(context))
+        .layer(middleware::from_fn(request_logging_middleware))
+}
+
+async fn request_logging_middleware(request: Request, next: Next) -> impl IntoResponse {
+    let surface = if request.uri().path().starts_with("/api/v1") {
+        "api"
+    } else {
+        "web"
+    };
+    let request_id = next_request_id("http");
+    let method = request.method().to_string();
+    let path = request.uri().path().to_string();
+    let start = Instant::now();
+
+    let mut response = with_transport_surface(surface, next.run(request)).await;
+    let duration_ms = start.elapsed().as_millis() as u64;
+
+    if let Ok(header_value) = HeaderValue::from_str(&request_id) {
+        response.headers_mut().insert("x-request-id", header_value);
+    }
+
+    log_operation(
+        LogLevel::Info,
+        "http.request",
+        "HTTP request completed",
+        serde_json::json!({
+            "surface": surface,
+            "request_id": request_id,
+            "method": method,
+            "path": path,
+            "status": response.status().as_u16(),
+            "duration_ms": duration_ms,
+        }),
+    );
+
+    response
 }
 
 async fn home_handler(State(state): State<WebState>) -> Result<Html<String>, StatusCode> {
@@ -2309,6 +2350,7 @@ mod tests {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
             };
 
             init_app(&config).await.expect("initialize database");

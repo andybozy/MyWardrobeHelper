@@ -160,7 +160,6 @@ cargo run -- mcp connect
   Bridges STDIO to the local MCP listener created by the unified startup path.
 - `cargo run -- --log-level debug doctor`
   Runs a command with more verbose operational logging.
-  Bridges STDIO to the local MCP listener created by the unified startup path.
 
 ### Current backend domain areas
 
@@ -188,10 +187,12 @@ Current browser areas:
 
 - create items
 - edit items
+- delete items
 - analyze a photo and prefill item fields in the browser form
 - copy a reusable ChatGPT bootstrap prompt and import a pasted suggestion into the same item form
 - track richer lifecycle, acquisition, care, condition, fit, and usage-context metadata on item records
 - upload item images and videos
+- delete item media
 - move items between locations
 - inspect movement history
 - create hierarchical locations
@@ -229,6 +230,7 @@ Items:
 - `POST /api/v1/items/import-suggestion`
 - `GET /api/v1/items/:id`
 - `PATCH /api/v1/items/:id`
+- `DELETE /api/v1/items/:id`
 - `POST /api/v1/items/:id/move`
 - `GET /api/v1/items/:id/movements`
 
@@ -236,6 +238,7 @@ Item media:
 
 - `GET /api/v1/items/:id/media`
 - `POST /api/v1/items/:id/media`
+- `DELETE /api/v1/items/:id/media/:media_id`
 
 Locations:
 
@@ -281,7 +284,9 @@ The backend also exposes an MCP tool surface for Codex and compatible clients.
 - health
 - item listing and item fetch
 - item creation
+- item deletion
 - item photo analysis from a local image path
+- item media deletion
 - location listing and creation
 - item movement and movement history
 - trip listing and trip fetch

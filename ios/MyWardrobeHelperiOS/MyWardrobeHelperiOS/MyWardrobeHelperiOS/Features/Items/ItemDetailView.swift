@@ -3,12 +3,15 @@ import PhotosUI
 import Foundation
 
 struct ItemDetailView: View {
+    @Environment(\.dismiss) private var dismiss
     let itemID: String
     let baseURLString: String
+    let onItemDeleted: (() -> Void)?
 
     @StateObject private var viewModel = ItemDetailViewModel()
     @State private var selectedMediaItems: [PhotosPickerItem] = []
     @State private var isPresentingEditSheet = false
+    @State private var isPresentingDeleteConfirmation = false
 
     var body: some View {
         List {
@@ -82,6 +85,24 @@ struct ItemDetailView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    Task {
+                                        await viewModel.deleteMedia(
+                                            itemID: itemID,
+                                            mediaID: media.id,
+                                            baseURLString: baseURLString
+                                        )
+                                    }
+                                } label: {
+                                    if viewModel.deletingMediaIDs.contains(media.id) {
+                                        Label("Deleting", systemImage: "hourglass")
+                                    } else {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                }
+                                .disabled(viewModel.deletingMediaIDs.contains(media.id))
+                            }
                         }
                     }
 
@@ -119,6 +140,18 @@ struct ItemDetailView: View {
                         isPresentingEditSheet = true
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) {
+                        isPresentingDeleteConfirmation = true
+                    } label: {
+                        if viewModel.isDeletingItem {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "trash")
+                        }
+                    }
+                    .disabled(viewModel.isDeletingItem)
+                }
             }
         }
         .task(id: itemID) {
@@ -133,6 +166,26 @@ struct ItemDetailView: View {
                     baseURLString: baseURLString
                 )
             }
+        }
+        .confirmationDialog(
+            "Delete this item?",
+            isPresented: $isPresentingDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Item", role: .destructive) {
+                Task {
+                    let deleted = await viewModel.deleteItem(
+                        itemID: itemID,
+                        baseURLString: baseURLString
+                    )
+                    if deleted {
+                        onItemDeleted?()
+                        dismiss()
+                    }
+                }
+            }
+        } message: {
+            Text("This removes the item, its media metadata, attached media files, and cascaded packing or movement records from the backend.")
         }
         .onChange(of: selectedMediaItems) { _, newItems in
             guard !newItems.isEmpty else {

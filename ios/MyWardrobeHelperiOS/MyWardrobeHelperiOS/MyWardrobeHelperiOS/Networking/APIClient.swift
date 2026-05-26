@@ -232,6 +232,14 @@ struct APIClient {
         try await sendRequest(pathSegments: ["api", "v1", "items", id], baseURL: baseURL)
     }
 
+    func deleteItem(id: String, baseURL: URL) async throws {
+        try await sendRequestWithoutResponse(
+            pathSegments: ["api", "v1", "items", id],
+            method: "DELETE",
+            baseURL: baseURL
+        )
+    }
+
     func createItem(_ requestBody: CreateItemRequest, baseURL: URL) async throws -> WardrobeItem {
         let bodyData: Data
         do {
@@ -346,6 +354,14 @@ struct APIClient {
             baseURL: baseURL
         )
         return response.media
+    }
+
+    func deleteItemMedia(itemID: String, mediaID: String, baseURL: URL) async throws {
+        try await sendRequestWithoutResponse(
+            pathSegments: ["api", "v1", "items", itemID, "media", mediaID],
+            method: "DELETE",
+            baseURL: baseURL
+        )
     }
 
     func resolvePhysicalTag(

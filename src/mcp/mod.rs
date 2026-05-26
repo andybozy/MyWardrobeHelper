@@ -44,6 +44,12 @@ struct ItemIdArgs {
     item_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct ItemMediaIdArgs {
+    item_id: String,
+    media_id: String,
+}
+
 #[derive(Debug, Deserialize, Default)]
 struct ListItemsArgs {
     q: Option<String>,
@@ -755,6 +761,19 @@ impl McpServer {
                 })
                 .await,
             ),
+            "wardrobe.delete_item" => tool_success(
+                with_args::<ItemIdArgs, _, _>(params.arguments, |args| {
+                    let service = service.clone();
+                    async move {
+                        service.delete_item(&args.item_id).await?;
+                        Ok(json!({
+                            "removed": true,
+                            "item_id": args.item_id
+                        }))
+                    }
+                })
+                .await,
+            ),
             "wardrobe.list_locations" => tool_success(
                 service
                     .list_locations()
@@ -912,6 +931,22 @@ impl McpServer {
                         Ok(json!({
                             "item": result.item,
                             "movement": result.movement
+                        }))
+                    }
+                })
+                .await,
+            ),
+            "wardrobe.delete_item_media" => tool_success(
+                with_args::<ItemMediaIdArgs, _, _>(params.arguments, |args| {
+                    let service = service.clone();
+                    async move {
+                        service
+                            .delete_item_media(&args.item_id, &args.media_id)
+                            .await?;
+                        Ok(json!({
+                            "removed": true,
+                            "item_id": args.item_id,
+                            "media_id": args.media_id
                         }))
                     }
                 })
@@ -1335,6 +1370,20 @@ fn tool_definitions() -> Vec<Value> {
             false,
         ),
         tool_definition(
+            "wardrobe.delete_item",
+            "Delete a wardrobe item from the local backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "item_id": { "type": "string" }
+                },
+                "required": ["item_id"]
+            }),
+            false,
+            false,
+            false,
+        ),
+        tool_definition(
             "wardrobe.list_locations",
             "List storage locations from the local backend.",
             json!({ "type": "object", "additionalProperties": false }),
@@ -1475,6 +1524,21 @@ fn tool_definitions() -> Vec<Value> {
                     "notes": { "type": "string" }
                 },
                 "required": ["item_id"]
+            }),
+            false,
+            false,
+            false,
+        ),
+        tool_definition(
+            "wardrobe.delete_item_media",
+            "Delete one item media record and file from the local backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "item_id": { "type": "string" },
+                    "media_id": { "type": "string" }
+                },
+                "required": ["item_id", "media_id"]
             }),
             false,
             false,
@@ -1657,7 +1721,7 @@ mod tests {
 
     use crate::app::{AppContext, AppLayout, init_app, open_context};
     use crate::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
-    use crate::domain::{NewItem, NewLocation, NewTrip};
+    use crate::domain::{NewItem, NewItemMediaInput, NewLocation, NewTrip};
     use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
     use crate::repositories::SqliteWardrobeRepository;
     use crate::services::WardrobeService;
@@ -1743,6 +1807,16 @@ mod tests {
             tools
                 .iter()
                 .any(|tool| tool["name"] == "wardrobe.register_physical_tag")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["name"] == "wardrobe.delete_item")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["name"] == "wardrobe.delete_item_media")
         );
     }
 
@@ -2077,6 +2151,63 @@ mod tests {
 
         let fetched_after_delete = runtime.block_on(server.handle_line(&format!(
             r#"{{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{{"name":"wardrobe.get_tag","arguments":{{"tag_id":"{tag_id}"}}}}}}"#
+        )));
+        assert_eq!(fetched_after_delete[0]["result"]["isError"], true);
+    }
+
+    #[test]
+    fn item_delete_and_media_delete_tools_use_service_layer() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let sandbox = McpSandbox::new();
+        let context = runtime.block_on(async {
+            let context = sandbox.context().await;
+            let item = context
+                .service
+                .create_item(blank_new_item("Delete MCP Coat"))
+                .await
+                .expect("create item");
+            let media = context
+                .service
+                .attach_item_media(
+                    &item.id,
+                    NewItemMediaInput {
+                        media_kind: String::new(),
+                        original_filename: Some("delete-mcp-coat.jpg".to_string()),
+                        mime_type: "image/jpeg".to_string(),
+                        caption: None,
+                        bytes: b"fake-image-bytes".to_vec(),
+                    },
+                )
+                .await
+                .expect("attach media");
+
+            (context, item.id, media.id, media.relative_file_path)
+        });
+
+        let (context, item_id, media_id, relative_file_path) = context;
+        let media_path = sandbox.data_dir.join(&relative_file_path);
+        assert!(media_path.exists());
+
+        let mut server = initialized_server(context);
+        let deleted_media = runtime.block_on(server.handle_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{{"name":"wardrobe.delete_item_media","arguments":{{"item_id":"{item_id}","media_id":"{media_id}"}}}}}}"#
+        )));
+        assert_eq!(
+            deleted_media[0]["result"]["structuredContent"]["removed"],
+            true
+        );
+        assert!(!media_path.exists());
+
+        let deleted_item = runtime.block_on(server.handle_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{{"name":"wardrobe.delete_item","arguments":{{"item_id":"{item_id}"}}}}}}"#
+        )));
+        assert_eq!(
+            deleted_item[0]["result"]["structuredContent"]["removed"],
+            true
+        );
+
+        let fetched_after_delete = runtime.block_on(server.handle_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{{"name":"wardrobe.get_item","arguments":{{"item_id":"{item_id}"}}}}}}"#
         )));
         assert_eq!(fetched_after_delete[0]["result"]["isError"], true);
     }

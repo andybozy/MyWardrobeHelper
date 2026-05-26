@@ -103,6 +103,94 @@ impl MediaStorage {
         let relative_path = validate_relative_path(relative_file_path)?;
         Ok(self.data_dir.join(relative_path))
     }
+
+    pub async fn delete_relative(&self, relative_file_path: &str) -> AppResult<()> {
+        let relative_path = validate_relative_path(relative_file_path)?;
+        let absolute_path = self.data_dir.join(&relative_path);
+
+        match tokio::fs::remove_file(&absolute_path).await {
+            Ok(()) => {
+                log_operation(
+                    LogLevel::Info,
+                    "media.storage",
+                    "Deleted media file from disk",
+                    serde_json::json!({
+                        "relative_file_path": relative_file_path,
+                        "absolute_path": absolute_path.display().to_string(),
+                    }),
+                );
+                Ok(())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                log_operation(
+                    LogLevel::Warn,
+                    "media.storage",
+                    "Media file was already missing during delete",
+                    serde_json::json!({
+                        "relative_file_path": relative_file_path,
+                        "absolute_path": absolute_path.display().to_string(),
+                    }),
+                );
+                Ok(())
+            }
+            Err(error) => Err(AppError::io(
+                format!("delete media file {}", absolute_path.display()),
+                error,
+            )),
+        }
+    }
+
+    pub async fn remove_item_media_dir_if_empty(&self, item_id: &str) -> AppResult<()> {
+        let item_dir = self.data_dir.join("media").join("items").join(item_id);
+        if !tokio::fs::try_exists(&item_dir).await.map_err(|error| {
+            AppError::io(
+                format!("check item media directory {}", item_dir.display()),
+                error,
+            )
+        })? {
+            return Ok(());
+        }
+
+        let mut entries = tokio::fs::read_dir(&item_dir).await.map_err(|error| {
+            AppError::io(
+                format!("read item media directory {}", item_dir.display()),
+                error,
+            )
+        })?;
+
+        if entries
+            .next_entry()
+            .await
+            .map_err(|error| {
+                AppError::io(
+                    format!("inspect item media directory {}", item_dir.display()),
+                    error,
+                )
+            })?
+            .is_some()
+        {
+            return Ok(());
+        }
+
+        tokio::fs::remove_dir(&item_dir).await.map_err(|error| {
+            AppError::io(
+                format!("remove empty item media directory {}", item_dir.display()),
+                error,
+            )
+        })?;
+
+        log_operation(
+            LogLevel::Debug,
+            "media.storage",
+            "Removed empty item media directory",
+            serde_json::json!({
+                "item_id": item_id,
+                "item_media_dir": item_dir.display().to_string(),
+            }),
+        );
+
+        Ok(())
+    }
 }
 
 fn validate_relative_path(relative_file_path: &str) -> AppResult<PathBuf> {

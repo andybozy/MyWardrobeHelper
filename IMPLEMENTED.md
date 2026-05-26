@@ -639,3 +639,19 @@ Acceptance criteria met:
 - Tests cover logging configuration and representative log/audit emission behavior.
 Notes:
 - The current implementation keeps the stack dependency-light and grep-friendly by using a small in-repo logger rather than adding a remote or SaaS logging dependency.
+
+## SEC-040 - Item and item-media deletion across transports
+Completed: 2026-05-26
+Summary:
+- Added shared service-layer delete flows for wardrobe items and individual item media, including filesystem cleanup for media files and cleanup of physical tags bound to deleted items.
+- Added delete behavior across the browser UI, JSON API, MCP tools, and the native iOS item-detail flow so item removal is not stranded in one transport.
+- Updated API, MCP, README, iOS, and OpenAPI docs so item and media deletion are part of the documented product surface instead of a future note.
+- Added service, API, web, and MCP coverage plus iOS build validation for the new delete behavior.
+Acceptance criteria met:
+- A user can delete an item through the backend and have dependent backend state cleaned up appropriately.
+- A user can delete one media attachment from an item through the backend and have the filesystem file removed.
+- Equivalent delete behavior is available through the web UI, JSON API, and MCP.
+- The native iOS client exposes practical delete actions for items and item media.
+- The relevant docs and OpenAPI contract are current.
+Notes:
+- Media cleanup is best-effort across the database/filesystem boundary, but the shared service now explicitly removes the on-disk media files and prunes empty item-media directories during delete flows.

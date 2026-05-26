@@ -90,12 +90,14 @@ The current app focuses on local-network connection setup:
 - open item detail screens
 - create item records from iOS
 - edit existing item records from iOS
+- delete item records from iOS
 - create a richer item record with lifecycle, condition, care, acquisition, and usage-context metadata
 - show inline create-status feedback when item creation is rejected or fails
 - select one photo during item creation and let the backend prefill fields
 - copy the reusable manual ChatGPT bootstrap prompt during item creation
 - paste a manual ChatGPT response and prefill the same create-item fields
 - upload one or more images/videos from the photo library to an item
+- delete uploaded media from an item
 - show uploaded media entries after success
 - inspect richer lifecycle metadata and derived wear metrics on the item detail screen
 - resolve backend tags manually from iOS

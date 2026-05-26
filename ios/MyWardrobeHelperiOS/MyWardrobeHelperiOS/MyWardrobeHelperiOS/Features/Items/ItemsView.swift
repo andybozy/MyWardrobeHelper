@@ -28,7 +28,14 @@ struct ItemsView: View {
                             NavigationLink {
                                 ItemDetailView(
                                     itemID: item.id,
-                                    baseURLString: connectionViewModel.profile.baseURLString
+                                    baseURLString: connectionViewModel.profile.baseURLString,
+                                    onItemDeleted: {
+                                        Task {
+                                            await itemsViewModel.loadItems(
+                                                baseURLString: connectionViewModel.profile.baseURLString
+                                            )
+                                        }
+                                    }
                                 )
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {

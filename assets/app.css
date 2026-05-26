@@ -372,6 +372,14 @@ button {
     cursor: pointer;
 }
 
+.danger-button {
+    background: linear-gradient(135deg, #b44a37 0%, #7c271a 100%);
+}
+
+.inline-danger-form {
+    margin-top: 0.8rem;
+}
+
 .inline-form {
     display: inline-flex;
     gap: 0.5rem;

@@ -8,6 +8,8 @@ final class ItemDetailViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var isSaving = false
     @Published var isUploading = false
+    @Published var isDeletingItem = false
+    @Published var deletingMediaIDs: Set<String> = []
     @Published var uploadProgress: Double = 0
     @Published var message = "Item detail has not loaded yet."
 
@@ -151,6 +153,39 @@ final class ItemDetailViewModel: ObservableObject {
 
             await loadItem(id: itemID, baseURLString: baseURLString)
             message = "Uploaded \(uploads.count) media file(s) to the backend."
+        } catch {
+            message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    func deleteItem(itemID: String, baseURLString: String) async -> Bool {
+        isDeletingItem = true
+        defer { isDeletingItem = false }
+
+        do {
+            let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
+            try await apiClient.deleteItem(id: itemID, baseURL: baseURL)
+            item = nil
+            media = []
+            message = "Deleted the item from the backend."
+            return true
+        } catch {
+            message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+    }
+
+    func deleteMedia(itemID: String, mediaID: String, baseURLString: String) async {
+        deletingMediaIDs.insert(mediaID)
+        defer { deletingMediaIDs.remove(mediaID) }
+
+        do {
+            let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
+            try await apiClient.deleteItemMedia(itemID: itemID, mediaID: mediaID, baseURL: baseURL)
+            media.removeAll { $0.id == mediaID }
+            message = media.isEmpty
+                ? "Deleted the media from the backend. No media remains on this item."
+                : "Deleted the media from the backend."
         } catch {
             message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

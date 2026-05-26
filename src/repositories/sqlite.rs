@@ -281,6 +281,51 @@ impl SqliteWardrobeRepository {
             .collect::<AppResult<Vec<_>>>()
     }
 
+    pub async fn get_item_media_for_item(
+        &self,
+        item_id: &str,
+        media_id: &str,
+    ) -> AppResult<Option<ItemMedia>> {
+        let mut connection = self.connect().await?;
+        let row = sqlx::query(
+            "SELECT
+                id, item_id, media_kind, relative_file_path, original_filename, mime_type,
+                file_size_bytes, duration_ms, width, height, caption, sort_order, created_at
+             FROM item_media
+             WHERE id = ? AND item_id = ?",
+        )
+        .bind(media_id)
+        .bind(item_id)
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| AppError::database("get item media for item", error))?;
+
+        row.map(map_item_media_row).transpose()
+    }
+
+    pub async fn delete_item_media(&self, item_id: &str, media_id: &str) -> AppResult<()> {
+        let mut connection = self.connect().await?;
+        sqlx::query("DELETE FROM item_media WHERE id = ? AND item_id = ?")
+            .bind(media_id)
+            .bind(item_id)
+            .execute(&mut connection)
+            .await
+            .map_err(|error| AppError::database("delete item media", error))?;
+
+        Ok(())
+    }
+
+    pub async fn delete_item(&self, item_id: &str) -> AppResult<()> {
+        let mut connection = self.connect().await?;
+        sqlx::query("DELETE FROM items WHERE id = ?")
+            .bind(item_id)
+            .execute(&mut connection)
+            .await
+            .map_err(|error| AppError::database("delete item", error))?;
+
+        Ok(())
+    }
+
     pub async fn move_item(
         &self,
         movement_id: &str,
@@ -712,6 +757,24 @@ impl SqliteWardrobeRepository {
             .map_err(|error| AppError::database("delete physical tag", error))?;
 
         Ok(())
+    }
+
+    pub async fn delete_physical_tags_for_bound_entity(
+        &self,
+        entity_type: &str,
+        entity_id: &str,
+    ) -> AppResult<u64> {
+        let mut connection = self.connect().await?;
+        let result = sqlx::query(
+            "DELETE FROM physical_tags WHERE bound_entity_type = ? AND bound_entity_id = ?",
+        )
+        .bind(entity_type)
+        .bind(entity_id)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("delete physical tags for bound entity", error))?;
+
+        Ok(result.rows_affected())
     }
 
     pub async fn resolve_physical_tag(

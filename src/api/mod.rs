@@ -508,13 +508,19 @@ pub fn router(context: AppContext) -> Router {
         )
         .route(
             "/items/{id}",
-            get(get_item_handler).patch(update_item_handler),
+            get(get_item_handler)
+                .patch(update_item_handler)
+                .delete(delete_item_handler),
         )
         .route("/items/{id}/move", post(move_item_handler))
         .route("/items/{id}/movements", get(list_item_movements_handler))
         .route(
             "/items/{id}/media",
             get(list_item_media_handler).post(upload_item_media_handler),
+        )
+        .route(
+            "/items/{id}/media/{media_id}",
+            axum::routing::delete(delete_item_media_handler),
         )
         .route(
             "/locations",
@@ -758,6 +764,20 @@ async fn update_item_handler(
     Ok(Json(ItemResponse::from(updated)))
 }
 
+async fn delete_item_handler(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .context
+        .service
+        .delete_item(&id)
+        .await
+        .map_err(item_related_error(&id))?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn move_item_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
@@ -886,6 +906,20 @@ async fn upload_item_media_handler(
         StatusCode::CREATED,
         Json(ItemMediaListResponse { media: created }),
     ))
+}
+
+async fn delete_item_media_handler(
+    State(state): State<ApiState>,
+    Path((id, media_id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .context
+        .service
+        .delete_item_media(&id, &media_id)
+        .await
+        .map_err(item_media_related_error(&id, &media_id))?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn analyze_item_photo_handler(
@@ -1730,6 +1764,34 @@ fn item_related_error(item_id: &str) -> impl Fn(AppError) -> ApiError + '_ {
     }
 }
 
+fn item_media_related_error<'a>(
+    item_id: &'a str,
+    media_id: &'a str,
+) -> impl Fn(AppError) -> ApiError + 'a {
+    move |error| match error {
+        AppError::InvalidArgument(message)
+            if message.contains("item media") && message.contains("does not exist") =>
+        {
+            ApiError::not_found(
+                "ITEM_MEDIA_NOT_FOUND",
+                "Item media not found",
+                Some(json!({
+                    "item_id": item_id,
+                    "media_id": media_id
+                })),
+            )
+        }
+        AppError::InvalidArgument(message) if message.contains("does not exist") => {
+            ApiError::not_found(
+                "ITEM_NOT_FOUND",
+                "Item not found",
+                Some(json!({ "item_id": item_id })),
+            )
+        }
+        other => ApiError::from(other),
+    }
+}
+
 async fn read_analysis_upload(mut multipart: Multipart) -> Result<AnalyzeItemPhotoInput, ApiError> {
     while let Some(field) = multipart.next_field().await.map_err(|_| {
         ApiError::bad_request(
@@ -2231,6 +2293,95 @@ mod tests {
                 .unwrap()
                 .contains(&item_id)
         );
+    }
+
+    #[tokio::test]
+    async fn item_delete_and_media_delete_routes_remove_backend_state() {
+        let sandbox = ApiSandbox::new();
+        let app = router(sandbox.context().await);
+
+        let created = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/items")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "name": "Delete Route Coat" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("create item response");
+        let created_body = to_json(created.into_body()).await;
+        let item_id = created_body["id"].as_str().unwrap().to_string();
+
+        let boundary = "mwh-delete-boundary";
+        let multipart_body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"coat.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nfake-image-bytes\r\n--{boundary}--\r\n"
+        );
+
+        let upload = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/items/{item_id}/media"))
+                    .header(
+                        "content-type",
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(multipart_body))
+                    .unwrap(),
+            )
+            .await
+            .expect("upload media response");
+        let upload_body = to_json(upload.into_body()).await;
+        let media_id = upload_body["media"][0]["id"].as_str().unwrap().to_string();
+        let relative_file_path = upload_body["media"][0]["relative_file_path"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(sandbox.data_dir.join(&relative_file_path).exists());
+
+        let deleted_media = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/items/{item_id}/media/{media_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("delete media response");
+        assert_eq!(deleted_media.status(), StatusCode::NO_CONTENT);
+        assert!(!sandbox.data_dir.join(&relative_file_path).exists());
+
+        let deleted_item = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/items/{item_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("delete item response");
+        assert_eq!(deleted_item.status(), StatusCode::NO_CONTENT);
+
+        let missing_item = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/items/{item_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("get deleted item response");
+        assert_eq!(missing_item.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

@@ -42,7 +42,7 @@ The repository now has a working local-first stack:
 - A server-rendered browser UI now ships with a dashboard and status page
 - A versioned JSON API foundation now ships under `/api/v1`
 - An embedded STDIO MCP server now ships for live wardrobe tool use
-- Item create/view/edit flows and filesystem-backed media upload now work through the backend
+- Item create/view/edit/delete flows and filesystem-backed media upload/deletion now work through the backend
 - Hierarchical locations and movement history now work through the backend, web UI, API, and MCP
 - Trip CRUD and packing-list status flows now work through the backend, web UI, API, and MCP
 - The native iOS app now stores a backend profile and can test `/api/v1/health` and `/api/v1/server-info`
@@ -56,7 +56,7 @@ The repository now has a working local-first stack:
 - Codex-bin photo analysis can now suggest item fields through the backend, web item form, JSON API, iOS create flow, and MCP
 - A personal ChatGPT bootstrap-and-paste path now lets users prefill item fields through the same backend suggestion model without spending backend-side Codex quota
 - Items now support richer lifecycle, acquisition, care, condition, fit, and usage-context metadata with backend-derived wear metrics
-- The native iOS companion app now covers connection setup, item browsing, richer item detail, metadata-heavy item creation, media upload, and tag-resolution groundwork
+- The native iOS companion app now covers connection setup, item browsing, richer item detail, metadata-heavy item creation, media upload/deletion, item deletion, and tag-resolution groundwork
 - The native iOS companion app can now pair as a trusted device, store its backend-issued certificate bundle in Keychain, and maintain a reconnecting keepalive session against the backend pairing/session APIs
 - Structured operational logs and a separate audit trail now persist under `.data/logs/` with CLI- and env-configurable verbosity
 

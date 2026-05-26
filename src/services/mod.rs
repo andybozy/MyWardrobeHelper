@@ -288,6 +288,40 @@ impl WardrobeService {
         self.repository.list_item_media(item_id).await
     }
 
+    pub async fn delete_item(&self, item_id: &str) -> AppResult<()> {
+        let item_id = require_identifier("item id", item_id)?;
+        let item = self.repository.get_item(item_id).await?.ok_or_else(|| {
+            AppError::invalid_argument(format!("item `{item_id}` does not exist"))
+        })?;
+        let media = self.repository.list_item_media(item_id).await?;
+
+        self.repository.delete_item(item_id).await?;
+        let deleted_tag_count = self
+            .repository
+            .delete_physical_tags_for_bound_entity("item", item_id)
+            .await?;
+
+        for entry in &media {
+            self.media_storage
+                .delete_relative(&entry.relative_file_path)
+                .await?;
+        }
+        self.media_storage
+            .remove_item_media_dir_if_empty(item_id)
+            .await?;
+
+        audit(
+            "item.delete",
+            serde_json::json!({
+                "item_id": item.id,
+                "name": item.name,
+                "deleted_media_count": media.len(),
+                "deleted_bound_tag_count": deleted_tag_count,
+            }),
+        );
+        Ok(())
+    }
+
     pub async fn attach_item_media(
         &self,
         item_id: &str,
@@ -343,6 +377,45 @@ impl WardrobeService {
             }),
         );
         Ok(media)
+    }
+
+    pub async fn delete_item_media(&self, item_id: &str, media_id: &str) -> AppResult<()> {
+        let item_id = require_identifier("item id", item_id)?;
+        if self.repository.get_item(item_id).await?.is_none() {
+            return Err(AppError::invalid_argument(format!(
+                "item `{item_id}` does not exist"
+            )));
+        }
+
+        let media_id = require_identifier("media id", media_id)?;
+        let media = self
+            .repository
+            .get_item_media_for_item(item_id, media_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::invalid_argument(format!(
+                    "item media `{media_id}` does not exist for item `{item_id}`"
+                ))
+            })?;
+
+        self.repository.delete_item_media(item_id, media_id).await?;
+        self.media_storage
+            .delete_relative(&media.relative_file_path)
+            .await?;
+        self.media_storage
+            .remove_item_media_dir_if_empty(item_id)
+            .await?;
+
+        audit(
+            "item.media.delete",
+            serde_json::json!({
+                "item_id": media.item_id,
+                "media_id": media.id,
+                "media_kind": media.media_kind,
+                "relative_file_path": media.relative_file_path,
+            }),
+        );
+        Ok(())
     }
 
     pub async fn move_item(
@@ -1995,6 +2068,115 @@ mod tests {
                 .data_dir
                 .join(&media_list[0].relative_file_path)
                 .is_file()
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_item_media_removes_record_and_file() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+
+        let item = service
+            .create_item(NewItem {
+                name: "Delete Test Shell".to_string(),
+                ..blank_new_item("")
+            })
+            .await
+            .expect("create item");
+
+        let media = service
+            .attach_item_media(
+                &item.id,
+                NewItemMediaInput {
+                    media_kind: String::new(),
+                    original_filename: Some("delete-shell.jpg".to_string()),
+                    mime_type: "image/jpeg".to_string(),
+                    caption: None,
+                    bytes: b"fake-image-bytes".to_vec(),
+                },
+            )
+            .await
+            .expect("attach media");
+
+        let media_path = sandbox.data_dir.join(&media.relative_file_path);
+        assert!(media_path.is_file());
+
+        service
+            .delete_item_media(&item.id, &media.id)
+            .await
+            .expect("delete media");
+
+        assert!(
+            service
+                .list_item_media(&item.id)
+                .await
+                .expect("list media")
+                .is_empty()
+        );
+        assert!(!media_path.exists());
+    }
+
+    #[tokio::test]
+    async fn delete_item_removes_media_files_and_bound_tags() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+
+        let item = service
+            .create_item(NewItem {
+                name: "Delete Test Coat".to_string(),
+                ..blank_new_item("")
+            })
+            .await
+            .expect("create item");
+
+        let media = service
+            .attach_item_media(
+                &item.id,
+                NewItemMediaInput {
+                    media_kind: String::new(),
+                    original_filename: Some("delete-coat.jpg".to_string()),
+                    mime_type: "image/jpeg".to_string(),
+                    caption: Some("Front".to_string()),
+                    bytes: b"fake-image-bytes".to_vec(),
+                },
+            )
+            .await
+            .expect("attach media");
+
+        let tag = service
+            .register_physical_tag(NewPhysicalTag {
+                tag_type: "nfc".to_string(),
+                external_identifier: "DELETE-TEST-TAG".to_string(),
+                label: Some("Delete Test Tag".to_string()),
+                bound_entity_type: "item".to_string(),
+                bound_entity_id: item.id.clone(),
+                notes: None,
+            })
+            .await
+            .expect("register tag");
+
+        let media_path = sandbox.data_dir.join(&media.relative_file_path);
+        assert!(media_path.exists());
+
+        service.delete_item(&item.id).await.expect("delete item");
+
+        assert!(
+            service
+                .get_item(&item.id)
+                .await
+                .expect("get item")
+                .is_none()
+        );
+        assert!(!media_path.exists());
+        assert!(
+            service
+                .resolve_physical_tag(ResolvePhysicalTagInput {
+                    tag_type: tag.tag_type,
+                    external_identifier: tag.external_identifier,
+                })
+                .await
+                .expect("resolve tag")
+                .is_none()
         );
     }
 

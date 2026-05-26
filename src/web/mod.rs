@@ -97,6 +97,7 @@ struct ItemField {
 #[derive(Debug, Clone)]
 struct MediaView {
     url: String,
+    delete_url: String,
     media_kind: String,
     original_filename: String,
     caption: String,
@@ -109,6 +110,7 @@ struct ItemDetailView {
     id: String,
     name: String,
     edit_url: String,
+    delete_url: String,
     upload_url: String,
     move_url: String,
 }
@@ -444,11 +446,16 @@ fn router(context: AppContext) -> Router {
         .route("/items/new", get(item_new_handler))
         .route("/items/{id}", get(item_detail_handler))
         .route("/items/{id}/move", post(item_move_handler))
+        .route("/items/{id}/delete", post(item_delete_handler))
         .route(
             "/items/{id}/edit",
             get(item_edit_handler).post(item_update_handler),
         )
         .route("/items/{id}/media", post(item_media_upload_handler))
+        .route(
+            "/items/{id}/media/{media_id}/delete",
+            post(item_media_delete_handler),
+        )
         .route(
             "/locations",
             get(locations_handler).post(location_create_handler),
@@ -744,6 +751,7 @@ async fn item_detail_handler(
             id: item.id.clone(),
             name: item.name.clone(),
             edit_url: format!("/items/{}/edit", item.id),
+            delete_url: format!("/items/{}/delete", item.id),
             upload_url: format!("/items/{}/media", item.id),
             move_url: format!("/items/{}/move", item.id),
         },
@@ -886,6 +894,34 @@ async fn item_media_upload_handler(
     }
 
     Ok(Redirect::to(&format!("/items/{id}")))
+}
+
+async fn item_media_delete_handler(
+    State(state): State<WebState>,
+    Path((id, media_id)): Path<(String, String)>,
+) -> Result<Redirect, StatusCode> {
+    state
+        .context
+        .service
+        .delete_item_media(&id, &media_id)
+        .await
+        .map_err(internal_error_status)?;
+
+    Ok(Redirect::to(&format!("/items/{id}")))
+}
+
+async fn item_delete_handler(
+    State(state): State<WebState>,
+    Path(id): Path<String>,
+) -> Result<Redirect, StatusCode> {
+    state
+        .context
+        .service
+        .delete_item(&id)
+        .await
+        .map_err(internal_error_status)?;
+
+    Ok(Redirect::to("/items"))
 }
 
 async fn item_move_handler(
@@ -1690,6 +1726,7 @@ fn invalid_form_status(error: AppError) -> StatusCode {
 fn media_view(media: ItemMedia) -> MediaView {
     MediaView {
         url: format!("/{}", media.relative_file_path),
+        delete_url: format!("/items/{}/media/{}/delete", media.item_id, media.id),
         media_kind: media.media_kind,
         original_filename: media.original_filename,
         caption: media.caption.unwrap_or_default(),
@@ -1984,6 +2021,63 @@ mod tests {
         assert!(html.contains("Travel Sweater"));
         assert!(html.contains("Front view"));
         assert!(html.contains("Media Gallery"));
+    }
+
+    #[tokio::test]
+    async fn item_delete_and_media_delete_routes_redirect_and_remove_files() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let item = context
+            .service
+            .create_item(NewItem {
+                name: "Delete Web Shell".to_string(),
+                ..blank_new_item("")
+            })
+            .await
+            .expect("create sample item");
+        let media = context
+            .service
+            .attach_item_media(
+                &item.id,
+                NewItemMediaInput {
+                    media_kind: String::new(),
+                    original_filename: Some("delete-web-shell.jpg".to_string()),
+                    mime_type: "image/jpeg".to_string(),
+                    caption: Some("Front".to_string()),
+                    bytes: b"fake-image-bytes".to_vec(),
+                },
+            )
+            .await
+            .expect("attach sample media");
+        let media_path = sandbox.data_dir.join(&media.relative_file_path);
+        assert!(media_path.exists());
+
+        let app = router(context);
+        let delete_media = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/items/{}/media/{}/delete", item.id, media.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("delete media response");
+        assert_eq!(delete_media.status(), StatusCode::SEE_OTHER);
+        assert!(!media_path.exists());
+
+        let delete_item = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/items/{}/delete", item.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("delete item response");
+        assert_eq!(delete_item.status(), StatusCode::SEE_OTHER);
     }
 
     #[tokio::test]

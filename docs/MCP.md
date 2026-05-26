@@ -48,10 +48,12 @@ Implemented tools:
 - `wardrobe.get_item`
 - `wardrobe.create_item`
 - `wardrobe.update_item`
+- `wardrobe.delete_item`
 - `wardrobe.analyze_item_photo`
 - `wardrobe.list_locations`
 - `wardrobe.create_location`
 - `wardrobe.move_item`
+- `wardrobe.delete_item_media`
 - `wardrobe.get_item_movements`
 - `wardrobe.list_trips`
 - `wardrobe.create_trip`
@@ -99,6 +101,7 @@ Current filtering support:
 - `wardrobe.list_items` accepts optional `q`, `category`, `brand`, `season`, `current_location_id`, and `status` arguments
 - `wardrobe.analyze_item_photo` accepts a local `image_path` argument and returns structured item-field suggestions from the Codex-backed backend
 - `wardrobe.create_item` and `wardrobe.update_item` now accept the richer lifecycle, acquisition, care, condition, fit, and usage-context metadata supported by the shared item model
+- `wardrobe.delete_item` and `wardrobe.delete_item_media` now expose destructive cleanup flows through the same backend service layer used by the browser UI and JSON API
 - `wardrobe.list_tags`, `wardrobe.get_tag`, `wardrobe.register_physical_tag`, and `wardrobe.resolve_physical_tag` expose live physical-tag operations through the same backend service layer used by the JSON API
 - `wardrobe.update_physical_tag` and `wardrobe.delete_physical_tag` now complete the physical-tag lifecycle through the same backend service layer
 

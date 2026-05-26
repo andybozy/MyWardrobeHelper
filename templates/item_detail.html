@@ -11,6 +11,9 @@
         <p class="panel-label">Actions</p>
         <p class="endpoint"><a href="{{ item.edit_url }}">Edit item</a></p>
         <p class="endpoint-note"><a href="/items">Back to the full item list</a></p>
+        <form method="post" action="{{ item.delete_url }}" class="inline-danger-form">
+            <button type="submit" class="danger-button">Delete item</button>
+        </form>
     </aside>
 </section>
 
@@ -95,6 +98,9 @@
                     {% if entry.caption != "" %}
                     <em>{{ entry.caption }}</em>
                     {% endif %}
+                    <form method="post" action="{{ entry.delete_url }}" class="inline-danger-form">
+                        <button type="submit" class="danger-button">Delete media</button>
+                    </form>
                 </figcaption>
             </figure>
             {% endfor %}

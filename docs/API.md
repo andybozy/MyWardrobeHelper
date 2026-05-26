@@ -5,12 +5,12 @@
 The JSON API foundation is available under `/api/v1`. It currently covers:
 
 - health and runtime info
-- item list/create/get/update
+- item list/create/get/update/delete
 - richer item lifecycle, acquisition, care, condition, fit, and usage-context metadata
 - item photo analysis for field suggestions
 - external ChatGPT suggestion bootstrap and pasted-suggestion import
 - item move and movement history
-- item media list/upload
+- item media list/upload/delete
 - location list/create/get
 - trip list/create/get/update
 - trip item list/create/update/delete
@@ -18,8 +18,6 @@ The JSON API foundation is available under `/api/v1`. It currently covers:
 - trusted device pairing and backend session primitives
 - shared item filtering via query parameters
 - a stable JSON error envelope
-
-Item deletion and media deletion remain future sections.
 
 ## Versioning
 
@@ -52,6 +50,7 @@ Items:
 - `POST /api/v1/items/import-suggestion`
 - `GET /api/v1/items/:id`
 - `PATCH /api/v1/items/:id`
+- `DELETE /api/v1/items/:id`
 - `POST /api/v1/items/:id/move`
 - `GET /api/v1/items/:id/movements`
 
@@ -59,6 +58,7 @@ Item media:
 
 - `GET /api/v1/items/:id/media`
 - `POST /api/v1/items/:id/media`
+- `DELETE /api/v1/items/:id/media/:media_id`
 
 Locations:
 
@@ -790,7 +790,6 @@ Behavior notes:
 Current limitations:
 
 - width, height, and duration metadata are not extracted yet
-- no delete endpoint yet
 - no thumbnail generation yet
 
 ## OpenAPI

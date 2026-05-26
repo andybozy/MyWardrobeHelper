@@ -437,3 +437,18 @@ Acceptance criteria met:
 - Documentation examples and support text were reviewed against the current Rust domain model, OpenAPI contract, and iOS client models before completion.
 Notes:
 - This section focused on operator truthfulness and example drift, not new runtime functionality.
+
+## SEC-027 - iOS connection timeout diagnostics and LAN troubleshooting
+Completed: 2026-05-26
+Summary:
+- Improved the iOS connection-test flow so common local-network misconfigurations fail with targeted guidance instead of a generic timeout.
+- Added client-side preflight validation for `0.0.0.0` and for loopback URLs on physical-device builds before the app waits on a doomed network request.
+- Added clearer connection-screen guidance and iOS troubleshooting docs for simulator-safe loopback URLs versus physical-device LAN URLs and bind-mode expectations.
+Acceptance criteria met:
+- On a physical iPhone or iPad build, entering `127.0.0.1` or `localhost` for the backend URL now fails fast with a clear message instead of waiting for a network timeout.
+- Timeout and transport failures from the iOS connection test now include actionable guidance about using a LAN URL and running the backend in a LAN-accessible mode.
+- The iOS connection screen guidance and `docs/IOS.md` now explain simulator testing versus physical-device LAN testing consistently.
+- The iOS source remains type-consistent and the documented iOS build validation path passes.
+Notes:
+- This section stayed focused on diagnostics and operator clarity and did not add Bonjour discovery or pairing logic.
+- The backend remains the source of truth; this is a client-side troubleshooting improvement.

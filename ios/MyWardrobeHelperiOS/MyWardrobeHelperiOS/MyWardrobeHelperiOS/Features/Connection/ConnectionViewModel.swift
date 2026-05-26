@@ -44,6 +44,7 @@ final class ConnectionViewModel: ObservableObject {
 
         do {
             let baseURL = try apiClient.normalizedBaseURL(from: profile.baseURLString)
+            try apiClient.validateConnectionTarget(baseURL: baseURL)
             let health = try await apiClient.fetchHealth(baseURL: baseURL)
             let serverInfo = try await apiClient.fetchServerInfo(baseURL: baseURL)
 
@@ -56,7 +57,11 @@ final class ConnectionViewModel: ObservableObject {
         } catch {
             healthResponse = nil
             serverInfoResponse = nil
-            connectionMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            if let baseURL = try? apiClient.normalizedBaseURL(from: profile.baseURLString) {
+                connectionMessage = apiClient.connectionMessage(for: baseURL, error: error)
+            } else {
+                connectionMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
         }
     }
 }

@@ -2,6 +2,8 @@ import Foundation
 
 enum APIClientError: LocalizedError {
     case invalidBaseURL
+    case nonRoutableBindAddress
+    case deviceLoopbackAddress
     case invalidResponse
     case badStatusCode(Int)
     case serverMessage(String)
@@ -13,6 +15,10 @@ enum APIClientError: LocalizedError {
         switch self {
         case .invalidBaseURL:
             return "Enter a valid backend URL such as http://192.168.1.10:8787."
+        case .nonRoutableBindAddress:
+            return "0.0.0.0 is only a backend bind address. Use the printed LAN URL such as http://192.168.1.10:8787 on iPhone or iPad."
+        case .deviceLoopbackAddress:
+            return "127.0.0.1 and localhost only work on the same Mac. On a physical iPhone or iPad, use your Mac's LAN URL such as http://192.168.1.10:8787."
         case .invalidResponse:
             return "The backend returned an unexpected response."
         case let .badStatusCode(code):
@@ -47,11 +53,42 @@ struct APIClient {
             throw APIClientError.invalidBaseURL
         }
 
+        if url.host == "0.0.0.0" {
+            throw APIClientError.nonRoutableBindAddress
+        }
+
         if url.path.isEmpty {
             url.append(path: "")
         }
 
         return url
+    }
+
+    func validateConnectionTarget(baseURL: URL) throws {
+        guard let host = baseURL.host?.lowercased() else {
+            throw APIClientError.invalidBaseURL
+        }
+
+        #if targetEnvironment(simulator)
+        let runningOnSimulator = true
+        #else
+        let runningOnSimulator = false
+        #endif
+
+        if !runningOnSimulator && isLoopbackHost(host) {
+            throw APIClientError.deviceLoopbackAddress
+        }
+    }
+
+    func connectionMessage(for baseURL: URL, error: Error) -> String {
+        if let clientError = error as? APIClientError {
+            if let message = troubleshootingMessage(for: baseURL, clientError: clientError) {
+                return message
+            }
+            return clientError.errorDescription ?? clientError.localizedDescription
+        }
+
+        return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 
     func fetchHealth(baseURL: URL) async throws -> HealthResponse {
@@ -254,5 +291,31 @@ struct APIClient {
         body.append(Data("--\(boundary)--\(lineBreak)".utf8))
 
         return body
+    }
+
+    private func troubleshootingMessage(
+        for baseURL: URL,
+        clientError: APIClientError
+    ) -> String? {
+        guard case let .transport(error) = clientError, let urlError = error as? URLError else {
+            return nil
+        }
+
+        switch urlError.code {
+        case .timedOut, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
+            return """
+            Connection to \(baseURL.absoluteString) failed. If you are testing from a physical iPhone or iPad, use your Mac's LAN URL, make sure the backend is running in a LAN-accessible mode such as `cargo run --release`, and avoid 127.0.0.1 or 0.0.0.0.
+            """
+        case .notConnectedToInternet:
+            return """
+            The device appears to be offline. Make sure the iPhone or iPad is on the same local network as the backend machine before testing again.
+            """
+        default:
+            return nil
+        }
+    }
+
+    private func isLoopbackHost(_ host: String) -> Bool {
+        host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 }

@@ -111,6 +111,12 @@ Recommended examples:
 
 The app does not assume `localhost` on device. Manual URL entry is the current expected path.
 
+Important URL rules:
+
+- `127.0.0.1` and `localhost` are only valid on the same Mac, typically in the iOS simulator.
+- `0.0.0.0` is never a valid client URL for the app. It is only a backend bind address.
+- On a physical iPhone or iPad, use the Mac's actual LAN URL such as `http://192.168.x.x:8787`.
+
 ## Local network and transport settings
 
 The Xcode project now includes:
@@ -134,6 +140,17 @@ Displayed information:
 - backend version
 - bind URL, local URL, and optional LAN URL
 - backend data directory path
+
+## Troubleshooting timeouts
+
+If the app says the request timed out, check these first:
+
+1. Make sure the backend is running in a LAN-accessible mode:
+   `cargo run --release`
+2. On a physical iPhone or iPad, do not use `127.0.0.1`, `localhost`, or `0.0.0.0`.
+3. Use the Mac's printed LAN URL instead, such as `http://192.168.x.x:8787`.
+4. Make sure the phone and the backend machine are on the same local network.
+5. If the backend is running with `cargo run -- serve`, remember that this stays loopback-only unless you explicitly supply a LAN-capable host.
 
 ## Current limitations
 

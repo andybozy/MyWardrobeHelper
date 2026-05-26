@@ -76,6 +76,7 @@ struct ConnectionView: View {
                     Label("The Rust backend remains the source of truth.", systemImage: "externaldrive")
                     Label("Use a LAN URL such as http://192.168.1.10:8787 on a physical device.", systemImage: "network")
                     Label("Use 127.0.0.1 only when the app runs on the same Mac, not on an iPhone or iPad.", systemImage: "info.circle")
+                    Label("Do not use 0.0.0.0 in the app. It is only a backend bind address, not a reachable client URL.", systemImage: "exclamationmark.triangle")
                 }
             }
             .navigationTitle("MyWardrobeHelper")

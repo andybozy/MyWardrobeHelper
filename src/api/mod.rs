@@ -11,7 +11,7 @@ use crate::domain::{
     AnalyzeItemPhotoInput, Item, ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location,
     MoveItemInput, Movement, NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip,
     NewTripItem, PhysicalTag, ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem,
-    UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
+    UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput, UpdateTripItemInput,
 };
 use crate::error::AppError;
 
@@ -346,6 +346,16 @@ struct CreatePhysicalTagRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct PatchPhysicalTagRequest {
+    tag_type: Option<String>,
+    external_identifier: Option<String>,
+    label: Option<String>,
+    bound_entity_type: Option<String>,
+    bound_entity_id: Option<String>,
+    notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct PatchTripItemRequest {
     planned_day: Option<String>,
     status: Option<String>,
@@ -427,7 +437,12 @@ pub fn router(context: AppContext) -> Router {
         )
         .route("/tags", get(list_tags_handler).post(create_tag_handler))
         .route("/tags/resolve", post(resolve_tag_handler))
-        .route("/tags/{id}", get(get_tag_handler))
+        .route(
+            "/tags/{id}",
+            get(get_tag_handler)
+                .patch(update_tag_handler)
+                .delete(delete_tag_handler),
+        )
         .with_state(ApiState { context })
 }
 
@@ -1078,6 +1093,63 @@ async fn get_tag_handler(
         })?;
 
     Ok(Json(PhysicalTagResponse::from(tag)))
+}
+
+async fn update_tag_handler(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    Json(request): Json<PatchPhysicalTagRequest>,
+) -> Result<Json<PhysicalTagResponse>, ApiError> {
+    let existing = state
+        .context
+        .service
+        .get_physical_tag(&id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "TAG_NOT_FOUND",
+                "Physical tag not found",
+                Some(json!({ "tag_id": id.clone() })),
+            )
+        })?;
+
+    let updated = state
+        .context
+        .service
+        .update_physical_tag(
+            &id,
+            UpdatePhysicalTagInput {
+                tag_type: request.tag_type.unwrap_or(existing.tag_type),
+                external_identifier: request
+                    .external_identifier
+                    .unwrap_or(existing.external_identifier),
+                label: request.label.or(existing.label),
+                bound_entity_type: request
+                    .bound_entity_type
+                    .unwrap_or(existing.bound_entity_type),
+                bound_entity_id: request.bound_entity_id.unwrap_or(existing.bound_entity_id),
+                notes: request.notes.or(existing.notes),
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(PhysicalTagResponse::from(updated)))
+}
+
+async fn delete_tag_handler(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .context
+        .service
+        .delete_physical_tag(&id)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn resolve_tag_handler(
@@ -2202,6 +2274,122 @@ mod tests {
         assert_eq!(resolved_tag.status(), StatusCode::OK);
         let resolved_body = to_json(resolved_tag.into_body()).await;
         assert_eq!(resolved_body["entity_name"], "Corduroy Overshirt");
+    }
+
+    #[tokio::test]
+    async fn physical_tag_routes_support_update_and_delete() {
+        let sandbox = ApiSandbox::new();
+        let app = router(sandbox.context().await);
+
+        let created_location = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/locations")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "Travel Shelf",
+                            "location_type": "Shelf"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("create location response");
+        let location_body = to_json(created_location.into_body()).await;
+        let location_id = location_body["id"].as_str().unwrap().to_string();
+
+        let created_item = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/items")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "name": "Travel Coat" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .expect("create item response");
+        let item_body = to_json(created_item.into_body()).await;
+        let item_id = item_body["id"].as_str().unwrap().to_string();
+
+        let created_tag = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/tags")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "tag_type": "nfc",
+                            "external_identifier": "update-tag-001",
+                            "label": "Shelf NFC",
+                            "bound_entity_type": "location",
+                            "bound_entity_id": location_id
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("create tag response");
+        let tag_body = to_json(created_tag.into_body()).await;
+        let tag_id = tag_body["id"].as_str().unwrap().to_string();
+
+        let updated_tag = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!("/tags/{tag_id}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "label": "Travel Coat NFC",
+                            "bound_entity_type": "item",
+                            "bound_entity_id": item_id,
+                            "notes": "Moved to garment tag"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("update tag response");
+        assert_eq!(updated_tag.status(), StatusCode::OK);
+        let updated_body = to_json(updated_tag.into_body()).await;
+        assert_eq!(updated_body["label"], "Travel Coat NFC");
+        assert_eq!(updated_body["bound_entity_type"], "item");
+        assert_eq!(updated_body["notes"], "Moved to garment tag");
+
+        let deleted = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/tags/{tag_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("delete tag response");
+        assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+
+        let fetched_after_delete = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/tags/{tag_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("get deleted tag response");
+        assert_eq!(fetched_after_delete.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

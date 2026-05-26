@@ -78,6 +78,8 @@ Tags:
 - `GET /api/v1/tags`
 - `POST /api/v1/tags`
 - `GET /api/v1/tags/:id`
+- `PATCH /api/v1/tags/:id`
+- `DELETE /api/v1/tags/:id`
 - `POST /api/v1/tags/resolve`
 
 ## Response shape
@@ -443,6 +445,39 @@ Request:
   "bound_entity_id": "item-1779738000000-0"
 }
 ```
+
+`PATCH /api/v1/tags/:id`
+
+Request:
+
+```json
+{
+  "label": "Travel Coat NFC",
+  "bound_entity_type": "item",
+  "bound_entity_id": "item-1779738000000-0",
+  "notes": "Moved to garment tag"
+}
+```
+
+Response: `200 OK`
+
+```json
+{
+  "id": "tag-1779739000000-0",
+  "tag_type": "nfc",
+  "external_identifier": "04-A2-88-FF",
+  "label": "Travel Coat NFC",
+  "bound_entity_type": "item",
+  "bound_entity_id": "item-1779738000000-0",
+  "notes": "Moved to garment tag",
+  "created_at": "2026-05-26 10:00:00",
+  "updated_at": "2026-05-26 10:05:00"
+}
+```
+
+`DELETE /api/v1/tags/:id`
+
+Response: `204 No Content`
 
 Response: `201 Created`
 

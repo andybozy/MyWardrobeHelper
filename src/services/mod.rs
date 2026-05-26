@@ -7,8 +7,8 @@ use crate::domain::{
     AnalyzeItemPhotoInput, EXTERNAL_ITEM_SUGGESTION_FORMAT, HealthSnapshot, Item, ItemFilter,
     ItemMedia, ItemPhotoAnalysisSuggestion, Location, MoveItemInput, MoveItemResult, Movement,
     NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip, NewTripItem, PhysicalTag,
-    ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, UpdateItemInput, UpdateTripInput,
-    UpdateTripItemInput,
+    ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, UpdateItemInput,
+    UpdatePhysicalTagInput, UpdateTripInput, UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
 use crate::infra::{CodexItemAnalyzer, MediaStorage};
@@ -507,6 +507,84 @@ impl WardrobeService {
     pub async fn get_physical_tag(&self, id: &str) -> AppResult<Option<PhysicalTag>> {
         let tag_id = require_identifier("tag id", id)?;
         self.repository.get_physical_tag(tag_id).await
+    }
+
+    pub async fn update_physical_tag(
+        &self,
+        tag_id: &str,
+        input: UpdatePhysicalTagInput,
+    ) -> AppResult<PhysicalTag> {
+        let tag_id = require_identifier("tag id", tag_id)?;
+        if self.repository.get_physical_tag(tag_id).await?.is_none() {
+            return Err(AppError::invalid_argument(format!(
+                "physical tag `{tag_id}` does not exist"
+            )));
+        }
+
+        let tag_type = normalize_tag_type(&input.tag_type)?;
+        let external_identifier = require_name("external identifier", input.external_identifier)?;
+        let bound_entity_type = normalize_bound_entity_type(&input.bound_entity_type)?;
+        let bound_entity_id =
+            require_identifier("bound entity id", &input.bound_entity_id)?.to_string();
+
+        match bound_entity_type.as_str() {
+            "item" if self.repository.get_item(&bound_entity_id).await?.is_none() => {
+                return Err(AppError::invalid_argument(format!(
+                    "item `{bound_entity_id}` does not exist"
+                )));
+            }
+            "location"
+                if self
+                    .repository
+                    .get_location(&bound_entity_id)
+                    .await?
+                    .is_none() =>
+            {
+                return Err(AppError::invalid_argument(format!(
+                    "location `{bound_entity_id}` does not exist"
+                )));
+            }
+            _ => {}
+        }
+
+        if let Some(existing) = self
+            .repository
+            .resolve_physical_tag(&ResolvePhysicalTagInput {
+                tag_type: tag_type.clone(),
+                external_identifier: external_identifier.clone(),
+            })
+            .await?
+            && existing.tag.id != tag_id
+        {
+            return Err(AppError::invalid_argument(format!(
+                "physical tag `{}` with type `{}` already exists",
+                external_identifier, tag_type
+            )));
+        }
+
+        let normalized = UpdatePhysicalTagInput {
+            tag_type,
+            external_identifier,
+            label: normalize_optional(input.label),
+            bound_entity_type,
+            bound_entity_id,
+            notes: normalize_optional(input.notes),
+        };
+
+        self.repository
+            .update_physical_tag(tag_id, &normalized)
+            .await
+    }
+
+    pub async fn delete_physical_tag(&self, tag_id: &str) -> AppResult<()> {
+        let tag_id = require_identifier("tag id", tag_id)?;
+        if self.repository.get_physical_tag(tag_id).await?.is_none() {
+            return Err(AppError::invalid_argument(format!(
+                "physical tag `{tag_id}` does not exist"
+            )));
+        }
+
+        self.repository.delete_physical_tag(tag_id).await
     }
 
     pub async fn resolve_physical_tag(
@@ -1617,6 +1695,70 @@ mod tests {
         assert_eq!(
             service.list_physical_tags().await.expect("list tags").len(),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn update_and_delete_physical_tag() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+
+        let location = service
+            .create_location(NewLocation {
+                name: "Travel Shelf".to_string(),
+                location_type: "Shelf".to_string(),
+                parent_id: None,
+                notes: None,
+            })
+            .await
+            .expect("create location");
+        let item = service
+            .create_item(blank_new_item("Travel Coat"))
+            .await
+            .expect("create item");
+        let tag = service
+            .register_physical_tag(NewPhysicalTag {
+                tag_type: "nfc".to_string(),
+                external_identifier: "tag-update-001".to_string(),
+                label: Some("Shelf NFC".to_string()),
+                bound_entity_type: "location".to_string(),
+                bound_entity_id: location.id.clone(),
+                notes: None,
+            })
+            .await
+            .expect("register tag");
+
+        let updated = service
+            .update_physical_tag(
+                &tag.id,
+                UpdatePhysicalTagInput {
+                    tag_type: "nfc".to_string(),
+                    external_identifier: "tag-update-001".to_string(),
+                    label: Some("Travel Coat NFC".to_string()),
+                    bound_entity_type: "item".to_string(),
+                    bound_entity_id: item.id.clone(),
+                    notes: Some("Moved to garment tag".to_string()),
+                },
+            )
+            .await
+            .expect("update tag");
+
+        assert_eq!(updated.label.as_deref(), Some("Travel Coat NFC"));
+        assert_eq!(updated.bound_entity_type, "item");
+        assert_eq!(updated.bound_entity_id, item.id);
+        assert_eq!(updated.notes.as_deref(), Some("Moved to garment tag"));
+
+        service
+            .delete_physical_tag(&tag.id)
+            .await
+            .expect("delete tag");
+
+        assert!(
+            service
+                .get_physical_tag(&tag.id)
+                .await
+                .expect("get deleted tag")
+                .is_none()
         );
     }
 

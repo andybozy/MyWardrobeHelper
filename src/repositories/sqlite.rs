@@ -675,6 +675,45 @@ impl SqliteWardrobeRepository {
         row.map(map_physical_tag_row).transpose()
     }
 
+    pub async fn update_physical_tag(
+        &self,
+        tag_id: &str,
+        input: &crate::domain::UpdatePhysicalTagInput,
+    ) -> AppResult<PhysicalTag> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "UPDATE physical_tags
+             SET tag_type = ?, external_identifier = ?, label = ?, bound_entity_type = ?,
+                 bound_entity_id = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?",
+        )
+        .bind(&input.tag_type)
+        .bind(&input.external_identifier)
+        .bind(&input.label)
+        .bind(&input.bound_entity_type)
+        .bind(&input.bound_entity_id)
+        .bind(&input.notes)
+        .bind(tag_id)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("update physical tag", error))?;
+
+        self.get_physical_tag(tag_id).await?.ok_or_else(|| {
+            AppError::database("load physical tag after update", sqlx::Error::RowNotFound)
+        })
+    }
+
+    pub async fn delete_physical_tag(&self, tag_id: &str) -> AppResult<()> {
+        let mut connection = self.connect().await?;
+        sqlx::query("DELETE FROM physical_tags WHERE id = ?")
+            .bind(tag_id)
+            .execute(&mut connection)
+            .await
+            .map_err(|error| AppError::database("delete physical tag", error))?;
+
+        Ok(())
+    }
+
     pub async fn resolve_physical_tag(
         &self,
         input: &ResolvePhysicalTagInput,

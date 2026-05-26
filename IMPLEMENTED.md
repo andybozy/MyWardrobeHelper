@@ -555,3 +555,18 @@ Acceptance criteria met:
 - Rust formatting, clippy, tests, and an MCP smoke check pass.
 Notes:
 - This section focused on tag MCP parity and operator workflow only; tag editing and deletion remain the next dedicated physical-tag lifecycle section.
+
+## SEC-034 - Physical tag editing and deletion parity
+Completed: 2026-05-26
+Summary:
+- Added a safe backend path for updating and deleting physical tags after registration through the shared service and repository layers.
+- Brought the JSON API and MCP surfaces into parity for the full physical-tag lifecycle by adding tag update and delete operations.
+- Updated API, MCP, tag docs, and OpenAPI so the new update/delete behavior and error cases are explicit.
+- Added service, API, and MCP coverage for the updated physical-tag lifecycle.
+Acceptance criteria met:
+- A user or Codex can update a tag's label, notes, or binding through the backend.
+- A user or Codex can delete a physical tag cleanly.
+- API and MCP docs describe the update/delete behavior and error cases.
+- Tests cover the updated physical-tag lifecycle behavior.
+Notes:
+- This section focused on the tag lifecycle itself and still leaves scanner integrations out of scope.

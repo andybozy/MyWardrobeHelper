@@ -50,6 +50,8 @@ Current backend fields:
 - `GET /api/v1/tags`
 - `POST /api/v1/tags`
 - `GET /api/v1/tags/:id`
+- `PATCH /api/v1/tags/:id`
+- `DELETE /api/v1/tags/:id`
 - `POST /api/v1/tags/resolve`
 
 Example resolve request:
@@ -85,8 +87,7 @@ Example resolve response:
 - no live iOS scanner integration yet
 - no NFC write flow
 - no QR/barcode camera scanner yet
-- no tag editing or deletion API yet
-- no MCP tag update/delete tools yet
+- no iOS tag editing or deletion flow yet
 
 ## Current MCP surface
 
@@ -96,6 +97,8 @@ The embedded MCP server now exposes:
 - `wardrobe.get_tag`
 - `wardrobe.register_physical_tag`
 - `wardrobe.resolve_physical_tag`
+- `wardrobe.update_physical_tag`
+- `wardrobe.delete_physical_tag`
 
 These tools call the same backend service layer used by the JSON API.
 

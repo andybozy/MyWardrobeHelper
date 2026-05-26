@@ -60,6 +60,8 @@ Implemented tools:
 - `wardrobe.get_tag`
 - `wardrobe.register_physical_tag`
 - `wardrobe.resolve_physical_tag`
+- `wardrobe.update_physical_tag`
+- `wardrobe.delete_physical_tag`
 
 Required acceptance tools present for this section:
 
@@ -93,6 +95,7 @@ Current filtering support:
 - `wardrobe.analyze_item_photo` accepts a local `image_path` argument and returns structured item-field suggestions from the Codex-backed backend
 - `wardrobe.create_item` and `wardrobe.update_item` now accept the richer lifecycle, acquisition, care, condition, fit, and usage-context metadata supported by the shared item model
 - `wardrobe.list_tags`, `wardrobe.get_tag`, `wardrobe.register_physical_tag`, and `wardrobe.resolve_physical_tag` expose live physical-tag operations through the same backend service layer used by the JSON API
+- `wardrobe.update_physical_tag` and `wardrobe.delete_physical_tag` now complete the physical-tag lifecycle through the same backend service layer
 
 ## Protocol flow
 

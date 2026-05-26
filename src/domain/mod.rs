@@ -382,6 +382,16 @@ pub struct NewPhysicalTag {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePhysicalTagInput {
+    pub tag_type: String,
+    pub external_identifier: String,
+    pub label: Option<String>,
+    pub bound_entity_type: String,
+    pub bound_entity_id: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvePhysicalTagInput {
     pub tag_type: String,
     pub external_identifier: String,

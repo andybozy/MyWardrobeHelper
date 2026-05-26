@@ -955,6 +955,73 @@
             }
           }
         }
+      },
+      "patch": {
+        "summary": "Update a physical tag",
+        "operationId": "updateTag",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PatchPhysicalTagRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated physical tag",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PhysicalTag" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          },
+          "404": {
+            "description": "Tag not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a physical tag",
+        "operationId": "deleteTag",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "204": { "description": "Physical tag deleted" },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          },
+          "404": {
+            "description": "Tag not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          }
+        }
       }
     },
     "/tags/resolve": {
@@ -1258,6 +1325,17 @@
           "label": { "type": ["string", "null"] },
           "bound_entity_type": { "type": "string" },
           "bound_entity_id": { "type": "string" },
+          "notes": { "type": ["string", "null"] }
+        }
+      },
+      "PatchPhysicalTagRequest": {
+        "type": "object",
+        "properties": {
+          "tag_type": { "type": ["string", "null"] },
+          "external_identifier": { "type": ["string", "null"] },
+          "label": { "type": ["string", "null"] },
+          "bound_entity_type": { "type": ["string", "null"] },
+          "bound_entity_id": { "type": ["string", "null"] },
           "notes": { "type": ["string", "null"] }
         }
       },

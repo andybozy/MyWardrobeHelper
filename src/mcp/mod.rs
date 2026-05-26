@@ -14,7 +14,8 @@ use crate::app::AppContext;
 use crate::config::AppConfig;
 use crate::domain::{
     ItemFilter, MoveItemInput, NewItem, NewLocation, NewPhysicalTag, NewTrip, NewTripItem,
-    ResolvePhysicalTagInput, UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
+    ResolvePhysicalTagInput, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
+    UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
 
@@ -215,6 +216,17 @@ struct RegisterPhysicalTagArgs {
 struct ResolvePhysicalTagArgs {
     tag_type: String,
     external_identifier: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdatePhysicalTagArgs {
+    tag_id: String,
+    tag_type: Option<String>,
+    external_identifier: Option<String>,
+    label: Option<String>,
+    bound_entity_type: Option<String>,
+    bound_entity_id: Option<String>,
+    notes: Option<String>,
 }
 
 pub async fn serve(context: AppContext) -> AppResult<()> {
@@ -734,6 +746,54 @@ impl McpServer {
                 })
                 .await,
             ),
+            "wardrobe.update_physical_tag" => tool_success(
+                with_args::<UpdatePhysicalTagArgs, _, _>(params.arguments, |args| {
+                    let service = service.clone();
+                    async move {
+                        let existing =
+                            service
+                                .get_physical_tag(&args.tag_id)
+                                .await?
+                                .ok_or_else(|| {
+                                    AppError::invalid_argument("physical tag does not exist")
+                                })?;
+                        let tag = service
+                            .update_physical_tag(
+                                &args.tag_id,
+                                UpdatePhysicalTagInput {
+                                    tag_type: args.tag_type.unwrap_or(existing.tag_type),
+                                    external_identifier: args
+                                        .external_identifier
+                                        .unwrap_or(existing.external_identifier),
+                                    label: args.label.or(existing.label),
+                                    bound_entity_type: args
+                                        .bound_entity_type
+                                        .unwrap_or(existing.bound_entity_type),
+                                    bound_entity_id: args
+                                        .bound_entity_id
+                                        .unwrap_or(existing.bound_entity_id),
+                                    notes: args.notes.or(existing.notes),
+                                },
+                            )
+                            .await?;
+                        Ok(json!({ "tag": tag }))
+                    }
+                })
+                .await,
+            ),
+            "wardrobe.delete_physical_tag" => tool_success(
+                with_args::<TagIdArgs, _, _>(params.arguments, |args| {
+                    let service = service.clone();
+                    async move {
+                        service.delete_physical_tag(&args.tag_id).await?;
+                        Ok(json!({
+                            "removed": true,
+                            "tag_id": args.tag_id
+                        }))
+                    }
+                })
+                .await,
+            ),
             "wardrobe.create_location" => tool_success(
                 with_args::<CreateLocationArgs, _, _>(params.arguments, |args| {
                     let service = service.clone();
@@ -1221,6 +1281,40 @@ fn tool_definitions() -> Vec<Value> {
             true,
             false,
             true,
+        ),
+        tool_definition(
+            "wardrobe.update_physical_tag",
+            "Update a physical tag in the local backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tag_id": { "type": "string" },
+                    "tag_type": { "type": "string" },
+                    "external_identifier": { "type": "string" },
+                    "label": { "type": "string" },
+                    "bound_entity_type": { "type": "string" },
+                    "bound_entity_id": { "type": "string" },
+                    "notes": { "type": "string" }
+                },
+                "required": ["tag_id"]
+            }),
+            false,
+            false,
+            false,
+        ),
+        tool_definition(
+            "wardrobe.delete_physical_tag",
+            "Delete a physical tag from the local backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tag_id": { "type": "string" }
+                },
+                "required": ["tag_id"]
+            }),
+            false,
+            false,
+            false,
         ),
         tool_definition(
             "wardrobe.create_location",
@@ -1806,6 +1900,69 @@ mod tests {
             resolved[0]["result"]["structuredContent"]["resolved"]["entity_name"],
             "Corduroy Overshirt"
         );
+    }
+
+    #[test]
+    fn physical_tag_update_and_delete_tools_use_service_layer() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let sandbox = McpSandbox::new();
+        let context = runtime.block_on(async {
+            let context = sandbox.context().await;
+            let location = context
+                .service
+                .create_location(NewLocation {
+                    name: "Travel Shelf".to_string(),
+                    location_type: "Shelf".to_string(),
+                    parent_id: None,
+                    notes: None,
+                })
+                .await
+                .expect("create location");
+            let item = context
+                .service
+                .create_item(blank_new_item("Travel Coat"))
+                .await
+                .expect("create item");
+            let tag = context
+                .service
+                .register_physical_tag(NewPhysicalTag {
+                    tag_type: "nfc".to_string(),
+                    external_identifier: "update-mcp-tag-001".to_string(),
+                    label: Some("Shelf NFC".to_string()),
+                    bound_entity_type: "location".to_string(),
+                    bound_entity_id: location.id.clone(),
+                    notes: None,
+                })
+                .await
+                .expect("register tag");
+
+            (context, item.id, tag.id)
+        });
+
+        let (context, item_id, tag_id) = context;
+        let mut server = initialized_server(context);
+
+        let updated = runtime.block_on(server.handle_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{{"name":"wardrobe.update_physical_tag","arguments":{{"tag_id":"{tag_id}","label":"Travel Coat NFC","bound_entity_type":"item","bound_entity_id":"{item_id}","notes":"Moved to garment tag"}}}}}}"#
+        )));
+        assert_eq!(
+            updated[0]["result"]["structuredContent"]["tag"]["label"],
+            "Travel Coat NFC"
+        );
+        assert_eq!(
+            updated[0]["result"]["structuredContent"]["tag"]["bound_entity_type"],
+            "item"
+        );
+
+        let deleted = runtime.block_on(server.handle_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{{"name":"wardrobe.delete_physical_tag","arguments":{{"tag_id":"{tag_id}"}}}}}}"#
+        )));
+        assert_eq!(deleted[0]["result"]["structuredContent"]["removed"], true);
+
+        let fetched_after_delete = runtime.block_on(server.handle_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{{"name":"wardrobe.get_tag","arguments":{{"tag_id":"{tag_id}"}}}}}}"#
+        )));
+        assert_eq!(fetched_after_delete[0]["result"]["isError"], true);
     }
 
     fn initialized_server(context: AppContext) -> McpServer {

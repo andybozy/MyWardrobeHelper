@@ -11,8 +11,8 @@
 
 <section class="panel-grid is-status">
     <article class="panel">
-        <h3>Photo Analysis</h3>
-        <p class="empty-state">Select an item photo and let the local Codex integration suggest fields for this form before saving.</p>
+        <h3>Item Suggestions</h3>
+        <p class="empty-state">Use either the local Codex photo-analysis path or your own ChatGPT account to prefill this item card before saving.</p>
         <form id="item-photo-analysis-form" class="upload-form" data-analysis-endpoint="{{ analysis_api_url }}">
             <label>
                 <span>Photo</span>
@@ -22,8 +22,25 @@
         </form>
         <p id="item-photo-analysis-status" class="empty-state">Choose an image to prefill the item card.</p>
         <ul id="item-photo-analysis-warnings" class="record-list"></ul>
+        <p class="empty-state">Manual import format: <code>{{ suggestion_format }}</code></p>
+        <label>
+            <span>Reusable ChatGPT bootstrap prompt</span>
+            <textarea id="item-suggestion-bootstrap-prompt" rows="14" readonly>{{ suggestion_bootstrap_prompt }}</textarea>
+        </label>
+        <div class="form-actions">
+            <button id="item-suggestion-copy-button" type="button">Copy ChatGPT bootstrap prompt</button>
+        </div>
+        <form id="item-suggestion-import-form" class="item-form" data-import-endpoint="{{ suggestion_import_api_url }}">
+            <label class="wide-field">
+                <span>Pasted ChatGPT response</span>
+                <textarea id="item-suggestion-import-input" name="content" rows="10" placeholder='Paste JSON that starts with {"format":"{{ suggestion_format }}",...}'></textarea>
+            </label>
+            <div class="form-actions">
+                <button type="submit">Import pasted suggestion</button>
+            </div>
+        </form>
         <noscript>
-            <p class="empty-state">Photo analysis needs local JavaScript enabled in the browser.</p>
+            <p class="empty-state">Item suggestion import needs local JavaScript enabled in the browser.</p>
         </noscript>
     </article>
 

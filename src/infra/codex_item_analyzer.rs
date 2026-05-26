@@ -281,31 +281,23 @@ impl CodexItemAnalyzer {
         let parsed: RawItemPhotoAnalysisSuggestion = serde_json::from_str(&raw)
             .map_err(|error| AppError::config(format!("parse codex analysis JSON: {error}")))?;
 
-        Ok(normalize_suggestion(parsed))
-    }
-}
-
-fn normalize_suggestion(raw: RawItemPhotoAnalysisSuggestion) -> ItemPhotoAnalysisSuggestion {
-    ItemPhotoAnalysisSuggestion {
-        name: normalize_optional(raw.name),
-        category: normalize_optional(raw.category),
-        subcategory: normalize_optional(raw.subcategory),
-        brand: normalize_optional(raw.brand),
-        size: normalize_optional(raw.size),
-        color_primary: normalize_optional(raw.color_primary),
-        color_secondary: normalize_optional(raw.color_secondary),
-        material: normalize_optional(raw.material),
-        season: normalize_optional(raw.season),
-        formality: normalize_optional(raw.formality),
-        status: normalize_optional(raw.status),
-        notes: normalize_optional(raw.notes),
-        summary: normalize_optional(Some(raw.summary))
-            .unwrap_or_else(|| "No analysis summary was produced.".to_string()),
-        warnings: raw
-            .warnings
-            .into_iter()
-            .filter_map(|warning| normalize_optional(Some(warning)))
-            .collect(),
+        Ok(ItemPhotoAnalysisSuggestion {
+            name: parsed.name,
+            category: parsed.category,
+            subcategory: parsed.subcategory,
+            brand: parsed.brand,
+            size: parsed.size,
+            color_primary: parsed.color_primary,
+            color_secondary: parsed.color_secondary,
+            material: parsed.material,
+            season: parsed.season,
+            formality: parsed.formality,
+            status: parsed.status,
+            notes: parsed.notes,
+            summary: parsed.summary,
+            warnings: parsed.warnings,
+        }
+        .normalized())
     }
 }
 
@@ -323,17 +315,6 @@ fn choose_extension(original_filename: Option<&str>, mime_type: &str) -> String 
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "img".to_string())
-}
-
-fn normalize_optional(value: Option<String>) -> Option<String> {
-    value.and_then(|value| {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    })
 }
 
 fn summarize_process_output(stdout: &[u8], stderr: &[u8]) -> String {

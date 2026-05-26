@@ -70,6 +70,12 @@ struct ItemPhotoAnalysisResponse {
 }
 
 #[derive(Debug, Serialize)]
+struct ItemSuggestionBootstrapResponse {
+    format: &'static str,
+    prompt: &'static str,
+}
+
+#[derive(Debug, Serialize)]
 struct TripItemsListResponse {
     trip_items: Vec<TripItemResponse>,
 }
@@ -289,6 +295,11 @@ struct PatchTripItemRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct ImportItemSuggestionRequest {
+    content: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ResolvePhysicalTagRequest {
     tag_type: String,
     external_identifier: String,
@@ -320,6 +331,14 @@ pub fn router(context: AppContext) -> Router {
         .route("/server-info", get(server_info_handler))
         .route("/items", get(list_items_handler).post(create_item_handler))
         .route("/items/analyze-photo", post(analyze_item_photo_handler))
+        .route(
+            "/items/suggestion-bootstrap",
+            get(item_suggestion_bootstrap_handler),
+        )
+        .route(
+            "/items/import-suggestion",
+            post(import_item_suggestion_handler),
+        )
         .route(
             "/items/{id}",
             get(get_item_handler).patch(update_item_handler),
@@ -650,6 +669,28 @@ async fn analyze_item_photo_handler(
         .service
         .analyze_item_photo(upload)
         .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(ItemPhotoAnalysisResponse { suggestion }))
+}
+
+async fn item_suggestion_bootstrap_handler(
+    State(state): State<ApiState>,
+) -> Result<Json<ItemSuggestionBootstrapResponse>, ApiError> {
+    Ok(Json(ItemSuggestionBootstrapResponse {
+        format: state.context.service.item_suggestion_format(),
+        prompt: state.context.service.item_suggestion_bootstrap_prompt(),
+    }))
+}
+
+async fn import_item_suggestion_handler(
+    State(state): State<ApiState>,
+    Json(request): Json<ImportItemSuggestionRequest>,
+) -> Result<Json<ItemPhotoAnalysisResponse>, ApiError> {
+    let suggestion = state
+        .context
+        .service
+        .import_external_item_suggestion(&request.content)
         .map_err(ApiError::from)?;
 
     Ok(Json(ItemPhotoAnalysisResponse { suggestion }))
@@ -1687,6 +1728,65 @@ mod tests {
         assert_eq!(
             body["suggestion"]["summary"],
             "The image appears to show a camel wool coat."
+        );
+    }
+
+    #[tokio::test]
+    async fn item_suggestion_bootstrap_route_returns_canonical_prompt() {
+        let sandbox = ApiSandbox::new();
+        let app = router(sandbox.context().await);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/items/suggestion-bootstrap")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("bootstrap route response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_json(response.into_body()).await;
+        assert_eq!(body["format"], "MWH_ITEM_SUGGESTION_V1");
+        assert!(
+            body["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("reply with JSON only")
+        );
+    }
+
+    #[tokio::test]
+    async fn import_item_suggestion_route_returns_normalized_suggestion() {
+        let sandbox = ApiSandbox::new();
+        let app = router(sandbox.context().await);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/items/import-suggestion")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "content": "```json\n{\n  \"format\": \"MWH_ITEM_SUGGESTION_V1\",\n  \"suggestion\": {\n    \"name\": \"  Linen Shirt  \",\n    \"category\": \" Tops \",\n    \"subcategory\": null,\n    \"brand\": null,\n    \"size\": null,\n    \"color_primary\": \" White \",\n    \"color_secondary\": null,\n    \"material\": \" Linen \",\n    \"season\": \" Summer \",\n    \"formality\": null,\n    \"status\": null,\n    \"notes\": \" Breathable layer. \",\n    \"summary\": \"  The image appears to show a white linen shirt. \",\n    \"warnings\": [\" Collar is partly folded. \"]\n  }\n}\n```"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("import suggestion response");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_json(response.into_body()).await;
+        assert_eq!(body["suggestion"]["name"], "Linen Shirt");
+        assert_eq!(body["suggestion"]["category"], "Tops");
+        assert_eq!(body["suggestion"]["color_primary"], "White");
+        assert_eq!(
+            body["suggestion"]["summary"],
+            "The image appears to show a white linen shirt."
         );
     }
 

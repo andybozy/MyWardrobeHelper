@@ -132,6 +132,35 @@ struct APIClient {
         }
     }
 
+    func fetchItemSuggestionBootstrap(
+        baseURL: URL
+    ) async throws -> ItemSuggestionBootstrapResponse {
+        try await sendRequest(
+            pathSegments: ["api", "v1", "items", "suggestion-bootstrap"],
+            baseURL: baseURL
+        )
+    }
+
+    func importItemSuggestion(
+        content: String,
+        baseURL: URL
+    ) async throws -> ItemPhotoAnalysisSuggestion {
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(ImportItemSuggestionRequest(content: content))
+        } catch {
+            throw APIClientError.encoding(error)
+        }
+
+        let payload: ItemPhotoAnalysisResponse = try await sendRequest(
+            pathSegments: ["api", "v1", "items", "import-suggestion"],
+            method: "POST",
+            bodyData: bodyData,
+            baseURL: baseURL
+        )
+        return payload.suggestion
+    }
+
     func fetchItemMedia(itemID: String, baseURL: URL) async throws -> [ItemMediaRecord] {
         let response: ItemMediaListResponse = try await sendRequest(
             pathSegments: ["api", "v1", "items", itemID, "media"],

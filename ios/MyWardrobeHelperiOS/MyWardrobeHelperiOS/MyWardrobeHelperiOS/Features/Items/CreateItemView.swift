@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UIKit
 
 struct CreateItemView: View {
     @Environment(\.dismiss) private var dismiss
@@ -23,6 +24,10 @@ struct CreateItemView: View {
     @State private var analysisMessage = "Select a photo to let Codex suggest item fields."
     @State private var analysisWarnings: [String] = []
     @State private var isAnalyzing = false
+    @State private var bootstrapPrompt = ""
+    @State private var manualImportContent = ""
+    @State private var manualImportMessage = "Copy the reusable bootstrap prompt into your own ChatGPT chat, upload one item photo there, then paste the JSON response here."
+    @State private var isImportingSuggestion = false
 
     var body: some View {
         NavigationStack {
@@ -51,6 +56,38 @@ struct CreateItemView: View {
                     }
                 }
 
+                Section("Personal ChatGPT") {
+                    Text(manualImportMessage)
+                        .foregroundStyle(.secondary)
+
+                    Button("Copy Bootstrap Prompt") {
+                        Task {
+                            await copyBootstrapPrompt()
+                        }
+                    }
+
+                    if !bootstrapPrompt.isEmpty {
+                        Text(bootstrapPrompt)
+                            .font(.footnote)
+                            .textSelection(.enabled)
+                    }
+
+                    TextEditor(text: $manualImportContent)
+                        .frame(minHeight: 160)
+                        .font(.footnote.monospaced())
+
+                    Button("Import Pasted Response") {
+                        Task {
+                            await importManualSuggestion()
+                        }
+                    }
+                    .disabled(isImportingSuggestion)
+
+                    if isImportingSuggestion {
+                        ProgressView("Importing suggestion")
+                    }
+                }
+
                 Section("New Item") {
                     TextField("Name", text: $name)
                     TextField("Category", text: $category)
@@ -67,7 +104,7 @@ struct CreateItemView: View {
                 }
 
                 Section("Backend") {
-                    Text("This creates the item through the backend JSON API. Codex photo analysis can prefill the form before you save it.")
+                    Text("This creates the item through the backend JSON API. Either Codex photo analysis or a pasted ChatGPT response can prefill the form before you save it.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -164,6 +201,48 @@ struct CreateItemView: View {
         } catch {
             analysisMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             analysisWarnings = []
+        }
+    }
+
+    private func copyBootstrapPrompt() async {
+        guard !baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            manualImportMessage = "Save a backend URL in the Connection tab first."
+            return
+        }
+
+        do {
+            let bootstrap = try await itemsViewModel.fetchItemSuggestionBootstrap(
+                baseURLString: baseURLString
+            )
+            bootstrapPrompt = bootstrap.prompt
+            UIPasteboard.general.string = bootstrap.prompt
+            manualImportMessage = "Copied the reusable \(bootstrap.format) prompt to the clipboard."
+        } catch {
+            manualImportMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func importManualSuggestion() async {
+        let trimmed = manualImportContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            manualImportMessage = "Paste a ChatGPT response first."
+            return
+        }
+
+        isImportingSuggestion = true
+        defer { isImportingSuggestion = false }
+
+        do {
+            let suggestion = try await itemsViewModel.importExternalItemSuggestion(
+                content: trimmed,
+                baseURLString: baseURLString
+            )
+            applySuggestion(suggestion)
+            analysisMessage = suggestion.summary
+            analysisWarnings = suggestion.warnings
+            manualImportMessage = "Imported the pasted ChatGPT response into the item form."
+        } catch {
+            manualImportMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 

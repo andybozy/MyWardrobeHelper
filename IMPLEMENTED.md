@@ -356,3 +356,22 @@ Acceptance criteria met:
 Notes:
 - This section depends on the backend machine having a working local `codex` CLI login.
 - The structured final message written by `codex` is treated as the source of truth, not noisy stdout/stderr.
+
+## SEC-023 - External personal ChatGPT bootstrap and parsable item import
+Completed: 2026-05-26
+Summary:
+- Added one canonical `MWH_ITEM_SUGGESTION_V1` envelope plus a reusable backend-owned bootstrap prompt for personal ChatGPT item-photo analysis.
+- Added backend parsing and validation for pasted ChatGPT responses and normalized the result through the same shared suggestion model used by the Codex-backed photo-analysis flow.
+- Added browser and iOS create-item flows to copy the bootstrap prompt, paste a ChatGPT response, and prefill the item form automatically.
+- Added JSON API routes, OpenAPI updates, and documentation for the manual ChatGPT path across backend, web, and iOS surfaces.
+Acceptance criteria met:
+- The project has one documented canonical response format for externally generated item suggestions.
+- A user can copy one bootstrap prompt and reuse it in their own ChatGPT account for repeated item-photo analysis.
+- Web can paste a ChatGPT response and prefill the item form automatically.
+- iOS can paste a ChatGPT response and prefill the create-item flow automatically.
+- The backend validates pasted content and rejects malformed or non-conforming payloads clearly.
+- The imported suggestion shape matches the same field model used by the Codex-backed analysis flow.
+- `docs/API.md`, `docs/IOS.md`, `docs/CODEX_SETUP.md`, and `docs/README.md` explain the manual ChatGPT path clearly.
+Notes:
+- The manual ChatGPT path reduces dependence on backend-side Codex quota without changing backend ownership of parsing and field normalization.
+- The parser accepts one outer fenced JSON block when present and rejects malformed or non-conforming payloads through the standard API error envelope.

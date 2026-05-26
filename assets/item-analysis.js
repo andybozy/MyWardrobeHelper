@@ -8,6 +8,13 @@
   const status = document.getElementById("item-photo-analysis-status");
   const warnings = document.getElementById("item-photo-analysis-warnings");
   const endpoint = form.dataset.analysisEndpoint;
+  const bootstrapPrompt = document.getElementById(
+    "item-suggestion-bootstrap-prompt",
+  );
+  const copyButton = document.getElementById("item-suggestion-copy-button");
+  const importForm = document.getElementById("item-suggestion-import-form");
+  const importInput = document.getElementById("item-suggestion-import-input");
+  const importEndpoint = importForm ? importForm.dataset.importEndpoint : "";
 
   const fieldMap = {
     name: "input[name='name']",
@@ -102,6 +109,79 @@
     }
   }
 
+  async function copyBootstrapPrompt() {
+    if (!bootstrapPrompt) {
+      status.textContent = "ChatGPT bootstrap prompt is not available.";
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(bootstrapPrompt.value);
+      status.textContent =
+        "Copied the reusable ChatGPT bootstrap prompt to the clipboard.";
+    } catch (error) {
+      bootstrapPrompt.focus();
+      bootstrapPrompt.select();
+      status.textContent =
+        error instanceof Error
+          ? error.message
+          : "Copy the bootstrap prompt manually from the text area.";
+    }
+  }
+
+  async function runImport() {
+    if (!importEndpoint) {
+      status.textContent = "Suggestion import endpoint is not configured.";
+      return;
+    }
+
+    const content = importInput && typeof importInput.value === "string"
+      ? importInput.value.trim()
+      : "";
+    if (!content) {
+      status.textContent = "Paste a ChatGPT response first.";
+      updateWarnings([]);
+      return;
+    }
+
+    status.textContent = "Importing pasted suggestion...";
+    updateWarnings([]);
+
+    try {
+      const response = await fetch(importEndpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ content }),
+      });
+
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message =
+          payload &&
+          payload.error &&
+          typeof payload.error.message === "string"
+            ? payload.error.message
+            : `Suggestion import failed with HTTP ${response.status}.`;
+        throw new Error(message);
+      }
+
+      const suggestion = payload && payload.suggestion ? payload.suggestion : null;
+      if (!suggestion) {
+        throw new Error("Suggestion import did not return a suggestion payload.");
+      }
+
+      applySuggestion(suggestion);
+      status.textContent = suggestion.summary || "Suggestion import completed.";
+      updateWarnings(suggestion.warnings || []);
+    } catch (error) {
+      status.textContent =
+        error instanceof Error ? error.message : "Suggestion import failed.";
+      updateWarnings([]);
+    }
+  }
+
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     void runAnalysis();
@@ -112,4 +192,17 @@
       void runAnalysis();
     }
   });
+
+  if (copyButton) {
+    copyButton.addEventListener("click", () => {
+      void copyBootstrapPrompt();
+    });
+  }
+
+  if (importForm) {
+    importForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void runImport();
+    });
+  }
 })();

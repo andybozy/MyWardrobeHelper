@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub const EXTERNAL_ITEM_SUGGESTION_FORMAT: &str = "MWH_ITEM_SUGGESTION_V1";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
@@ -103,6 +105,43 @@ pub struct ItemPhotoAnalysisSuggestion {
     pub notes: Option<String>,
     pub summary: String,
     pub warnings: Vec<String>,
+}
+
+impl ItemPhotoAnalysisSuggestion {
+    pub fn normalized(self) -> Self {
+        Self {
+            name: normalize_suggestion_text(self.name),
+            category: normalize_suggestion_text(self.category),
+            subcategory: normalize_suggestion_text(self.subcategory),
+            brand: normalize_suggestion_text(self.brand),
+            size: normalize_suggestion_text(self.size),
+            color_primary: normalize_suggestion_text(self.color_primary),
+            color_secondary: normalize_suggestion_text(self.color_secondary),
+            material: normalize_suggestion_text(self.material),
+            season: normalize_suggestion_text(self.season),
+            formality: normalize_suggestion_text(self.formality),
+            status: normalize_suggestion_text(self.status),
+            notes: normalize_suggestion_text(self.notes),
+            summary: normalize_suggestion_text(Some(self.summary))
+                .unwrap_or_else(|| "No analysis summary was produced.".to_string()),
+            warnings: self
+                .warnings
+                .into_iter()
+                .filter_map(|warning| normalize_suggestion_text(Some(warning)))
+                .collect(),
+        }
+    }
+}
+
+fn normalize_suggestion_text(value: Option<String>) -> Option<String> {
+    value.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

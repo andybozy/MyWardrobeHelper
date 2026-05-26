@@ -191,6 +191,15 @@ struct ItemPhotoAnalysisResponse: Decodable, Equatable {
     let suggestion: ItemPhotoAnalysisSuggestion
 }
 
+struct ItemSuggestionBootstrapResponse: Decodable, Equatable {
+    let format: String
+    let prompt: String
+}
+
+struct ImportItemSuggestionRequest: Encodable, Equatable {
+    let content: String
+}
+
 struct PhysicalTagRecord: Codable, Equatable, Identifiable {
     let id: String
     let tagType: String

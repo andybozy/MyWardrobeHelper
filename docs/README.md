@@ -9,6 +9,7 @@ If you open the `docs/` folder on GitHub, this page is meant to work as the docu
 - the JSON API
 - the MCP/Codex integration
 - Codex-powered photo analysis and item-card autocomplete
+- manual personal-ChatGPT item suggestion import
 - the native iOS app
 - storage, backup, export, and local development workflows
 
@@ -58,6 +59,7 @@ There is also a fifth integration surface for tooling:
 
 5. an embedded MCP server for Codex and other MCP clients
 6. a local Codex-bin photo analysis path used by the backend for item-field suggestions
+7. a reusable personal-ChatGPT bootstrap prompt plus pasted JSON import path for the same item-suggestion model
 
 All of these share the same backend service layer.
 
@@ -167,6 +169,7 @@ Current browser areas:
 - create items
 - edit items
 - analyze a photo and prefill item fields in the browser form
+- copy a reusable ChatGPT bootstrap prompt and import a pasted suggestion into the same item form
 - upload item images and videos
 - move items between locations
 - inspect movement history
@@ -200,6 +203,9 @@ Items:
 
 - `GET /api/v1/items`
 - `POST /api/v1/items`
+- `POST /api/v1/items/analyze-photo`
+- `GET /api/v1/items/suggestion-bootstrap`
+- `POST /api/v1/items/import-suggestion`
 - `GET /api/v1/items/:id`
 - `PATCH /api/v1/items/:id`
 - `POST /api/v1/items/:id/move`

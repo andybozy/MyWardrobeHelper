@@ -45,6 +45,7 @@ The repository now has its first backend lifecycle and browser UI layers:
 - Backup and structured JSON export now preserve real wardrobe data for recovery workflows
 - A single `cargo run --release` startup path now auto-initializes missing local state, serves the web/API stack, enables LAN access for iOS, and exposes a local MCP listener for Codex
 - Codex-bin photo analysis can now suggest item fields through the backend, web item form, JSON API, iOS create flow, and MCP
+- A personal ChatGPT bootstrap-and-paste path now lets users prefill item fields through the same backend suggestion model without spending backend-side Codex quota
 - The native iOS companion app now covers connection setup, item browsing, media upload, and tag-resolution groundwork
 - The remaining API surface and iOS client work remain planned in `TODO.md`
 

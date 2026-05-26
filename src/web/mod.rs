@@ -297,6 +297,9 @@ struct ItemFormTemplate {
     submit_label: &'static str,
     action_url: String,
     analysis_api_url: String,
+    suggestion_import_api_url: String,
+    suggestion_format: String,
+    suggestion_bootstrap_prompt: String,
     item: ItemFormView,
 }
 
@@ -596,6 +599,13 @@ async fn item_new_handler(State(state): State<WebState>) -> Result<Html<String>,
         submit_label: "Create item",
         action_url: "/items".to_string(),
         analysis_api_url: "/api/v1/items/analyze-photo".to_string(),
+        suggestion_import_api_url: "/api/v1/items/import-suggestion".to_string(),
+        suggestion_format: state.context.service.item_suggestion_format().to_string(),
+        suggestion_bootstrap_prompt: state
+            .context
+            .service
+            .item_suggestion_bootstrap_prompt()
+            .to_string(),
         item: empty_item_form(),
     };
 
@@ -719,6 +729,13 @@ async fn item_edit_handler(
         submit_label: "Save changes",
         action_url: format!("/items/{}/edit", item.id),
         analysis_api_url: "/api/v1/items/analyze-photo".to_string(),
+        suggestion_import_api_url: "/api/v1/items/import-suggestion".to_string(),
+        suggestion_format: state.context.service.item_suggestion_format().to_string(),
+        suggestion_bootstrap_prompt: state
+            .context
+            .service
+            .item_suggestion_bootstrap_prompt()
+            .to_string(),
         item: item_form_view(&item),
     };
 
@@ -1589,7 +1606,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn item_form_page_includes_photo_analysis_assets() {
+    async fn item_form_page_includes_item_suggestion_assets() {
         let sandbox = WebSandbox::new();
         let app = router(sandbox.context().await);
 
@@ -1612,6 +1629,9 @@ mod tests {
 
         assert!(html.contains("item-photo-analysis-form"));
         assert!(html.contains("/api/v1/items/analyze-photo"));
+        assert!(html.contains("item-suggestion-import-form"));
+        assert!(html.contains("/api/v1/items/import-suggestion"));
+        assert!(html.contains("MWH_ITEM_SUGGESTION_V1"));
         assert!(html.contains("/assets/item-analysis.js"));
     }
 

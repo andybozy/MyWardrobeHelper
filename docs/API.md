@@ -7,6 +7,7 @@ The JSON API foundation is available under `/api/v1`. It currently covers:
 - health and runtime info
 - item list/create/get/update
 - item photo analysis for field suggestions
+- external ChatGPT suggestion bootstrap and pasted-suggestion import
 - item move and movement history
 - item media list/upload
 - location list/create/get
@@ -37,6 +38,8 @@ Items:
 - `GET /api/v1/items`
 - `POST /api/v1/items`
 - `POST /api/v1/items/analyze-photo`
+- `GET /api/v1/items/suggestion-bootstrap`
+- `POST /api/v1/items/import-suggestion`
 - `GET /api/v1/items/:id`
 - `PATCH /api/v1/items/:id`
 - `POST /api/v1/items/:id/move`
@@ -214,6 +217,50 @@ Response: `200 OK`
     "status": null,
     "notes": "Long wool overcoat.",
     "summary": "The image appears to show a camel wool coat.",
+    "warnings": []
+  }
+}
+```
+
+`GET /api/v1/items/suggestion-bootstrap`
+
+Response: `200 OK`
+
+```json
+{
+  "format": "MWH_ITEM_SUGGESTION_V1",
+  "prompt": "You are helping me catalog one wardrobe item in MyWardrobeHelper.\n\nWhen I send one photo..."
+}
+```
+
+`POST /api/v1/items/import-suggestion`
+
+Request:
+
+```json
+{
+  "content": "```json\n{\n  \"format\": \"MWH_ITEM_SUGGESTION_V1\",\n  \"suggestion\": {\n    \"name\": \"White Linen Shirt\",\n    \"category\": \"Tops\",\n    \"subcategory\": null,\n    \"brand\": null,\n    \"size\": null,\n    \"color_primary\": \"White\",\n    \"color_secondary\": null,\n    \"material\": \"Linen\",\n    \"season\": \"Summer\",\n    \"formality\": null,\n    \"status\": null,\n    \"notes\": \"Breathable long-sleeve shirt.\",\n    \"summary\": \"The image appears to show a white linen shirt.\",\n    \"warnings\": []\n  }\n}\n```"
+}
+```
+
+Response: `200 OK`
+
+```json
+{
+  "suggestion": {
+    "name": "White Linen Shirt",
+    "category": "Tops",
+    "subcategory": null,
+    "brand": null,
+    "size": null,
+    "color_primary": "White",
+    "color_secondary": null,
+    "material": "Linen",
+    "season": "Summer",
+    "formality": null,
+    "status": null,
+    "notes": "Breathable long-sleeve shirt.",
+    "summary": "The image appears to show a white linen shirt.",
     "warnings": []
   }
 }
@@ -439,6 +486,31 @@ Backend behavior:
 - accepts `image/*`
 - runs the local `codex` CLI from the backend process
 - returns conservative field suggestions for item-card autocomplete
+
+`GET /api/v1/items/suggestion-bootstrap` returns the backend-owned reusable prompt for a personal ChatGPT session.
+
+`POST /api/v1/items/import-suggestion` accepts:
+
+- `application/json`
+- one `content` field containing the pasted ChatGPT response
+
+Canonical external response rules:
+
+- envelope format must be `MWH_ITEM_SUGGESTION_V1`
+- the envelope must include a `suggestion` object
+- the suggestion object must use the same field names as the backend photo-analysis response
+- unknown values should be `null`, not empty strings
+- `summary` must be a non-empty string
+- `warnings` must be an array of strings
+
+Backend behavior for pasted suggestions:
+
+- strips one outer fenced ```json block when present
+- validates the exact envelope shape
+- normalizes whitespace through the same suggestion model used by the Codex-backed flow
+- rejects malformed or non-conforming payloads with the standard JSON error envelope
+
+The manual ChatGPT import path does not require the backend machine to run the local `codex` CLI.
 
 Current limitations:
 

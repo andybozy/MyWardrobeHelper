@@ -93,6 +93,21 @@ final class ItemsViewModel: ObservableObject {
         return try await apiClient.analyzeItemPhoto(upload, baseURL: baseURL)
     }
 
+    func fetchItemSuggestionBootstrap(
+        baseURLString: String
+    ) async throws -> ItemSuggestionBootstrapResponse {
+        let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
+        return try await apiClient.fetchItemSuggestionBootstrap(baseURL: baseURL)
+    }
+
+    func importExternalItemSuggestion(
+        content: String,
+        baseURLString: String
+    ) async throws -> ItemPhotoAnalysisSuggestion {
+        let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
+        return try await apiClient.importItemSuggestion(content: content, baseURL: baseURL)
+    }
+
     private func emptyToNil(_ value: String?) -> String? {
         guard let value else {
             return nil

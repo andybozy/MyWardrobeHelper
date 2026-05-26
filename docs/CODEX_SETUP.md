@@ -50,6 +50,20 @@ That means the machine running the backend should satisfy:
 
 The backend shells out to `codex exec --image ... --output-schema ...` and treats the structured final message as the source of truth for field suggestions.
 
+## Personal ChatGPT fallback
+
+If you want to avoid using the backend machine's local Codex quota for item-photo analysis, the project now also supports a manual personal-ChatGPT path.
+
+Current workflow:
+
+1. Copy the reusable bootstrap prompt from the browser item form or from `GET /api/v1/items/suggestion-bootstrap`.
+2. Paste that prompt into your own ChatGPT chat once.
+3. Upload one item photo there.
+4. Paste the returned `MWH_ITEM_SUGGESTION_V1` JSON back into the browser item form or the iOS create-item flow.
+5. Let the backend validate and normalize the pasted payload before you save the item.
+
+This keeps the backend as the source of truth for parsing and field normalization while reducing dependence on the backend-side local `codex` login for every item.
+
 ## Manual development workflow
 
 - Run backend checks with `cargo fmt --all`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-features`.

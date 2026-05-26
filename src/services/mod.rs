@@ -1,10 +1,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Deserialize;
+
 use crate::domain::{
-    AnalyzeItemPhotoInput, HealthSnapshot, Item, ItemFilter, ItemMedia,
-    ItemPhotoAnalysisSuggestion, Location, MoveItemInput, MoveItemResult, Movement, NewItem,
-    NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip, NewTripItem, PhysicalTag,
+    AnalyzeItemPhotoInput, EXTERNAL_ITEM_SUGGESTION_FORMAT, HealthSnapshot, Item, ItemFilter,
+    ItemMedia, ItemPhotoAnalysisSuggestion, Location, MoveItemInput, MoveItemResult, Movement,
+    NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip, NewTripItem, PhysicalTag,
     ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, UpdateItemInput, UpdateTripInput,
     UpdateTripItemInput,
 };
@@ -17,6 +19,69 @@ pub struct WardrobeService {
     repository: SqliteWardrobeRepository,
     media_storage: MediaStorage,
     codex_item_analyzer: CodexItemAnalyzer,
+}
+
+const EXTERNAL_ITEM_SUGGESTION_BOOTSTRAP_PROMPT: &str = r#"You are helping me catalog one wardrobe item in MyWardrobeHelper.
+
+When I send one photo of one garment, shoe, bag, or accessory, reply with JSON only and no markdown commentary.
+
+Return exactly this envelope:
+{
+  "format": "MWH_ITEM_SUGGESTION_V1",
+  "suggestion": {
+    "name": string|null,
+    "category": string|null,
+    "subcategory": string|null,
+    "brand": string|null,
+    "size": string|null,
+    "color_primary": string|null,
+    "color_secondary": string|null,
+    "material": string|null,
+    "season": string|null,
+    "formality": string|null,
+    "status": string|null,
+    "notes": string|null,
+    "summary": string,
+    "warnings": string[]
+  }
+}
+
+Rules:
+- Use null for unknown fields, never empty strings.
+- Keep all text short and user-facing.
+- Base every non-null value only on what is visible in the photo.
+- `category` should stay broad, such as Outerwear, Tops, Bottoms, Footwear, Accessories, Bags, Formalwear, Activewear, Swimwear, Sleepwear, or Other.
+- `summary` must be one short sentence about what appears visible.
+- `warnings` should contain short uncertainty notes, or [] when there are none.
+- Do not add extra keys.
+- Do not wrap the JSON in prose.
+
+Reuse these exact rules for every future item photo in this chat."#;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportedItemSuggestionEnvelope {
+    format: String,
+    suggestion: ImportedItemSuggestionPayload,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportedItemSuggestionPayload {
+    name: Option<String>,
+    category: Option<String>,
+    subcategory: Option<String>,
+    brand: Option<String>,
+    size: Option<String>,
+    color_primary: Option<String>,
+    color_secondary: Option<String>,
+    material: Option<String>,
+    season: Option<String>,
+    formality: Option<String>,
+    status: Option<String>,
+    notes: Option<String>,
+    summary: String,
+    warnings: Vec<String>,
 }
 
 impl WardrobeService {
@@ -224,6 +289,59 @@ impl WardrobeService {
 
     pub async fn codex_item_analysis_status(&self) -> AppResult<String> {
         self.codex_item_analyzer.check_ready().await
+    }
+
+    pub fn item_suggestion_format(&self) -> &'static str {
+        EXTERNAL_ITEM_SUGGESTION_FORMAT
+    }
+
+    pub fn item_suggestion_bootstrap_prompt(&self) -> &'static str {
+        EXTERNAL_ITEM_SUGGESTION_BOOTSTRAP_PROMPT
+    }
+
+    pub fn import_external_item_suggestion(
+        &self,
+        raw_content: &str,
+    ) -> AppResult<ItemPhotoAnalysisSuggestion> {
+        let json_payload = extract_pasted_json(raw_content)?;
+        let envelope: ImportedItemSuggestionEnvelope = serde_json::from_str(&json_payload)
+            .map_err(|error| {
+                AppError::invalid_argument(format!(
+                    "item suggestion must be valid JSON matching `{}`: {error}",
+                    EXTERNAL_ITEM_SUGGESTION_FORMAT
+                ))
+            })?;
+
+        if envelope.format != EXTERNAL_ITEM_SUGGESTION_FORMAT {
+            return Err(AppError::invalid_argument(format!(
+                "item suggestion format must be `{}`",
+                EXTERNAL_ITEM_SUGGESTION_FORMAT
+            )));
+        }
+
+        if envelope.suggestion.summary.trim().is_empty() {
+            return Err(AppError::invalid_argument(
+                "item suggestion summary must be a non-empty string",
+            ));
+        }
+
+        Ok(ItemPhotoAnalysisSuggestion {
+            name: envelope.suggestion.name,
+            category: envelope.suggestion.category,
+            subcategory: envelope.suggestion.subcategory,
+            brand: envelope.suggestion.brand,
+            size: envelope.suggestion.size,
+            color_primary: envelope.suggestion.color_primary,
+            color_secondary: envelope.suggestion.color_secondary,
+            material: envelope.suggestion.material,
+            season: envelope.suggestion.season,
+            formality: envelope.suggestion.formality,
+            status: envelope.suggestion.status,
+            notes: envelope.suggestion.notes,
+            summary: envelope.suggestion.summary,
+            warnings: envelope.suggestion.warnings,
+        }
+        .normalized())
     }
 
     pub async fn create_location(&self, input: NewLocation) -> AppResult<Location> {
@@ -454,6 +572,59 @@ fn require_identifier<'a>(field: &str, value: &'a str) -> AppResult<&'a str> {
     } else {
         Ok(trimmed)
     }
+}
+
+fn extract_pasted_json(raw_content: &str) -> AppResult<String> {
+    let trimmed = raw_content.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::invalid_argument(
+            "item suggestion content must not be empty",
+        ));
+    }
+
+    if !trimmed.starts_with("```") {
+        return Ok(trimmed.to_string());
+    }
+
+    let mut lines = trimmed.lines();
+    let opening = lines.next().unwrap_or_default().trim();
+    if !opening.starts_with("```") {
+        return Ok(trimmed.to_string());
+    }
+
+    let mut body_lines = Vec::new();
+    let mut saw_closing_fence = false;
+
+    for line in lines.by_ref() {
+        if line.trim() == "```" {
+            saw_closing_fence = true;
+            break;
+        }
+        body_lines.push(line);
+    }
+
+    if !saw_closing_fence {
+        return Err(AppError::invalid_argument(
+            "item suggestion code fence is missing a closing ``` line",
+        ));
+    }
+
+    let trailing = lines.collect::<Vec<_>>().join("\n");
+    if !trailing.trim().is_empty() {
+        return Err(AppError::invalid_argument(
+            "item suggestion must not contain extra text after the JSON block",
+        ));
+    }
+
+    let json_payload = body_lines.join("\n");
+    let normalized = json_payload.trim();
+    if normalized.is_empty() {
+        return Err(AppError::invalid_argument(
+            "item suggestion JSON block must not be empty",
+        ));
+    }
+
+    Ok(normalized.to_string())
 }
 
 fn normalize_optional(value: Option<String>) -> Option<String> {
@@ -1251,6 +1422,85 @@ mod tests {
             "The photo appears to show a blue striped button-down shirt."
         );
         assert_eq!(suggestion.warnings, vec!["Brand is not visible."]);
+    }
+
+    #[tokio::test]
+    async fn imported_external_item_suggestion_reuses_normalized_shape() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+
+        let suggestion = service
+            .import_external_item_suggestion(
+                r#"```json
+{
+  "format": "MWH_ITEM_SUGGESTION_V1",
+  "suggestion": {
+    "name": "  Navy Overshirt  ",
+    "category": " Tops ",
+    "subcategory": null,
+    "brand": "",
+    "size": null,
+    "color_primary": " Navy ",
+    "color_secondary": null,
+    "material": " Cotton ",
+    "season": " Autumn ",
+    "formality": null,
+    "status": null,
+    "notes": " Layering piece. ",
+    "summary": "  The image appears to show a navy overshirt. ",
+    "warnings": [" Brand label is hidden. ", ""]
+  }
+}
+```"#,
+            )
+            .expect("external suggestion should parse");
+
+        assert_eq!(suggestion.name.as_deref(), Some("Navy Overshirt"));
+        assert_eq!(suggestion.category.as_deref(), Some("Tops"));
+        assert_eq!(suggestion.brand, None);
+        assert_eq!(suggestion.color_primary.as_deref(), Some("Navy"));
+        assert_eq!(suggestion.material.as_deref(), Some("Cotton"));
+        assert_eq!(
+            suggestion.summary,
+            "The image appears to show a navy overshirt."
+        );
+        assert_eq!(suggestion.warnings, vec!["Brand label is hidden."]);
+    }
+
+    #[tokio::test]
+    async fn imported_external_item_suggestion_rejects_wrong_format() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+
+        let error = service
+            .import_external_item_suggestion(
+                r#"{
+  "format": "WRONG_FORMAT",
+  "suggestion": {
+    "name": "Belt",
+    "category": "Accessories",
+    "subcategory": null,
+    "brand": null,
+    "size": null,
+    "color_primary": "Brown",
+    "color_secondary": null,
+    "material": "Leather",
+    "season": null,
+    "formality": null,
+    "status": null,
+    "notes": null,
+    "summary": "The image appears to show a brown leather belt.",
+    "warnings": []
+  }
+}"#,
+            )
+            .expect_err("wrong format should fail");
+
+        assert!(matches!(error, AppError::InvalidArgument(_)));
+        assert_eq!(
+            error.to_string(),
+            "invalid argument: item suggestion format must be `MWH_ITEM_SUGGESTION_V1`"
+        );
     }
 
     struct ServiceSandbox {

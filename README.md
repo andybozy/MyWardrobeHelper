@@ -47,6 +47,7 @@ The repository now has a working local-first stack:
 - Trip CRUD and packing-list status flows now work through the backend, web UI, API, and MCP
 - The native iOS app now stores a backend profile and can test `/api/v1/health` and `/api/v1/server-info`
 - The native iOS app can now list backend items, open item detail, create richer item records, and edit existing ones
+- The native iOS item forms now show inline red explanations for common validation mistakes before and after backend submission
 - The native iOS app can now upload images and videos from the photo library into backend item media
 - Physical tag registration and resolution groundwork now exists in the backend and API
 - The native iOS app now has a tag tools screen plus a scanner abstraction for future NFC/QR work

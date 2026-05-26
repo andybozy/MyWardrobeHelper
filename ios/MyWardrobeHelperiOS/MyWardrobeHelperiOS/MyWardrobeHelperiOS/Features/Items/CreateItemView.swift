@@ -50,6 +50,7 @@ struct CreateItemView: View {
     @State private var manualImportMessage = "Copy the reusable bootstrap prompt into your own ChatGPT chat, upload one item photo there, then paste the JSON response here."
     @State private var isImportingSuggestion = false
     @State private var createMessage = "Fill the item fields and tap Create."
+    @State private var validationErrors: [ItemFormField: String] = [:]
     @FocusState private var focusedField: FocusField?
 
     var body: some View {
@@ -133,36 +134,51 @@ struct CreateItemView: View {
                     }
                 }
 
+                if !validationErrors.isEmpty {
+                    Section("Fix These Fields") {
+                        ForEach(validationSummaryFields) { field in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(field.label)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.red)
+                                Text(validationErrors[field] ?? "")
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                    }
+                }
+
                 Section("New Item") {
-                    TextField("Name", text: $name)
-                    TextField("Category", text: $category)
-                    TextField("Subcategory", text: $subcategory)
-                    TextField("Brand", text: $brand)
-                    TextField("Size", text: $size)
-                    TextField("Primary color", text: $colorPrimary)
-                    TextField("Secondary color", text: $colorSecondary)
-                    TextField("Material", text: $material)
-                    TextField("Season", text: $season)
-                    TextField("Usage contexts", text: $usageContexts, axis: .vertical)
-                    TextField("Formality", text: $formality)
-                    TextField("Status", text: $status)
-                    TextField("Lifecycle state", text: $lifecycleState)
-                    TextField("Remembered last use", text: $rememberedLastUsed)
-                    TextField("Recorded use dates", text: $recordedUseDates, axis: .vertical)
-                    TextField("Production date", text: $productionDate)
-                    TextField("Acquired on", text: $acquiredOn)
-                    TextField("Purchase price", text: $purchasePrice)
-                    TextField("Acquisition source", text: $acquisitionSource)
-                    TextField("Provenance type", text: $provenanceType)
-                    TextField("Care instructions", text: $careInstructions, axis: .vertical)
-                    TextField("Last cleaned on", text: $lastCleanedOn)
-                    TextField("Last repaired on", text: $lastRepairedOn)
+                    ItemFormTextInputRow(title: "Name", text: binding($name, field: .name), error: validationErrors[.name])
+                    ItemFormTextInputRow(title: "Category", text: $category, error: nil)
+                    ItemFormTextInputRow(title: "Subcategory", text: $subcategory, error: nil)
+                    ItemFormTextInputRow(title: "Brand", text: $brand, error: nil)
+                    ItemFormTextInputRow(title: "Size", text: $size, error: nil)
+                    ItemFormTextInputRow(title: "Primary color", text: $colorPrimary, error: nil)
+                    ItemFormTextInputRow(title: "Secondary color", text: $colorSecondary, error: nil)
+                    ItemFormTextInputRow(title: "Material", text: $material, error: nil)
+                    ItemFormTextInputRow(title: "Season", text: $season, error: nil)
+                    ItemFormTextInputRow(title: "Usage contexts", text: $usageContexts, error: nil, axis: .vertical)
+                    ItemFormTextInputRow(title: "Formality", text: $formality, error: nil)
+                    ItemFormTextInputRow(title: "Status", text: $status, error: nil)
+                    ItemFormTextInputRow(title: "Lifecycle state", text: binding($lifecycleState, field: .lifecycleState), error: validationErrors[.lifecycleState])
+                    ItemFormTextInputRow(title: "Remembered last use", text: $rememberedLastUsed, error: nil)
+                    ItemFormTextInputRow(title: "Recorded use dates", text: binding($recordedUseDates, field: .recordedUseDates), error: validationErrors[.recordedUseDates], axis: .vertical)
+                    ItemFormTextInputRow(title: "Production date", text: binding($productionDate, field: .productionDate), error: validationErrors[.productionDate])
+                    ItemFormTextInputRow(title: "Acquired on", text: binding($acquiredOn, field: .acquiredOn), error: validationErrors[.acquiredOn])
+                    ItemFormTextInputRow(title: "Purchase price", text: binding($purchasePrice, field: .purchasePrice), error: validationErrors[.purchasePrice])
+                    ItemFormTextInputRow(title: "Acquisition source", text: $acquisitionSource, error: nil)
+                    ItemFormTextInputRow(title: "Provenance type", text: binding($provenanceType, field: .provenanceType), error: validationErrors[.provenanceType])
+                    ItemFormTextInputRow(title: "Care instructions", text: $careInstructions, error: nil, axis: .vertical)
+                    ItemFormTextInputRow(title: "Last cleaned on", text: binding($lastCleanedOn, field: .lastCleanedOn), error: validationErrors[.lastCleanedOn])
+                    ItemFormTextInputRow(title: "Last repaired on", text: binding($lastRepairedOn, field: .lastRepairedOn), error: validationErrors[.lastRepairedOn])
                     Toggle("Needs repair", isOn: $needsRepair)
-                    TextField("Condition level", text: $conditionLevel)
-                    TextField("Condition issues", text: $conditionIssues, axis: .vertical)
-                    TextField("Fit notes", text: $fitNotes, axis: .vertical)
-                    TextField("Alteration notes", text: $alterationNotes, axis: .vertical)
-                    TextField("Notes", text: $notes, axis: .vertical)
+                    ItemFormTextInputRow(title: "Condition level", text: binding($conditionLevel, field: .conditionLevel), error: validationErrors[.conditionLevel])
+                    ItemFormTextInputRow(title: "Condition issues", text: $conditionIssues, error: nil, axis: .vertical)
+                    ItemFormTextInputRow(title: "Fit notes", text: $fitNotes, error: nil, axis: .vertical)
+                    ItemFormTextInputRow(title: "Alteration notes", text: $alterationNotes, error: nil, axis: .vertical)
+                    ItemFormTextInputRow(title: "Notes", text: $notes, error: nil, axis: .vertical)
                 }
 
                 Section("Backend") {
@@ -186,45 +202,27 @@ struct CreateItemView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         Task {
+                            let draft = currentDraft()
+                            let localErrors = ItemFormValidator.validate(draft)
+                            guard localErrors.isEmpty else {
+                                validationErrors = localErrors
+                                createMessage = "Fix the highlighted fields before creating the item."
+                                return
+                            }
+
+                            validationErrors = [:]
                             createMessage = "Creating item through the backend..."
                             let created = await itemsViewModel.createItem(
-                                requestBody: CreateItemRequest(
-                                    name: name,
-                                    category: category,
-                                    subcategory: subcategory,
-                                    brand: brand,
-                                    size: size,
-                                    colorPrimary: colorPrimary,
-                                    colorSecondary: colorSecondary,
-                                    material: material,
-                                    season: season,
-                                    usageContexts: splitList(usageContexts),
-                                    formality: formality,
-                                    status: status,
-                                    lifecycleState: lifecycleState,
-                                    currentLocationID: nil,
-                                    rememberedLastUsed: rememberedLastUsed,
-                                    recordedUseDates: splitList(recordedUseDates),
-                                    productionDate: productionDate,
-                                    acquiredOn: acquiredOn,
-                                    purchasePrice: parsePrice(purchasePrice),
-                                    acquisitionSource: acquisitionSource,
-                                    provenanceType: provenanceType,
-                                    careInstructions: careInstructions,
-                                    lastCleanedOn: lastCleanedOn,
-                                    lastRepairedOn: lastRepairedOn,
-                                    needsRepair: needsRepair,
-                                    conditionLevel: conditionLevel,
-                                    conditionIssues: splitList(conditionIssues),
-                                    fitNotes: fitNotes,
-                                    alterationNotes: alterationNotes,
-                                    notes: notes
-                                ),
+                                requestBody: ItemFormValidator.createRequest(from: draft),
                                 baseURLString: baseURLString
                             )
                             if created {
                                 dismiss()
                             } else {
+                                let mappedErrors = ItemFormValidator.fieldErrors(fromServerMessage: itemsViewModel.statusMessage)
+                                if !mappedErrors.isEmpty {
+                                    validationErrors = mappedErrors
+                                }
                                 createMessage = itemsViewModel.statusMessage
                             }
                         }
@@ -329,6 +327,7 @@ struct CreateItemView: View {
             applySuggestion(suggestion)
             analysisMessage = suggestion.summary
             analysisWarnings = suggestion.warnings
+            validationErrors = ItemFormValidator.validate(currentDraft())
             manualImportMessage = "Imported the pasted ChatGPT response into the item form. Scroll down to review the prefilled fields before saving."
         } catch {
             manualImportMessage = "Import failed: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
@@ -368,18 +367,51 @@ struct CreateItemView: View {
         if let value = suggestion.notes { notes = value }
     }
 
-    private func splitList(_ rawValue: String) -> [String] {
-        rawValue
-            .split(whereSeparator: { $0 == "," || $0 == "\n" })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+    private var validationSummaryFields: [ItemFormField] {
+        ItemFormField.allCases.filter { validationErrors[$0] != nil }
     }
 
-    private func parsePrice(_ rawValue: String) -> Double? {
-        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return nil
-        }
-        return Double(trimmed)
+    private func binding(_ text: Binding<String>, field: ItemFormField) -> Binding<String> {
+        Binding(
+            get: { text.wrappedValue },
+            set: { newValue in
+                text.wrappedValue = newValue
+                validationErrors[field] = nil
+            }
+        )
+    }
+
+    private func currentDraft() -> ItemFormDraft {
+        ItemFormDraft(
+            name: name,
+            category: category,
+            subcategory: subcategory,
+            brand: brand,
+            size: size,
+            colorPrimary: colorPrimary,
+            colorSecondary: colorSecondary,
+            material: material,
+            season: season,
+            usageContexts: usageContexts,
+            formality: formality,
+            status: status,
+            lifecycleState: lifecycleState,
+            rememberedLastUsed: rememberedLastUsed,
+            recordedUseDates: recordedUseDates,
+            productionDate: productionDate,
+            acquiredOn: acquiredOn,
+            purchasePrice: purchasePrice,
+            acquisitionSource: acquisitionSource,
+            provenanceType: provenanceType,
+            careInstructions: careInstructions,
+            lastCleanedOn: lastCleanedOn,
+            lastRepairedOn: lastRepairedOn,
+            needsRepair: needsRepair,
+            conditionLevel: conditionLevel,
+            conditionIssues: conditionIssues,
+            fitNotes: fitNotes,
+            alterationNotes: alterationNotes,
+            notes: notes
+        )
     }
 }

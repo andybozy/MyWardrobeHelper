@@ -40,6 +40,13 @@ The current iOS app still talks to the backend over the ordinary local JSON API,
 - the edit flow submits updates through `PATCH /api/v1/items/:id`
 - richer lifecycle, care, condition, fit, and usage-context metadata can be updated from iOS
 
+`SEC-044` is now in place:
+
+- the create-item and edit-item flows now validate common field mistakes locally before submission
+- invalid fields are shown inline in red with a short explanation
+- the forms also show a red validation summary section when multiple fields need attention
+- common backend validation failures are mapped back onto the relevant iOS fields where practical
+
 `SEC-013` is now in place:
 
 - the app can select images and videos from the photo library
@@ -92,6 +99,7 @@ The current app focuses on local-network connection setup:
 - edit existing item records from iOS
 - delete item records from iOS
 - create a richer item record with lifecycle, condition, care, acquisition, and usage-context metadata
+- see inline red explanations for common item-form mistakes before the request is sent
 - show inline create-status feedback when item creation is rejected or fails
 - select one photo during item creation and let the backend prefill fields
 - copy the reusable manual ChatGPT bootstrap prompt during item creation

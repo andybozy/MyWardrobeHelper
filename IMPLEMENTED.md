@@ -703,3 +703,19 @@ Acceptance criteria met:
 - Tests cover the tolerant extraction path and clearer invalid-JSON feedback.
 Notes:
 - The parser remains conservative: it does not try to coerce arbitrary “almost JSON” into valid data, but it now handles the common real-world paste shapes more gracefully.
+
+## SEC-044 - iOS inline item-form validation and explanatory error UX
+Completed: 2026-05-26
+Summary:
+- Added shared iOS item-form validation rules for create and edit flows, covering required name, ISO date fields, recorded-use date lists, production date format, purchase price, and validated choice fields such as lifecycle state, provenance type, and condition level.
+- Added a red validation summary section plus inline red field explanations so common mistakes are visible directly in the app instead of looking like a silent no-op.
+- Mapped common backend validation failures back onto the relevant iOS fields where practical so the app can still explain server-side rejections in-field.
+- Updated iOS docs and verified the iPhoneOS build after adding the validation system.
+Acceptance criteria met:
+- The iOS create-item flow shows a clear validation summary when the form has invalid values.
+- Invalid fields are shown inline in red with a short explanation.
+- The iOS edit-item flow uses the same validation rules and inline field feedback.
+- Common backend validation failures are mapped back onto the relevant iOS fields where practical.
+- The documented iOS build validation path still passes.
+Notes:
+- The backend remains the source of truth for final validation, but the app now catches and explains the most common mistakes before the request leaves the device.

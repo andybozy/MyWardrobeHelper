@@ -655,3 +655,19 @@ Acceptance criteria met:
 - The relevant docs and OpenAPI contract are current.
 Notes:
 - Media cleanup is best-effort across the database/filesystem boundary, but the shared service now explicitly removes the on-disk media files and prunes empty item-media directories during delete flows.
+
+## SEC-041 - Analyze-photo failure diagnostics and startup lifecycle cleanup
+Completed: 2026-05-26
+Summary:
+- Removed the redundant second migration/open-context pass from the self-bootstrapping `run` path by reusing a no-migration context open after `init`, and softened runtime handling for derived `logs/` and `certs/` directories so old data dirs do not need a re-init just to start.
+- Added structured API error metadata to HTTP request logs so failed API requests, including `POST /api/v1/items/analyze-photo`, now log `warn` entries with `error_code` and `error_message` instead of only a bare `400`.
+- Added regression coverage for recreating runtime directories during context open and live-smoked a fresh startup plus a failing analyze-photo request against a throwaway data dir.
+- Updated the logging and API docs so the improved request-failure diagnostics are part of the documented operator workflow.
+Acceptance criteria met:
+- A single `cargo run --release` startup no longer runs the same migration/open-context readiness path twice for one self-bootstrapped backend process.
+- Startup operations logs are cleaner and no longer duplicate back-to-back migration-ready records for the same launch in the self-bootstrap path.
+- Failed `POST /api/v1/items/analyze-photo` requests now log route, status, request id, failure code, and backend message in persistent logs.
+- The added diagnostics do not leak sensitive request payload contents into persistent logs.
+- Tests and smoke checks cover the cleaned startup path and the improved analyze-photo failure logging behavior.
+Notes:
+- This section fixed the concrete issues observed in the local logs rather than only filtering the symptoms out of the logger output.

@@ -21,7 +21,8 @@ use crate::domain::{
 };
 use crate::error::{AppError, AppResult};
 use crate::infra::{
-    LogLevel, MediaStorage, log_operation, next_request_id, with_transport_surface,
+    LogLevel, MediaStorage, ResponseLogContext, log_operation, next_request_id,
+    with_transport_surface,
 };
 
 #[derive(Clone)]
@@ -504,8 +505,14 @@ async fn request_logging_middleware(request: Request, next: Next) -> impl IntoRe
         response.headers_mut().insert("x-request-id", header_value);
     }
 
+    let error_context = response.extensions().get::<ResponseLogContext>().cloned();
+
     log_operation(
-        LogLevel::Info,
+        if response.status().as_u16() >= 400 {
+            LogLevel::Warn
+        } else {
+            LogLevel::Info
+        },
         "http.request",
         "HTTP request completed",
         serde_json::json!({
@@ -515,6 +522,8 @@ async fn request_logging_middleware(request: Request, next: Next) -> impl IntoRe
             "path": path,
             "status": response.status().as_u16(),
             "duration_ms": duration_ms,
+            "error_code": error_context.as_ref().map(|context| context.error_code.clone()),
+            "error_message": error_context.as_ref().map(|context| context.error_message.clone()),
         }),
     );
 

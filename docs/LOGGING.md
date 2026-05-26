@@ -64,6 +64,12 @@ Representative operation record:
 {"timestamp_unix_ms":1764172000123,"stream":"operations","surface":"api","level":"info","target":"http.request","message":"HTTP request completed","request_id":"http-1764172000123-8","method":"GET","path":"/api/v1/items","status":200,"duration_ms":14}
 ```
 
+Representative failed API request record:
+
+```json
+{"timestamp_unix_ms":1764172000999,"stream":"operations","surface":"api","level":"warn","target":"http.request","message":"HTTP request completed","request_id":"http-1764172000990-9","method":"POST","path":"/api/v1/items/analyze-photo","status":400,"duration_ms":3,"error_code":"NO_IMAGE_FILE","error_message":"One image file is required for photo analysis"}
+```
+
 Representative audit record:
 
 ```json
@@ -108,6 +114,8 @@ The service and MCP logging paths also avoid writing large certificate or token 
 ## Request correlation
 
 HTTP and API request logs include a generated request ID. The backend also returns that ID in the `x-request-id` response header for HTTP responses.
+
+Structured API failures also carry their `error_code` and `error_message` into the operational request log so a `400` or `404` can usually be diagnosed from the log line itself.
 
 MCP request logs include a request identifier derived from the incoming JSON-RPC `id` when possible.
 

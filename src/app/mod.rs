@@ -169,7 +169,6 @@ impl AppLayout {
             &self.item_media_root,
             &self.backups_root,
             &self.exports_root,
-            &self.certs_root,
         ] {
             if !required_dir.is_dir() {
                 return Err(AppError::not_initialized(
@@ -213,7 +212,7 @@ pub async fn open_context(config: AppConfig) -> AppResult<AppContext> {
     open_context_with_options(config, true).await
 }
 
-async fn open_context_without_migrations(config: AppConfig) -> AppResult<AppContext> {
+pub async fn open_context_after_init(config: AppConfig) -> AppResult<AppContext> {
     open_context_with_options(config, false).await
 }
 
@@ -224,6 +223,7 @@ async fn open_context_with_options(
     let layout = AppLayout::from_data_dir(config.data_dir.clone());
     layout.require_initialized()?;
     let _ = fs::create_dir_all(&layout.logs_root);
+    let _ = fs::create_dir_all(&layout.certs_root);
     if apply_pending_migrations {
         db::migrate_database(&layout.database_file).await?;
     }
@@ -364,7 +364,7 @@ pub async fn doctor(config: &AppConfig) -> DoctorReport {
         ));
     }
 
-    match open_context_without_migrations(config.clone()).await {
+    match open_context_after_init(config.clone()).await {
         Ok(context) => {
             match context.service.health().await {
                 Ok(health) => checks.push(pass(
@@ -903,6 +903,24 @@ mod tests {
                 .expect("list items after migrate")
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn open_context_recreates_runtime_dirs_without_requiring_reinit() {
+        let sandbox = TestSandbox::new();
+        let config = sandbox.config();
+        init_app(&config).await.expect("init should succeed");
+
+        let layout = AppLayout::from_data_dir(config.data_dir.clone());
+        std::fs::remove_dir_all(&layout.logs_root).expect("remove logs dir");
+        std::fs::remove_dir_all(&layout.certs_root).expect("remove certs dir");
+
+        let context = open_context(config)
+            .await
+            .expect("open context should succeed");
+
+        assert!(context.layout.logs_root.is_dir());
+        assert!(context.layout.certs_root.is_dir());
     }
 
     struct TestSandbox {

@@ -45,6 +45,12 @@ pub struct AppLogger {
     audit_writer: Mutex<File>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ResponseLogContext {
+    pub error_code: String,
+    pub error_message: String,
+}
+
 impl LogLevel {
     pub fn parse(value: &str) -> AppResult<Self> {
         match value.trim().to_ascii_lowercase().as_str() {

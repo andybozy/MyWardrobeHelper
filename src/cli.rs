@@ -237,7 +237,7 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
                         "Initialized data directory at {}",
                         report.layout.root.display()
                     );
-                    app::open_context(cli.config.clone()).await?
+                    app::open_context_after_init(cli.config.clone()).await?
                 }
                 Err(error) => return Err(error),
             };

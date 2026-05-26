@@ -17,6 +17,7 @@ use crate::domain::{
     UpdateTripItemInput,
 };
 use crate::error::AppError;
+use crate::infra::ResponseLogContext;
 
 #[derive(Clone)]
 struct ApiState {
@@ -1871,7 +1872,8 @@ impl From<AppError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
+        let error_message = self.message.clone();
+        let mut response = (
             self.status,
             Json(ErrorEnvelope {
                 error: ErrorBody {
@@ -1881,7 +1883,12 @@ impl IntoResponse for ApiError {
                 },
             }),
         )
-            .into_response()
+        .into_response();
+        response.extensions_mut().insert(ResponseLogContext {
+            error_code: self.code.to_string(),
+            error_message,
+        });
+        response
     }
 }
 

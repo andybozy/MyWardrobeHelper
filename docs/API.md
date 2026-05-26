@@ -120,6 +120,7 @@ Trusted device pairing and session primitives:
 
 - Every HTTP/API request is logged locally with `request_id`, route path, status, and duration.
 - Use the `x-request-id` response header to correlate a client-visible failure with the backend operation log.
+- Failed API requests now log at `warn` level and include structured `error_code` and `error_message` fields in `operations.log` when the backend returned a structured API error.
 - State-changing API calls also emit audit records under `.data/logs/audit.log`.
 
 `GET /api/v1/server-info`

@@ -27,6 +27,8 @@ Item deletion and media deletion remain future sections.
 - Multipart uploads: `multipart/form-data`
 - Versioning strategy: additive changes within `v1`, new base path for breaking changes later
 
+The current API is still request/response oriented. The planned stronger paired-device and persistent-session architecture is documented separately in [CONNECTIONS.md](CONNECTIONS.md).
+
 ## Implemented endpoints
 
 Health and runtime:

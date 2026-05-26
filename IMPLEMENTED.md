@@ -570,3 +570,20 @@ Acceptance criteria met:
 - Tests cover the updated physical-tag lifecycle behavior.
 Notes:
 - This section focused on the tag lifecycle itself and still leaves scanner integrations out of scope.
+
+## SEC-036 - Trusted device pairing, certificates, and resilient local sessions
+Completed: 2026-05-26
+Summary:
+- Reframed the broad trusted-device connection work into a concrete design-first section plus explicit follow-on implementation sections for backend primitives and the iOS client.
+- Added a dedicated connection architecture document that defines the planned trusted-device pairing flow, backend-issued certificate direction, one-session-per-device model, heartbeat behavior, reconnect handling, and tracked connection metadata.
+- Updated the main repository docs so the current HTTP-only device model is clearly described as transitional and the stronger future connection architecture is easy to find.
+Acceptance criteria met:
+- The repository now has a documented trusted-device pairing model for the local-first product, including device identity, approval flow, revocation direction, and re-pairing behavior.
+- The design commits to a stronger certificate-backed local trust mechanism rather than leaving future trust implicit.
+- The design specifies one persistent authenticated session per paired device, including keepalive behavior, stale-session cleanup, reconnect semantics, and duplicate-session handling.
+- The design specifies useful backend-tracked connection metadata such as paired device identity, certificate fingerprint, last seen time, session status, transport address, and disconnect reason.
+- The iOS pairing and reconnect flow is documented clearly enough to guide later implementation.
+- The design preserves the Rust backend as the source of truth and remains local-first, single-binary, and inspectable.
+- The transport and trust behavior are documented in `README.md`, `docs/API.md`, `docs/IOS.md`, and `docs/CONNECTIONS.md`.
+Notes:
+- The actual runtime implementation was deliberately split into `SEC-037` and `SEC-038` so the design, backend primitives, and iOS client can each be reviewed and completed honestly.

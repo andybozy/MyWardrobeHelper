@@ -9,6 +9,8 @@ For item-photo suggestions, the project intentionally supports two operator path
 
 Both paths converge back through the Rust backend before the item is saved.
 
+For device trust and long-lived companion sessions, the current HTTP-only model is intentionally transitional. The planned stronger connection architecture is documented in [docs/CONNECTIONS.md](docs/CONNECTIONS.md).
+
 ## Architecture direction
 
 Four first-class surfaces share the same backend service layer:

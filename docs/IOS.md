@@ -6,6 +6,8 @@ The repository contains a native SwiftUI companion app at:
 
 - `ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj`
 
+The current iOS app still uses ordinary local-network HTTP for backend requests. The planned stronger trusted-device pairing and persistent-session model is documented in [CONNECTIONS.md](CONNECTIONS.md).
+
 `SEC-011` is now in place:
 
 - a native SwiftUI project exists

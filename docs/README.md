@@ -31,6 +31,7 @@ Both are supported first-class, but they solve different workflow needs.
 - [JSON API](#json-api)
 - [MCP and Codex](#mcp-and-codex)
 - [iOS app](#ios-app)
+- [Trusted Connections](#trusted-connections)
 - [Data layout](#data-layout)
 - [Repository structure](#repository-structure)
 - [Development workflow](#development-workflow)
@@ -363,6 +364,12 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 For more iOS-specific detail, see [IOS.md](IOS.md).
 
+## Trusted Connections
+
+The current iOS app still uses ordinary local-network HTTP plus optional local MCP tooling on the backend side.
+
+The stronger planned connection model for trusted device pairing, backend-issued certificates, and persistent authenticated sessions is documented in [CONNECTIONS.md](CONNECTIONS.md).
+
 ## Data layout
 
 Default runtime storage:
@@ -443,6 +450,8 @@ cargo run -- doctor
   Codex integration and local MCP setup
 - [IOS.md](IOS.md)
   iOS app behavior and build validation
+- [CONNECTIONS.md](CONNECTIONS.md)
+  Trusted device pairing and persistent local session architecture
 - [TAGS.md](TAGS.md)
   Physical tag model and current scope
 

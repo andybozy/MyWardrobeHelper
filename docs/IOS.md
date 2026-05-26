@@ -46,6 +46,7 @@ The Codex-backed photo-analysis slice is now partially in place:
 The manual personal-ChatGPT import path is now also in place:
 
 - the create-item flow can copy the backend-owned reusable bootstrap prompt
+- the bootstrap prompt is shown in a copy-ready text box inside the create-item flow
 - the user can paste a ChatGPT `MWH_ITEM_SUGGESTION_V1` response into the app
 - the backend validates and normalizes that pasted suggestion before the form is prefilled
 

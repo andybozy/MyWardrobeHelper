@@ -84,8 +84,14 @@ struct CreateItemView: View {
                     }
 
                     if !bootstrapPrompt.isEmpty {
-                        Text(bootstrapPrompt)
+                        Text("Bootstrap prompt ready to copy")
                             .font(.footnote)
+                            .foregroundStyle(.secondary)
+
+                        TextEditor(text: $bootstrapPrompt)
+                            .frame(minHeight: 160)
+                            .font(.footnote)
+                            .fontDesign(.monospaced)
                             .textSelection(.enabled)
                     }
 

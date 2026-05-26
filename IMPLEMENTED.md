@@ -452,3 +452,17 @@ Acceptance criteria met:
 Notes:
 - This section stayed focused on diagnostics and operator clarity and did not add Bonjour discovery or pairing logic.
 - The backend remains the source of truth; this is a client-side troubleshooting improvement.
+
+## SEC-028 - iOS bootstrap prompt copy-box refinement
+Completed: 2026-05-26
+Summary:
+- Refined the manual personal-ChatGPT import area in the iOS create-item flow so the reusable bootstrap prompt appears inside a copy-ready text box instead of plain inline text.
+- Kept the existing `Copy Bootstrap Prompt` action while making the prompt itself easier to inspect, select, and reuse directly in the app.
+- Updated the iOS docs to describe the copy-ready prompt box accurately.
+Acceptance criteria met:
+- The iOS create-item flow now shows the fetched bootstrap prompt in a copy-ready box.
+- The existing copy flow remains available.
+- The documented iOS build validation path still passes after the UI change.
+- `docs/IOS.md` matches the current UX.
+Notes:
+- `SEC-029` remains the next unfinished iOS item-editing section.

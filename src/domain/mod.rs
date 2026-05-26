@@ -143,7 +143,7 @@ pub struct AnalyzeItemPhotoInput {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemPhotoAnalysisSuggestion {
     pub name: Option<String>,
     pub category: Option<String>,
@@ -158,6 +158,19 @@ pub struct ItemPhotoAnalysisSuggestion {
     pub usage_contexts: Vec<String>,
     pub formality: Option<String>,
     pub status: Option<String>,
+    pub lifecycle_state: Option<String>,
+    pub remembered_last_used: Option<String>,
+    #[serde(default)]
+    pub recorded_use_dates: Vec<String>,
+    pub production_date: Option<String>,
+    pub acquired_on: Option<String>,
+    pub purchase_price: Option<f64>,
+    pub acquisition_source: Option<String>,
+    pub provenance_type: Option<String>,
+    pub care_instructions: Option<String>,
+    pub last_cleaned_on: Option<String>,
+    pub last_repaired_on: Option<String>,
+    pub needs_repair: Option<bool>,
     pub condition_level: Option<String>,
     #[serde(default)]
     pub condition_issues: Vec<String>,
@@ -184,6 +197,18 @@ impl ItemPhotoAnalysisSuggestion {
             usage_contexts: normalize_string_list(self.usage_contexts),
             formality: normalize_suggestion_text(self.formality),
             status: normalize_suggestion_text(self.status),
+            lifecycle_state: normalize_suggestion_text(self.lifecycle_state),
+            remembered_last_used: normalize_suggestion_text(self.remembered_last_used),
+            recorded_use_dates: normalize_string_list(self.recorded_use_dates),
+            production_date: normalize_suggestion_text(self.production_date),
+            acquired_on: normalize_suggestion_text(self.acquired_on),
+            purchase_price: normalize_suggestion_number(self.purchase_price),
+            acquisition_source: normalize_suggestion_text(self.acquisition_source),
+            provenance_type: normalize_suggestion_text(self.provenance_type),
+            care_instructions: normalize_suggestion_text(self.care_instructions),
+            last_cleaned_on: normalize_suggestion_text(self.last_cleaned_on),
+            last_repaired_on: normalize_suggestion_text(self.last_repaired_on),
+            needs_repair: self.needs_repair,
             condition_level: normalize_suggestion_text(self.condition_level),
             condition_issues: normalize_string_list(self.condition_issues),
             fit_notes: normalize_suggestion_text(self.fit_notes),
@@ -222,6 +247,10 @@ fn normalize_string_list(values: Vec<String>) -> Vec<String> {
         }
     }
     normalized
+}
+
+fn normalize_suggestion_number(value: Option<f64>) -> Option<f64> {
+    value.filter(|value| value.is_finite())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

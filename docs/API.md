@@ -257,6 +257,18 @@ Response: `200 OK`
     "usage_contexts": ["winter"],
     "formality": "Smart Casual",
     "status": null,
+    "lifecycle_state": null,
+    "remembered_last_used": null,
+    "recorded_use_dates": [],
+    "production_date": null,
+    "acquired_on": null,
+    "purchase_price": null,
+    "acquisition_source": null,
+    "provenance_type": null,
+    "care_instructions": null,
+    "last_cleaned_on": null,
+    "last_repaired_on": null,
+    "needs_repair": null,
     "condition_level": "good",
     "condition_issues": ["minor pilling"],
     "fit_notes": "Relaxed overcoat fit.",
@@ -285,7 +297,7 @@ Request:
 
 ```json
 {
-  "content": "```json\n{\n  \"format\": \"MWH_ITEM_SUGGESTION_V1\",\n  \"suggestion\": {\n    \"name\": \"White Linen Shirt\",\n    \"category\": \"Tops\",\n    \"subcategory\": null,\n    \"brand\": null,\n    \"size\": null,\n    \"color_primary\": \"White\",\n    \"color_secondary\": null,\n    \"material\": \"Linen\",\n    \"season\": \"Summer\",\n    \"usage_contexts\": [\"summer\", \"resort\"],\n    \"formality\": null,\n    \"status\": null,\n    \"condition_level\": \"good\",\n    \"condition_issues\": [],\n    \"fit_notes\": \"Light relaxed fit.\",\n    \"alteration_notes\": null,\n    \"notes\": \"Breathable long-sleeve shirt.\",\n    \"summary\": \"The image appears to show a white linen shirt.\",\n    \"warnings\": []\n  }\n}\n```"
+  "content": "```json\n{\n  \"format\": \"MWH_ITEM_SUGGESTION_V1\",\n  \"suggestion\": {\n    \"name\": \"White Linen Shirt\",\n    \"category\": \"Tops\",\n    \"subcategory\": null,\n    \"brand\": null,\n    \"size\": null,\n    \"color_primary\": \"White\",\n    \"color_secondary\": null,\n    \"material\": \"Linen\",\n    \"season\": \"Summer\",\n    \"usage_contexts\": [\"summer\", \"resort\"],\n    \"formality\": null,\n    \"status\": null,\n    \"lifecycle_state\": null,\n    \"remembered_last_used\": null,\n    \"recorded_use_dates\": [],\n    \"production_date\": null,\n    \"acquired_on\": null,\n    \"purchase_price\": null,\n    \"acquisition_source\": null,\n    \"provenance_type\": null,\n    \"care_instructions\": null,\n    \"last_cleaned_on\": null,\n    \"last_repaired_on\": null,\n    \"needs_repair\": null,\n    \"condition_level\": \"good\",\n    \"condition_issues\": [],\n    \"fit_notes\": \"Light relaxed fit.\",\n    \"alteration_notes\": null,\n    \"notes\": \"Breathable long-sleeve shirt.\",\n    \"summary\": \"The image appears to show a white linen shirt.\",\n    \"warnings\": []\n  }\n}\n```"
 }
 ```
 
@@ -306,6 +318,18 @@ Response: `200 OK`
     "usage_contexts": ["summer", "resort"],
     "formality": null,
     "status": null,
+    "lifecycle_state": null,
+    "remembered_last_used": null,
+    "recorded_use_dates": [],
+    "production_date": null,
+    "acquired_on": null,
+    "purchase_price": null,
+    "acquisition_source": null,
+    "provenance_type": null,
+    "care_instructions": null,
+    "last_cleaned_on": null,
+    "last_repaired_on": null,
+    "needs_repair": null,
     "condition_level": "good",
     "condition_issues": [],
     "fit_notes": "Light relaxed fit.",

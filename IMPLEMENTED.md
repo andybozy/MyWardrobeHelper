@@ -480,3 +480,19 @@ Acceptance criteria met:
 - The documented iOS build validation path passes after the UI change.
 Notes:
 - `SEC-029` remains the next unfinished iOS item-editing section.
+
+## SEC-031 - Suggestion-model coverage for richer create-item prefills
+Completed: 2026-05-26
+Summary:
+- Extended the shared item-suggestion/import model so pasted `MWH_ITEM_SUGGESTION_V1` responses and backend photo-analysis payloads can carry richer lifecycle, remembered-use, tracked-use, acquisition, care, and repair-related metadata.
+- Updated the backend import/analyzer paths, browser/manual import mapping, and iOS create-item apply logic so supported richer suggestion fields prefill the create form before save.
+- Refreshed the API examples and shared test fixtures so the richer suggestion shape is explicit and stays aligned with the current create-item model.
+Acceptance criteria met:
+- The shared suggestion payload can now carry richer create-item fields such as lifecycle, remembered-use, tracked-use dates, acquisition, care, and repair-related metadata where relevant.
+- The backend import path validates and preserves those fields in the normalized suggestion model.
+- The iOS create-item flow applies all supported richer suggestion fields from a pasted `MWH_ITEM_SUGGESTION_V1` response before item creation.
+- The browser/manual import path stays aligned with the same shared suggestion model.
+- The relevant API/docs/examples were updated so the richer suggestion shape is explicit and current.
+- Rust checks and the documented iOS build validation path pass.
+Notes:
+- This section focused on richer suggestion-prefill coverage, not the broader existing-item edit flow still tracked in `SEC-029`.

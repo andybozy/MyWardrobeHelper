@@ -41,6 +41,18 @@ Return exactly this envelope:
     "usage_contexts": string[],
     "formality": string|null,
     "status": string|null,
+    "lifecycle_state": string|null,
+    "remembered_last_used": string|null,
+    "recorded_use_dates": string[],
+    "production_date": string|null,
+    "acquired_on": string|null,
+    "purchase_price": number|null,
+    "acquisition_source": string|null,
+    "provenance_type": string|null,
+    "care_instructions": string|null,
+    "last_cleaned_on": string|null,
+    "last_repaired_on": string|null,
+    "needs_repair": boolean|null,
     "condition_level": string|null,
     "condition_issues": string[],
     "fit_notes": string|null,
@@ -88,6 +100,19 @@ struct ImportedItemSuggestionPayload {
     usage_contexts: Vec<String>,
     formality: Option<String>,
     status: Option<String>,
+    lifecycle_state: Option<String>,
+    remembered_last_used: Option<String>,
+    #[serde(default)]
+    recorded_use_dates: Vec<String>,
+    production_date: Option<String>,
+    acquired_on: Option<String>,
+    purchase_price: Option<f64>,
+    acquisition_source: Option<String>,
+    provenance_type: Option<String>,
+    care_instructions: Option<String>,
+    last_cleaned_on: Option<String>,
+    last_repaired_on: Option<String>,
+    needs_repair: Option<bool>,
     condition_level: Option<String>,
     #[serde(default)]
     condition_issues: Vec<String>,
@@ -389,6 +414,18 @@ impl WardrobeService {
             usage_contexts: envelope.suggestion.usage_contexts,
             formality: envelope.suggestion.formality,
             status: envelope.suggestion.status,
+            lifecycle_state: envelope.suggestion.lifecycle_state,
+            remembered_last_used: envelope.suggestion.remembered_last_used,
+            recorded_use_dates: envelope.suggestion.recorded_use_dates,
+            production_date: envelope.suggestion.production_date,
+            acquired_on: envelope.suggestion.acquired_on,
+            purchase_price: envelope.suggestion.purchase_price,
+            acquisition_source: envelope.suggestion.acquisition_source,
+            provenance_type: envelope.suggestion.provenance_type,
+            care_instructions: envelope.suggestion.care_instructions,
+            last_cleaned_on: envelope.suggestion.last_cleaned_on,
+            last_repaired_on: envelope.suggestion.last_repaired_on,
+            needs_repair: envelope.suggestion.needs_repair,
             condition_level: envelope.suggestion.condition_level,
             condition_issues: envelope.suggestion.condition_issues,
             fit_notes: envelope.suggestion.fit_notes,
@@ -1722,6 +1759,18 @@ mod tests {
                     "usage_contexts":["spring","business-casual"],
                     "formality":"Smart Casual",
                     "status":null,
+                    "lifecycle_state":null,
+                    "remembered_last_used":null,
+                    "recorded_use_dates":[],
+                    "production_date":null,
+                    "acquired_on":null,
+                    "purchase_price":null,
+                    "acquisition_source":null,
+                    "provenance_type":null,
+                    "care_instructions":null,
+                    "last_cleaned_on":null,
+                    "last_repaired_on":null,
+                    "needs_repair":null,
                     "condition_level":"good",
                     "condition_issues":["slight wrinkling"],
                     "fit_notes":"Classic regular fit.",
@@ -1775,6 +1824,18 @@ mod tests {
     "usage_contexts": [" Autumn ", " weekend "],
     "formality": null,
     "status": null,
+    "lifecycle_state": " archive ",
+    "remembered_last_used": " last autumn ",
+    "recorded_use_dates": [" 2026-01-02 ", "2026-01-10"],
+    "production_date": " 2023 ",
+    "acquired_on": " 2025-02-02 ",
+    "purchase_price": 89.5,
+    "acquisition_source": " Vintage market ",
+    "provenance_type": " second-hand ",
+    "care_instructions": " Hand wash cold. ",
+    "last_cleaned_on": " 2026-02-15 ",
+    "last_repaired_on": null,
+    "needs_repair": true,
     "condition_level": " good ",
     "condition_issues": [" Fading at collar ", ""],
     "fit_notes": " Boxy fit. ",
@@ -1794,6 +1855,29 @@ mod tests {
         assert_eq!(suggestion.color_primary.as_deref(), Some("Navy"));
         assert_eq!(suggestion.material.as_deref(), Some("Cotton"));
         assert_eq!(suggestion.usage_contexts, vec!["Autumn", "weekend"]);
+        assert_eq!(suggestion.lifecycle_state.as_deref(), Some("archive"));
+        assert_eq!(
+            suggestion.remembered_last_used.as_deref(),
+            Some("last autumn")
+        );
+        assert_eq!(
+            suggestion.recorded_use_dates,
+            vec!["2026-01-02", "2026-01-10"]
+        );
+        assert_eq!(suggestion.production_date.as_deref(), Some("2023"));
+        assert_eq!(suggestion.acquired_on.as_deref(), Some("2025-02-02"));
+        assert_eq!(suggestion.purchase_price, Some(89.5));
+        assert_eq!(
+            suggestion.acquisition_source.as_deref(),
+            Some("Vintage market")
+        );
+        assert_eq!(suggestion.provenance_type.as_deref(), Some("second-hand"));
+        assert_eq!(
+            suggestion.care_instructions.as_deref(),
+            Some("Hand wash cold.")
+        );
+        assert_eq!(suggestion.last_cleaned_on.as_deref(), Some("2026-02-15"));
+        assert_eq!(suggestion.needs_repair, Some(true));
         assert_eq!(suggestion.condition_level.as_deref(), Some("good"));
         assert_eq!(suggestion.condition_issues, vec!["Fading at collar"]);
         assert_eq!(suggestion.fit_notes.as_deref(), Some("Boxy fit."));
@@ -1826,6 +1910,18 @@ mod tests {
     "usage_contexts": [],
     "formality": null,
     "status": null,
+    "lifecycle_state": null,
+    "remembered_last_used": null,
+    "recorded_use_dates": [],
+    "production_date": null,
+    "acquired_on": null,
+    "purchase_price": null,
+    "acquisition_source": null,
+    "provenance_type": null,
+    "care_instructions": null,
+    "last_cleaned_on": null,
+    "last_repaired_on": null,
+    "needs_repair": null,
     "condition_level": null,
     "condition_issues": [],
     "fit_notes": null,

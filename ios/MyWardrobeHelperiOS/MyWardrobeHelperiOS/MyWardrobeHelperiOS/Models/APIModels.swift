@@ -240,6 +240,18 @@ struct ItemPhotoAnalysisSuggestion: Codable, Equatable {
     let usageContexts: [String]
     let formality: String?
     let status: String?
+    let lifecycleState: String?
+    let rememberedLastUsed: String?
+    let recordedUseDates: [String]
+    let productionDate: String?
+    let acquiredOn: String?
+    let purchasePrice: Double?
+    let acquisitionSource: String?
+    let provenanceType: String?
+    let careInstructions: String?
+    let lastCleanedOn: String?
+    let lastRepairedOn: String?
+    let needsRepair: Bool?
     let conditionLevel: String?
     let conditionIssues: [String]
     let fitNotes: String?
@@ -261,6 +273,18 @@ struct ItemPhotoAnalysisSuggestion: Codable, Equatable {
         case usageContexts = "usage_contexts"
         case formality
         case status
+        case lifecycleState = "lifecycle_state"
+        case rememberedLastUsed = "remembered_last_used"
+        case recordedUseDates = "recorded_use_dates"
+        case productionDate = "production_date"
+        case acquiredOn = "acquired_on"
+        case purchasePrice = "purchase_price"
+        case acquisitionSource = "acquisition_source"
+        case provenanceType = "provenance_type"
+        case careInstructions = "care_instructions"
+        case lastCleanedOn = "last_cleaned_on"
+        case lastRepairedOn = "last_repaired_on"
+        case needsRepair = "needs_repair"
         case conditionLevel = "condition_level"
         case conditionIssues = "condition_issues"
         case fitNotes = "fit_notes"

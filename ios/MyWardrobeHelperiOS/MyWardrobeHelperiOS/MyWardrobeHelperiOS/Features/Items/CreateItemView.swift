@@ -339,6 +339,18 @@ struct CreateItemView: View {
         if !suggestion.usageContexts.isEmpty { usageContexts = suggestion.usageContexts.joined(separator: ", ") }
         if let value = suggestion.formality { formality = value }
         if let value = suggestion.status { status = value }
+        if let value = suggestion.lifecycleState { lifecycleState = value }
+        if let value = suggestion.rememberedLastUsed { rememberedLastUsed = value }
+        if !suggestion.recordedUseDates.isEmpty { recordedUseDates = suggestion.recordedUseDates.joined(separator: ", ") }
+        if let value = suggestion.productionDate { productionDate = value }
+        if let value = suggestion.acquiredOn { acquiredOn = value }
+        if let value = suggestion.purchasePrice { purchasePrice = String(value) }
+        if let value = suggestion.acquisitionSource { acquisitionSource = value }
+        if let value = suggestion.provenanceType { provenanceType = value }
+        if let value = suggestion.careInstructions { careInstructions = value }
+        if let value = suggestion.lastCleanedOn { lastCleanedOn = value }
+        if let value = suggestion.lastRepairedOn { lastRepairedOn = value }
+        if let value = suggestion.needsRepair { needsRepair = value }
         if let value = suggestion.conditionLevel { conditionLevel = value }
         if !suggestion.conditionIssues.isEmpty { conditionIssues = suggestion.conditionIssues.joined(separator: ", ") }
         if let value = suggestion.fitNotes { fitNotes = value }

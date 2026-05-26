@@ -29,6 +29,18 @@
     usage_contexts: "textarea[name='usage_contexts']",
     formality: "input[name='formality']",
     status: "input[name='status']",
+    lifecycle_state: "input[name='lifecycle_state']",
+    remembered_last_used: "input[name='remembered_last_used']",
+    recorded_use_dates: "textarea[name='recorded_use_dates']",
+    production_date: "input[name='production_date']",
+    acquired_on: "input[name='acquired_on']",
+    purchase_price: "input[name='purchase_price']",
+    acquisition_source: "input[name='acquisition_source']",
+    provenance_type: "input[name='provenance_type']",
+    care_instructions: "textarea[name='care_instructions']",
+    last_cleaned_on: "input[name='last_cleaned_on']",
+    last_repaired_on: "input[name='last_repaired_on']",
+    needs_repair: "input[name='needs_repair']",
     condition_level: "input[name='condition_level']",
     condition_issues: "textarea[name='condition_issues']",
     fit_notes: "textarea[name='fit_notes']",
@@ -36,7 +48,12 @@
     notes: "textarea[name='notes']",
   };
 
-  const arrayFields = new Set(["usage_contexts", "condition_issues"]);
+  const arrayFields = new Set([
+    "usage_contexts",
+    "recorded_use_dates",
+    "condition_issues",
+  ]);
+  const booleanFields = new Set(["needs_repair"]);
 
   function updateWarnings(items) {
     warnings.innerHTML = "";
@@ -58,13 +75,21 @@
         if (!Array.isArray(value) || value.length === 0) {
           return;
         }
+      } else if (booleanFields.has(key)) {
+        if (typeof value !== "boolean") {
+          return;
+        }
       } else if (typeof value !== "string" || value.trim() === "") {
         return;
       }
 
       const element = document.querySelector(selector);
       if (element) {
-        element.value = arrayFields.has(key) ? value.join(", ") : value;
+        if (booleanFields.has(key)) {
+          element.checked = value;
+        } else {
+          element.value = arrayFields.has(key) ? value.join(", ") : value;
+        }
       }
     });
   }

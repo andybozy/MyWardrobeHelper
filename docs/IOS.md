@@ -50,6 +50,7 @@ The manual personal-ChatGPT import path is now also in place:
 - the user can paste a ChatGPT `MWH_ITEM_SUGGESTION_V1` response into the app
 - the backend validates and normalizes that pasted suggestion before the form is prefilled
 - the bootstrap prompt box and the paste-response box are now visually distinct so the import target is explicit
+- when the pasted response includes richer fields, the create-item form now prefills those richer lifecycle, acquisition, care, and repair-related sections before save
 
 How to choose between the two item-suggestion paths:
 

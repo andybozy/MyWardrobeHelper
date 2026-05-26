@@ -3,6 +3,10 @@ import PhotosUI
 import UIKit
 
 struct CreateItemView: View {
+    private enum FocusField: Hashable {
+        case manualImportContent
+    }
+
     @Environment(\.dismiss) private var dismiss
 
     @ObservedObject var itemsViewModel: ItemsViewModel
@@ -45,6 +49,7 @@ struct CreateItemView: View {
     @State private var manualImportContent = ""
     @State private var manualImportMessage = "Copy the reusable bootstrap prompt into your own ChatGPT chat, upload one item photo there, then paste the JSON response here."
     @State private var isImportingSuggestion = false
+    @FocusState private var focusedField: FocusField?
 
     var body: some View {
         NavigationStack {
@@ -84,27 +89,43 @@ struct CreateItemView: View {
                     }
 
                     if !bootstrapPrompt.isEmpty {
-                        Text("Bootstrap prompt ready to copy")
+                        Text("Bootstrap prompt")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
 
-                        TextEditor(text: $bootstrapPrompt)
+                        TextEditor(text: .constant(bootstrapPrompt))
                             .frame(minHeight: 160)
                             .font(.footnote)
                             .fontDesign(.monospaced)
                             .textSelection(.enabled)
                     }
 
-                    TextEditor(text: $manualImportContent)
-                        .frame(minHeight: 160)
-                        .font(.footnote.monospaced())
+                    Text("Paste ChatGPT response")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $manualImportContent)
+                            .frame(minHeight: 160)
+                            .font(.footnote.monospaced())
+                            .focused($focusedField, equals: .manualImportContent)
+
+                        if manualImportContent.isEmpty {
+                            Text("Paste the full MWH_ITEM_SUGGESTION_V1 JSON response here.")
+                                .font(.footnote)
+                                .foregroundStyle(.tertiary)
+                                .padding(.top, 8)
+                                .padding(.leading, 5)
+                                .allowsHitTesting(false)
+                        }
+                    }
 
                     Button("Import Pasted Response") {
                         Task {
                             await importManualSuggestion()
                         }
                     }
-                    .disabled(isImportingSuggestion)
+                    .disabled(isImportingSuggestion || manualImportContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     if isImportingSuggestion {
                         ProgressView("Importing suggestion")
@@ -286,7 +307,9 @@ struct CreateItemView: View {
             return
         }
 
+        focusedField = nil
         isImportingSuggestion = true
+        manualImportMessage = "Importing pasted ChatGPT response..."
         defer { isImportingSuggestion = false }
 
         do {
@@ -297,7 +320,7 @@ struct CreateItemView: View {
             applySuggestion(suggestion)
             analysisMessage = suggestion.summary
             analysisWarnings = suggestion.warnings
-            manualImportMessage = "Imported the pasted ChatGPT response into the item form."
+            manualImportMessage = "Imported the pasted ChatGPT response into the item form. Scroll down to review the prefilled fields before saving."
         } catch {
             manualImportMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

@@ -466,3 +466,17 @@ Acceptance criteria met:
 - `docs/IOS.md` matches the current UX.
 Notes:
 - `SEC-029` remains the next unfinished iOS item-editing section.
+
+## SEC-030 - iOS manual import response UX reliability
+Completed: 2026-05-26
+Summary:
+- Clarified the manual personal-ChatGPT import area in the iOS create-item flow by making the bootstrap prompt box explicitly read-only and separately labeling the paste-response target.
+- Added visible import-progress and post-import feedback so the action no longer feels inert when tapped.
+- Updated the iOS documentation so the operator guidance matches the current two-box manual import UX.
+Acceptance criteria met:
+- The bootstrap prompt is shown in a clearly labeled read-only copy-ready box.
+- The pasted-response area is clearly labeled as the import target.
+- The import action shows visible in-progress or result feedback and no longer appears inert.
+- The documented iOS build validation path passes after the UI change.
+Notes:
+- `SEC-029` remains the next unfinished iOS item-editing section.

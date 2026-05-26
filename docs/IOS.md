@@ -49,6 +49,7 @@ The manual personal-ChatGPT import path is now also in place:
 - the bootstrap prompt is shown in a copy-ready text box inside the create-item flow
 - the user can paste a ChatGPT `MWH_ITEM_SUGGESTION_V1` response into the app
 - the backend validates and normalizes that pasted suggestion before the form is prefilled
+- the bootstrap prompt box and the paste-response box are now visually distinct so the import target is explicit
 
 How to choose between the two item-suggestion paths:
 
@@ -170,7 +171,7 @@ The supported user flow is:
 3. paste that prompt into a personal ChatGPT chat once
 4. upload one item photo there
 5. copy the returned `MWH_ITEM_SUGGESTION_V1` JSON
-6. paste it into the iOS create-item import box
+6. paste it into the `Paste ChatGPT response` box, not the bootstrap prompt box
 7. let the backend validate and prefill the item card
 
 ## Verification note

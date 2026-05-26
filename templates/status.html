@@ -75,4 +75,34 @@
         </table>
     </article>
 </section>
+
+<section class="panel-grid">
+    <article class="panel wide-panel">
+        <h3>Recent Issues</h3>
+        {% if has_recent_issues %}
+        <table class="checks-table">
+            <thead>
+            <tr>
+                <th>Level</th>
+                <th>Source</th>
+                <th>Summary</th>
+                <th>Request</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for issue in recent_issues %}
+            <tr>
+                <td>{{ issue.level }}</td>
+                <td><code>{{ issue.source }}</code></td>
+                <td>{{ issue.summary }}</td>
+                <td><code>{{ issue.request_id }}</code></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-state">No recent warn/error or failed request records were found in the local operations log.</p>
+        {% endif %}
+    </article>
+</section>
 {% endblock %}

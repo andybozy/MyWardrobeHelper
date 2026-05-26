@@ -10,8 +10,8 @@ use crate::db;
 use crate::domain::{Item, ItemMedia, Location, Movement, PhysicalTag, Trip, TripItem};
 use crate::error::{AppError, AppResult, io_error, io_error_path};
 use crate::infra::{
-    CodexItemAnalyzer, LogLevel, MediaStorage, TrustedDeviceAuthority, global_log_level,
-    global_log_paths, log_operation,
+    CodexItemAnalyzer, LogLevel, MediaStorage, RecentIssue, TrustedDeviceAuthority,
+    global_log_level, global_log_paths, log_operation, read_recent_issues,
 };
 use crate::repositories::SqliteWardrobeRepository;
 use crate::services::WardrobeService;
@@ -432,7 +432,35 @@ pub async fn doctor(config: &AppConfig) -> DoctorReport {
         ),
     ));
 
+    match recent_operational_issues(config, 5) {
+        Ok(issues) if issues.is_empty() => checks.push(pass(
+            "recent_issues",
+            "no recent warn/error or failed request/tool records were found".to_string(),
+        )),
+        Ok(issues) => {
+            let latest = &issues[0];
+            let request_note = latest
+                .request_id
+                .as_ref()
+                .map(|request_id| format!(" (request {request_id})"))
+                .unwrap_or_default();
+            checks.push(warn(
+                "recent_issues",
+                format!("latest recent issue: {}{}", latest.summary, request_note),
+            ));
+        }
+        Err(error) => checks.push(warn(
+            "recent_issues",
+            format!("recent issue summary could not be loaded: {error}"),
+        )),
+    }
+
     DoctorReport { layout, checks }
+}
+
+pub fn recent_operational_issues(config: &AppConfig, limit: usize) -> AppResult<Vec<RecentIssue>> {
+    let layout = AppLayout::from_data_dir(config.data_dir.clone());
+    read_recent_issues(&layout.operations_log_file, limit)
 }
 
 pub async fn plan_serve(config: &AppConfig) -> AppResult<ServePlan> {
@@ -738,6 +766,31 @@ mod tests {
         );
         assert!(transport.message.contains("mcp serve"));
         assert!(transport.message.contains("run"));
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_recent_issue_summary() {
+        let sandbox = TestSandbox::new();
+        let config = sandbox.config();
+        init_app(&config).await.expect("init should succeed");
+
+        let layout = AppLayout::from_data_dir(config.data_dir.clone());
+        std::fs::write(
+            &layout.operations_log_file,
+            "{\"timestamp_unix_ms\":1,\"stream\":\"operations\",\"surface\":\"api\",\"level\":\"warn\",\"target\":\"http.request\",\"message\":\"HTTP request completed\",\"request_id\":\"http-1\",\"method\":\"POST\",\"path\":\"/api/v1/items/analyze-photo\",\"status\":400,\"error_code\":\"NO_IMAGE_FILE\"}\n",
+        )
+        .expect("write operations log");
+
+        let report = doctor(&config).await;
+        let recent = report
+            .checks
+            .iter()
+            .find(|check| check.label == "recent_issues")
+            .expect("recent issues check should exist");
+
+        assert_eq!(recent.status, CheckStatus::Warn);
+        assert!(recent.message.contains("NO_IMAGE_FILE"));
+        assert!(recent.message.contains("http-1"));
     }
 
     #[tokio::test]

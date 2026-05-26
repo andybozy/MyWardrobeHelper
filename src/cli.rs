@@ -19,6 +19,7 @@ Commands:
   run          Start the full local stack: browser UI, LAN-ready API, and embedded MCP listener.
   init         Create the external data directory layout and run SQLite migrations.
   doctor       Check config resolution, filesystem readiness, and database schema health.
+  logs recent  Show the latest warn/error or failed request/tool records from operations.log.
   serve        Start the local HTTP server for the browser UI and JSON API.
   backup       Copy the current database file into the backups directory.
   export       Write a structured JSON export into the exports directory.
@@ -40,6 +41,7 @@ pub enum Command {
     Run,
     Init,
     Doctor,
+    LogsRecent,
     Serve,
     Backup,
     Export,
@@ -56,26 +58,26 @@ pub struct Cli {
 pub async fn run() -> ExitCode {
     match parse_from_process() {
         Ok(cli) => {
-            if cli.command != Command::Help
-                && let Err(error) = init_global_logger(&cli.config.data_dir, cli.config.log_level)
-            {
-                eprintln!("error: {error}");
-                return ExitCode::from(1);
-            }
+            if !matches!(cli.command, Command::Help | Command::LogsRecent) {
+                if let Err(error) = init_global_logger(&cli.config.data_dir, cli.config.log_level) {
+                    eprintln!("error: {error}");
+                    return ExitCode::from(1);
+                }
 
-            log_operation(
-                LogLevel::Info,
-                "cli.startup",
-                "Starting MyWardrobeHelper command",
-                serde_json::json!({
-                    "command": command_name(&cli.command),
-                    "bind_url": cli.config.bind_url(),
-                    "local_url": cli.config.local_url(),
-                    "lan_url": cli.config.lan_url(),
-                    "data_dir": cli.config.data_dir.display().to_string(),
-                    "log_level": cli.config.log_level.as_str(),
-                }),
-            );
+                log_operation(
+                    LogLevel::Info,
+                    "cli.startup",
+                    "Starting MyWardrobeHelper command",
+                    serde_json::json!({
+                        "command": command_name(&cli.command),
+                        "bind_url": cli.config.bind_url(),
+                        "local_url": cli.config.local_url(),
+                        "lan_url": cli.config.lan_url(),
+                        "data_dir": cli.config.data_dir.display().to_string(),
+                        "log_level": cli.config.log_level.as_str(),
+                    }),
+                );
+            }
 
             match dispatch(cli).await {
                 Ok(()) => ExitCode::SUCCESS,
@@ -164,6 +166,25 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
             "doctor" => {
                 set_command(&mut command, Command::Doctor)?;
                 position += 1;
+            }
+            "logs" => {
+                if position + 1 >= args.len() {
+                    return Err(AppError::invalid_argument(
+                        "expected `logs recent` for the logging helper command",
+                    ));
+                }
+
+                match args[position + 1].as_str() {
+                    "recent" => {
+                        set_command(&mut command, Command::LogsRecent)?;
+                        position += 2;
+                    }
+                    _ => {
+                        return Err(AppError::invalid_argument(
+                            "expected `logs recent` for the logging helper command",
+                        ));
+                    }
+                }
             }
             "serve" => {
                 set_command(&mut command, Command::Serve)?;
@@ -304,6 +325,38 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
 
             Ok(())
         }
+        Command::LogsRecent => {
+            let issues = app::recent_operational_issues(&cli.config, 10)?;
+            if issues.is_empty() {
+                println!("No recent warn/error or failed request/tool records were found.");
+                return Ok(());
+            }
+
+            println!(
+                "Recent issues from {}:",
+                cli.config.data_dir.join("logs/operations.log").display()
+            );
+            for issue in issues {
+                match issue.request_id {
+                    Some(request_id) => println!(
+                        "{} [{}:{}] {} ({})",
+                        issue.level.to_uppercase(),
+                        issue.surface,
+                        issue.target,
+                        issue.summary,
+                        request_id
+                    ),
+                    None => println!(
+                        "{} [{}:{}] {}",
+                        issue.level.to_uppercase(),
+                        issue.surface,
+                        issue.target,
+                        issue.summary
+                    ),
+                }
+            }
+            Ok(())
+        }
         Command::Serve => {
             let context = app::open_context(cli.config.clone()).await?;
             web::serve(context).await
@@ -372,6 +425,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Run => "run",
         Command::Init => "init",
         Command::Doctor => "doctor",
+        Command::LogsRecent => "logs-recent",
         Command::Serve => "serve",
         Command::Backup => "backup",
         Command::Export => "export",
@@ -435,6 +489,15 @@ mod tests {
         let cli = parse_args(&args, cwd, EnvConfig::default()).expect("cli parses");
 
         assert_eq!(cli.command, Command::McpConnect);
+    }
+
+    #[test]
+    fn parses_logs_recent_subcommand() {
+        let args = vec!["logs".to_string(), "recent".to_string()];
+        let cwd = Path::new("/tmp/mywardrobehelper-tests");
+        let cli = parse_args(&args, cwd, EnvConfig::default()).expect("cli parses");
+
+        assert_eq!(cli.command, Command::LogsRecent);
     }
 
     #[test]

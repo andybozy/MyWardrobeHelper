@@ -90,6 +90,14 @@ struct StatusCheckView {
 }
 
 #[derive(Debug, Clone)]
+struct RecentIssueView {
+    level: String,
+    source: String,
+    summary: String,
+    request_id: String,
+}
+
+#[derive(Debug, Clone)]
 struct ItemField {
     label: &'static str,
     value: String,
@@ -306,6 +314,8 @@ struct StatusTemplate {
     lan_url: Option<String>,
     database_file: String,
     health: HealthSnapshot,
+    has_recent_issues: bool,
+    recent_issues: Vec<RecentIssueView>,
     checks: Vec<StatusCheckView>,
 }
 
@@ -1229,6 +1239,8 @@ async fn status_handler(State(state): State<WebState>) -> Result<Html<String>, S
         .health()
         .await
         .map_err(internal_error_status)?;
+    let recent_issues =
+        app::recent_operational_issues(&state.context.config, 5).map_err(internal_error_status)?;
     let config = state.context.config.clone();
     let report = tokio::task::spawn_blocking(move || {
         tokio::runtime::Handle::current().block_on(app::doctor(&config))
@@ -1249,6 +1261,16 @@ async fn status_handler(State(state): State<WebState>) -> Result<Html<String>, S
         lan_url: state.context.config.lan_url(),
         database_file: state.context.layout.database_file.display().to_string(),
         health,
+        has_recent_issues: !recent_issues.is_empty(),
+        recent_issues: recent_issues
+            .into_iter()
+            .map(|issue| RecentIssueView {
+                level: issue.level.to_uppercase(),
+                source: format!("{}:{}", issue.surface, issue.target),
+                summary: issue.summary,
+                request_id: issue.request_id.unwrap_or_else(|| "n/a".to_string()),
+            })
+            .collect(),
         checks: report
             .checks
             .into_iter()
@@ -2422,6 +2444,7 @@ mod tests {
         let html = String::from_utf8(body.to_vec()).expect("valid utf-8 html");
 
         assert!(html.contains("System Status"));
+        assert!(html.contains("Recent Issues"));
         assert!(html.contains("service layer can read wardrobe counts"));
         assert!(html.contains("PASS"));
     }

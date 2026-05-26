@@ -1117,6 +1117,12 @@ impl McpServer {
         };
 
         let response = success_response(request_id, result);
+        let error_details = response
+            .get("result")
+            .and_then(|result| result.get("structuredContent"))
+            .and_then(|structured| structured.get("error"))
+            .cloned()
+            .unwrap_or(Value::Null);
         log_operation(
             if response["result"]["isError"].as_bool().unwrap_or(false) {
                 LogLevel::Warn
@@ -1130,6 +1136,8 @@ impl McpServer {
                 "tool": tool_name,
                 "duration_ms": start.elapsed().as_millis() as u64,
                 "success": !response["result"]["isError"].as_bool().unwrap_or(false),
+                "error_code": error_details.get("code").and_then(Value::as_str),
+                "error_message": error_details.get("message").and_then(Value::as_str),
             }),
         );
         response

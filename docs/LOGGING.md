@@ -139,6 +139,26 @@ rg "mcp.tool|http.request|db.migrate" .data/logs/operations.log
 rg "item.move|pairing.complete|session.open" .data/logs/audit.log
 ```
 
+```bash
+cargo run -- logs recent
+```
+
+```bash
+rg 'http-1764172000990-9' .data/logs/operations.log
+```
+
+```bash
+rg 'mcp.tool|wardrobe.delete_item' .data/logs/operations.log
+```
+
+Common local problems to inspect this way:
+
+- bad multipart uploads for `/api/v1/items/analyze-photo` or item-media upload
+- local Codex photo-analysis readiness or request failures
+- trusted-device session heartbeat failures
+- missing item or item-media deletes
+- MCP tool failures tied to a specific tool name
+
 ## Doctor and status surfaces
 
 `cargo run -- doctor` now reports:
@@ -149,3 +169,5 @@ rg "item.move|pairing.complete|session.open" .data/logs/audit.log
 - whether the logs directory is writable
 
 The browser `System Status` page surfaces the same doctor output.
+
+It now also shows a recent-issues table sourced from the same local operations log summary used by `cargo run -- logs recent`.

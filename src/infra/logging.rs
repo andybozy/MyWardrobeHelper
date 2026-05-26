@@ -38,6 +38,16 @@ pub struct LogPaths {
     pub audit_log_file: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentIssue {
+    pub timestamp_unix_ms: u64,
+    pub level: String,
+    pub surface: String,
+    pub target: String,
+    pub summary: String,
+    pub request_id: Option<String>,
+}
+
 pub struct AppLogger {
     level: LogLevel,
     paths: LogPaths,
@@ -200,6 +210,32 @@ pub fn global_log_level() -> Option<LogLevel> {
     GLOBAL_LOGGER.get().map(AppLogger::level)
 }
 
+pub fn read_recent_issues(log_file: &Path, limit: usize) -> AppResult<Vec<RecentIssue>> {
+    if limit == 0 || !log_file.is_file() {
+        return Ok(Vec::new());
+    }
+
+    let contents = fs::read_to_string(log_file)
+        .map_err(|error| AppError::io(format!("read log file {}", log_file.display()), error))?;
+
+    let mut issues = Vec::new();
+    for line in contents.lines().rev() {
+        if issues.len() >= limit {
+            break;
+        }
+
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+
+        if let Some(issue) = recent_issue_from_value(&value) {
+            issues.push(issue);
+        }
+    }
+
+    Ok(issues)
+}
+
 pub fn log_operation(level: LogLevel, target: &str, message: &str, fields: Value) {
     if let Some(logger) = GLOBAL_LOGGER.get() {
         let _ = logger.write_operation(level, target, message, fields);
@@ -340,6 +376,85 @@ fn sanitize_value(value: Value) -> Value {
     }
 }
 
+fn recent_issue_from_value(value: &Value) -> Option<RecentIssue> {
+    let stored_level = value.get("level")?.as_str()?;
+    let status = value.get("status").and_then(Value::as_u64);
+    let success = value.get("success").and_then(Value::as_bool);
+    let is_issue = matches!(stored_level, "warn" | "error")
+        || status.is_some_and(|status| status >= 400)
+        || success == Some(false);
+
+    if !is_issue {
+        return None;
+    }
+
+    let level = if matches!(stored_level, "warn" | "error") {
+        stored_level.to_string()
+    } else if status.is_some_and(|status| status >= 400) || success == Some(false) {
+        "warn".to_string()
+    } else {
+        stored_level.to_string()
+    };
+
+    let timestamp_unix_ms = value.get("timestamp_unix_ms")?.as_u64()?;
+    let surface = value
+        .get("surface")
+        .and_then(Value::as_str)
+        .unwrap_or("system")
+        .to_string();
+    let target = value
+        .get("target")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let request_id = value
+        .get("request_id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
+    let summary = if let Some(path) = value.get("path").and_then(Value::as_str) {
+        let status_code = status.unwrap_or(0);
+        let failure_marker = value
+            .get("error_code")
+            .and_then(Value::as_str)
+            .or_else(|| value.get("error_message").and_then(Value::as_str))
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("HTTP {status_code}"));
+        format!(
+            "{} {} -> {} {}",
+            value
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or("REQUEST"),
+            path,
+            status_code,
+            failure_marker
+        )
+    } else if let Some(tool) = value.get("tool").and_then(Value::as_str) {
+        let failure_marker = value
+            .get("error_code")
+            .and_then(Value::as_str)
+            .or_else(|| value.get("error_message").and_then(Value::as_str))
+            .unwrap_or("tool-failed");
+        format!("{} -> {}", tool, failure_marker)
+    } else {
+        value
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("recent issue")
+            .to_string()
+    };
+
+    Some(RecentIssue {
+        timestamp_unix_ms,
+        level,
+        surface,
+        target,
+        summary,
+        request_id,
+    })
+}
+
 fn is_sensitive_key(key: &str) -> bool {
     matches!(
         key,
@@ -414,6 +529,32 @@ mod tests {
         assert!(operations.contains("\"session_token\":\"[REDACTED]\""));
         assert!(audit.contains("\"event\":\"item.create\""));
         assert!(audit.contains("\"pairing_code\":\"[REDACTED]\""));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_recent_warn_and_failed_request_issues() {
+        let root = test_root();
+        let paths = LogPaths::from_data_dir(&root);
+        fs::create_dir_all(&paths.root).expect("create logs root");
+        fs::write(
+            &paths.operations_log_file,
+            concat!(
+                "{\"timestamp_unix_ms\":1,\"stream\":\"operations\",\"surface\":\"api\",\"level\":\"info\",\"target\":\"http.request\",\"message\":\"HTTP request completed\",\"path\":\"/api/v1/items\",\"status\":200}\n",
+                "{\"timestamp_unix_ms\":2,\"stream\":\"operations\",\"surface\":\"api\",\"level\":\"warn\",\"target\":\"http.request\",\"message\":\"HTTP request completed\",\"request_id\":\"http-2\",\"method\":\"POST\",\"path\":\"/api/v1/items/analyze-photo\",\"status\":400,\"error_code\":\"NO_IMAGE_FILE\"}\n",
+                "{\"timestamp_unix_ms\":3,\"stream\":\"operations\",\"surface\":\"mcp\",\"level\":\"info\",\"target\":\"mcp.tool\",\"message\":\"Handled MCP tool call\",\"tool\":\"wardrobe.delete_item\",\"success\":false}\n"
+            ),
+        )
+        .expect("write operations log");
+
+        let issues =
+            read_recent_issues(&paths.operations_log_file, 10).expect("read recent issues");
+
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].timestamp_unix_ms, 3);
+        assert!(issues[0].summary.contains("wardrobe.delete_item"));
+        assert_eq!(issues[1].request_id.as_deref(), Some("http-2"));
 
         let _ = fs::remove_dir_all(&root);
     }

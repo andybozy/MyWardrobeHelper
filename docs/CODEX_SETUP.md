@@ -128,6 +128,7 @@ This keeps the backend as the source of truth for parsing and field normalizatio
 - Attach a client to the shared MCP listener with `cargo run -- mcp connect`.
 - Create a structured durability snapshot with `cargo run -- export`.
 - Create a SQLite backup with `cargo run -- backup`.
+- Summarize recent backend problems with `cargo run -- logs recent`.
 - Inspect the current command surface with `cargo run -- help`.
 - Inspect backend and MCP runtime behavior with `.data/logs/operations.log` and `.data/logs/audit.log`.
 - Normal local startup now applies pending migrations automatically on an existing initialized data directory; re-run `cargo run -- init` only when you want an explicit bootstrap/migration pass without starting the server.

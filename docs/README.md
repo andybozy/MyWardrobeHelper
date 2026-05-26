@@ -154,6 +154,8 @@ cargo run -- mcp connect
   Creates a timestamped SQLite backup.
 - `cargo run -- export`
   Writes a structured JSON snapshot of current wardrobe data.
+- `cargo run -- logs recent`
+  Shows the latest warn/error or failed request/tool records from the local operations log.
 - `cargo run -- mcp serve`
   Starts the standalone STDIO MCP server.
 - `cargo run -- mcp connect`
@@ -390,6 +392,8 @@ The backend now keeps two local JSONL log streams:
 They are documented in [LOGGING.md](LOGGING.md).
 
 Use `--log-level` or `MYWARDROBEHELPER_LOG_LEVEL` to change operational verbosity.
+
+For a quick terminal summary of the latest local issues, use `cargo run -- logs recent`.
 
 ## Data layout
 

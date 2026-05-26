@@ -671,3 +671,19 @@ Acceptance criteria met:
 - Tests and smoke checks cover the cleaned startup path and the improved analyze-photo failure logging behavior.
 Notes:
 - This section fixed the concrete issues observed in the local logs rather than only filtering the symptoms out of the logger output.
+
+## SEC-042 - Richer local debugging and operator inspection surfaces
+Completed: 2026-05-26
+Summary:
+- Added a shared recent-issues reader over the local operations log and used it to power a new `cargo run -- logs recent` helper, a `recent_issues` doctor summary, and a recent-issues section on the browser System Status page.
+- Improved recent-issue summaries so failed HTTP/API requests and failed MCP tools surface cleaner route/tool summaries, request IDs, and structured failure markers from the local logs.
+- Extended MCP failure logging to include structured `error_code` and `error_message` fields for failed tool calls, improving correlation beyond just tool name and success/failure.
+- Expanded the logging and operator docs with concrete local debug workflows, request-id grep patterns, MCP tool filtering, and common local problem areas.
+Acceptance criteria met:
+- The backend now exposes a practical debugging story for recent failures through the status page, doctor output, and a lightweight CLI helper.
+- API-visible failures are easier to correlate through request IDs and structured error metadata in persistent logs.
+- MCP-visible failures are easier to correlate through tool name, request id, and structured failure details in logs.
+- The docs now include concrete local debug workflows and common problem categories.
+- The debugging additions remain local-first and lightweight with no remote observability stack.
+Notes:
+- `logs recent` intentionally avoids initializing the logger for its own command so the helper does not pollute stdout or append a fresh startup record just to read existing issues.

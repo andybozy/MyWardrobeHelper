@@ -88,6 +88,7 @@ Run the backend binary with:
 - `cargo run -- serve`
 - `cargo run -- backup`
 - `cargo run -- export`
+- `cargo run -- logs recent`
 - `cargo run -- mcp serve`
 - `cargo run -- mcp connect`
 
@@ -116,6 +117,7 @@ Current command behavior:
 - `export` writes a structured JSON snapshot of items, media metadata, locations, movements, trips, trip items, and physical tags
 - `mcp serve` starts the embedded MCP server over STDIO
 - `mcp connect` bridges STDIO to the local MCP listener started by the default `run` mode
+- `logs recent` prints the latest warn/error or failed request/tool records from the local operations log
 - `--log-level error|warn|info|debug` changes the operational logging verbosity for any command
 
 ## Configuration

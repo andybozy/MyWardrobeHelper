@@ -1883,7 +1883,7 @@ impl IntoResponse for ApiError {
                 },
             }),
         )
-        .into_response();
+            .into_response();
         response.extensions_mut().insert(ResponseLogContext {
             error_code: self.code.to_string(),
             error_message,

@@ -105,6 +105,7 @@ Current command behavior:
 
 - running with no command starts the full local stack, auto-initializes the configured data directory if needed, binds HTTP for LAN access by default, and starts a local MCP listener for Codex on `127.0.0.1:<http-port + 1>`
 - `init` creates the external data directory layout, creates `wardrobe.sqlite3`, and runs SQLite migrations
+- `run`, `serve`, `mcp serve`, and export-backed flows automatically apply pending migrations on an existing initialized data directory
 - `doctor` checks the resolved config, filesystem layout, writability, and database schema health
 - `serve` starts the local HTTP server, serves the browser UI and `/api/v1`, and prints the local and LAN URLs when relevant
 - `backup` copies the current SQLite database into `backups/`

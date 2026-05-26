@@ -177,8 +177,22 @@ pub async fn init_app(config: &AppConfig) -> AppResult<InitReport> {
 }
 
 pub async fn open_context(config: AppConfig) -> AppResult<AppContext> {
+    open_context_with_options(config, true).await
+}
+
+async fn open_context_without_migrations(config: AppConfig) -> AppResult<AppContext> {
+    open_context_with_options(config, false).await
+}
+
+async fn open_context_with_options(
+    config: AppConfig,
+    apply_pending_migrations: bool,
+) -> AppResult<AppContext> {
     let layout = AppLayout::from_data_dir(config.data_dir.clone());
     layout.require_initialized()?;
+    if apply_pending_migrations {
+        db::migrate_database(&layout.database_file).await?;
+    }
     ensure_schema_ready(&layout).await?;
 
     let repository = SqliteWardrobeRepository::new(layout.database_file.clone());
@@ -307,7 +321,7 @@ pub async fn doctor(config: &AppConfig) -> DoctorReport {
         ));
     }
 
-    match open_context(config.clone()).await {
+    match open_context_without_migrations(config.clone()).await {
         Ok(context) => {
             match context.service.health().await {
                 Ok(health) => checks.push(pass(
@@ -597,6 +611,8 @@ fn unix_timestamp_millis() -> u128 {
 mod tests {
     use super::*;
     use crate::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
+    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+    use sqlx::{Connection, SqliteConnection};
     use std::env;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -742,6 +758,73 @@ mod tests {
         assert!(payload.contains("\"physical_tags\""));
         assert!(payload.contains("Export Blazer"));
         assert!(payload.contains("export-tag-001"));
+    }
+
+    #[tokio::test]
+    async fn open_context_applies_pending_migrations_for_existing_data_dir() {
+        let sandbox = TestSandbox::new();
+        let config = sandbox.config();
+        let layout = AppLayout::from_data_dir(config.data_dir.clone());
+
+        std::fs::create_dir_all(&layout.item_media_root).expect("create item media dir");
+        std::fs::create_dir_all(&layout.backups_root).expect("create backups dir");
+        std::fs::create_dir_all(&layout.exports_root).expect("create exports dir");
+
+        let options = SqliteConnectOptions::new()
+            .filename(&layout.database_file)
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let mut connection = SqliteConnection::connect_with(&options)
+            .await
+            .expect("connect sqlite");
+
+        sqlx::raw_sql(include_str!("../../migrations/0001_initial_schema.sql"))
+            .execute(&mut connection)
+            .await
+            .expect("apply first migration manually");
+        sqlx::raw_sql(
+            "CREATE TABLE _sqlx_migrations (
+                version BIGINT PRIMARY KEY,
+                description TEXT NOT NULL,
+                installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                success BOOLEAN NOT NULL,
+                checksum BLOB NOT NULL,
+                execution_time BIGINT NOT NULL
+            );",
+        )
+        .execute(&mut connection)
+        .await
+        .expect("create sqlx migrations table");
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+             VALUES (?, ?, ?, X'69E055AC644254084E0006E5E403099F647357CA913B97E03A3CBBADED3CE54EFC25B7EB440CED80CE069C6710A7A1CA', ?)",
+        )
+        .bind(1_i64)
+        .bind("initial schema")
+        .bind(true)
+        .bind(0_i64)
+        .execute(&mut connection)
+        .await
+        .expect("record first migration");
+        connection.close().await.expect("close sqlite");
+
+        let context = open_context(config.clone())
+            .await
+            .expect("open context with auto-migrate");
+        let status = db::schema_status(&context.layout.database_file)
+            .await
+            .expect("read migrated schema status");
+
+        assert_eq!(status.applied_migration_count, 2);
+        assert!(
+            context
+                .service
+                .list_items()
+                .await
+                .expect("list items after migrate")
+                .is_empty()
+        );
     }
 
     struct TestSandbox {

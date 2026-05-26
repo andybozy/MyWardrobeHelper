@@ -1143,7 +1143,12 @@ async fn status_handler(State(state): State<WebState>) -> Result<Html<String>, S
         .health()
         .await
         .map_err(internal_error_status)?;
-    let report = app::doctor(&state.context.config).await;
+    let config = state.context.config.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(app::doctor(&config))
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let template = StatusTemplate {
         page_title: "System Status",

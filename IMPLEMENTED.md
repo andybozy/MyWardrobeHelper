@@ -524,3 +524,18 @@ Acceptance criteria met:
 - The documented iOS build validation path passes.
 Notes:
 - This section stayed focused on create-item feedback and did not expand into a broader offline/error-state redesign.
+
+## SEC-035 - Automatic pending-migration application on backend startup
+Completed: 2026-05-26
+Summary:
+- Updated backend context opening so pending SQLite migrations are applied automatically whenever the backend opens an existing initialized data directory for normal runtime use.
+- Added regression coverage for the exact drift case where an older initialized database could previously pass health checks but fail newer item queries at runtime.
+- Updated operator docs so normal local startup is documented as migration-safe and manual `init` is positioned as the explicit bootstrap/migration command rather than a mandatory post-pull runtime step.
+Acceptance criteria met:
+- Opening the backend context for `run`, `serve`, `mcp serve`, and export-backed flows now applies pending SQLite migrations on an existing initialized data directory.
+- The item/API/web surfaces no longer fail with an internal server error solely because a newer migration file exists and the user did not rerun `init` manually first.
+- Regression tests cover the case of an older initialized schema being opened by newer code.
+- The relevant operator docs no longer imply that a separate manual migration step is always required after every schema change before normal local use.
+Notes:
+- `doctor` still remains a non-destructive diagnostic path for its web/status usage, while normal runtime context opening performs the migration advance.
+- `init` remains the explicit data-directory bootstrap command.

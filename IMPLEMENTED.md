@@ -539,3 +539,19 @@ Acceptance criteria met:
 Notes:
 - `doctor` still remains a non-destructive diagnostic path for its web/status usage, while normal runtime context opening performs the migration advance.
 - `init` remains the explicit data-directory bootstrap command.
+
+## SEC-033 - Physical tag MCP tools and Codex tag workflows
+Completed: 2026-05-26
+Summary:
+- Exposed the existing physical-tag backend capabilities through the embedded MCP server so Codex can list, fetch, register, and resolve tags against live wardrobe state.
+- Routed every MCP tag operation through the existing shared backend service layer instead of duplicating repository logic.
+- Updated MCP, Codex-setup, and tag docs so the Codex-facing physical-tag workflow and current scope are explicit.
+- Added MCP test coverage and a live STDIO smoke check for tag listing, registration, fetch, validation failure, and resolution.
+Acceptance criteria met:
+- The MCP tool surface includes tag listing, tag fetch, tag registration, and tag resolution.
+- The MCP tag tools call the shared backend service layer rather than duplicating repository logic.
+- `docs/MCP.md`, `docs/CODEX_SETUP.md`, and `docs/TAGS.md` describe the tag tool workflow and current scope accurately.
+- Backend tests cover the new MCP tag tools where practical.
+- Rust formatting, clippy, tests, and an MCP smoke check pass.
+Notes:
+- This section focused on tag MCP parity and operator workflow only; tag editing and deletion remain the next dedicated physical-tag lifecycle section.

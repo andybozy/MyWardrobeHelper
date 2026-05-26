@@ -13,8 +13,8 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::app::AppContext;
 use crate::config::AppConfig;
 use crate::domain::{
-    ItemFilter, MoveItemInput, NewItem, NewLocation, NewTrip, NewTripItem, UpdateItemInput,
-    UpdateTripInput, UpdateTripItemInput,
+    ItemFilter, MoveItemInput, NewItem, NewLocation, NewPhysicalTag, NewTrip, NewTripItem,
+    ResolvePhysicalTagInput, UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
 
@@ -194,6 +194,27 @@ struct RemoveTripItemArgs {
 #[derive(Debug, Deserialize)]
 struct AnalyzeItemPhotoArgs {
     image_path: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TagIdArgs {
+    tag_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RegisterPhysicalTagArgs {
+    tag_type: String,
+    external_identifier: String,
+    label: Option<String>,
+    bound_entity_type: String,
+    bound_entity_id: String,
+    notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolvePhysicalTagArgs {
+    tag_type: String,
+    external_identifier: String,
 }
 
 pub async fn serve(context: AppContext) -> AppResult<()> {
@@ -654,6 +675,65 @@ impl McpServer {
                     .await
                     .map(|locations| json!({ "locations": locations })),
             ),
+            "wardrobe.list_tags" => tool_success(
+                service
+                    .list_physical_tags()
+                    .await
+                    .map(|tags| json!({ "tags": tags })),
+            ),
+            "wardrobe.get_tag" => tool_success(
+                with_args::<TagIdArgs, _, _>(params.arguments, |args| {
+                    let service = service.clone();
+                    async move {
+                        let tag =
+                            service
+                                .get_physical_tag(&args.tag_id)
+                                .await?
+                                .ok_or_else(|| {
+                                    AppError::invalid_argument("physical tag does not exist")
+                                })?;
+                        Ok(json!({ "tag": tag }))
+                    }
+                })
+                .await,
+            ),
+            "wardrobe.register_physical_tag" => tool_success(
+                with_args::<RegisterPhysicalTagArgs, _, _>(params.arguments, |args| {
+                    let service = service.clone();
+                    async move {
+                        let tag = service
+                            .register_physical_tag(NewPhysicalTag {
+                                tag_type: args.tag_type,
+                                external_identifier: args.external_identifier,
+                                label: args.label,
+                                bound_entity_type: args.bound_entity_type,
+                                bound_entity_id: args.bound_entity_id,
+                                notes: args.notes,
+                            })
+                            .await?;
+                        Ok(json!({ "tag": tag }))
+                    }
+                })
+                .await,
+            ),
+            "wardrobe.resolve_physical_tag" => tool_success(
+                with_args::<ResolvePhysicalTagArgs, _, _>(params.arguments, |args| {
+                    let service = service.clone();
+                    async move {
+                        let resolved = service
+                            .resolve_physical_tag(ResolvePhysicalTagInput {
+                                tag_type: args.tag_type,
+                                external_identifier: args.external_identifier,
+                            })
+                            .await?
+                            .ok_or_else(|| {
+                                AppError::invalid_argument("physical tag does not exist")
+                            })?;
+                        Ok(json!({ "resolved": resolved }))
+                    }
+                })
+                .await,
+            ),
             "wardrobe.create_location" => tool_success(
                 with_args::<CreateLocationArgs, _, _>(params.arguments, |args| {
                     let service = service.clone();
@@ -1087,6 +1167,62 @@ fn tool_definitions() -> Vec<Value> {
             true,
         ),
         tool_definition(
+            "wardrobe.list_tags",
+            "List physical tags from the local backend.",
+            json!({ "type": "object", "additionalProperties": false }),
+            true,
+            false,
+            true,
+        ),
+        tool_definition(
+            "wardrobe.get_tag",
+            "Read one physical tag by id.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tag_id": { "type": "string", "description": "The physical tag id to fetch." }
+                },
+                "required": ["tag_id"]
+            }),
+            true,
+            false,
+            true,
+        ),
+        tool_definition(
+            "wardrobe.register_physical_tag",
+            "Register a physical tag in the local backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tag_type": { "type": "string" },
+                    "external_identifier": { "type": "string" },
+                    "label": { "type": "string" },
+                    "bound_entity_type": { "type": "string" },
+                    "bound_entity_id": { "type": "string" },
+                    "notes": { "type": "string" }
+                },
+                "required": ["tag_type", "external_identifier", "bound_entity_type", "bound_entity_id"]
+            }),
+            false,
+            false,
+            false,
+        ),
+        tool_definition(
+            "wardrobe.resolve_physical_tag",
+            "Resolve a physical tag by tag type and external identifier.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tag_type": { "type": "string" },
+                    "external_identifier": { "type": "string" }
+                },
+                "required": ["tag_type", "external_identifier"]
+            }),
+            true,
+            false,
+            true,
+        ),
+        tool_definition(
             "wardrobe.create_location",
             "Create a storage location in the local backend.",
             json!({
@@ -1388,6 +1524,16 @@ mod tests {
                 .iter()
                 .any(|tool| tool["name"] == "wardrobe.list_trip_items")
         );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["name"] == "wardrobe.list_tags")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["name"] == "wardrobe.register_physical_tag")
+        );
     }
 
     #[test]
@@ -1605,6 +1751,60 @@ mod tests {
         assert_eq!(
             response[0]["result"]["structuredContent"]["suggestion"]["category"],
             "Outerwear"
+        );
+    }
+
+    #[test]
+    fn physical_tag_tools_use_service_layer() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let sandbox = McpSandbox::new();
+        let context = runtime.block_on(async {
+            let context = sandbox.context().await;
+            let item = context
+                .service
+                .create_item(blank_new_item("Corduroy Overshirt"))
+                .await
+                .expect("create item");
+            (context, item.id)
+        });
+
+        let (context, item_id) = context;
+        let mut server = initialized_server(context);
+
+        let registered = runtime.block_on(server.handle_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{{"name":"wardrobe.register_physical_tag","arguments":{{"tag_type":"nfc","external_identifier":"04-A2-88-FF","label":"Overshirt NFC","bound_entity_type":"item","bound_entity_id":"{item_id}"}}}}}}"#
+        )));
+        let tag_id = registered[0]["result"]["structuredContent"]["tag"]["id"]
+            .as_str()
+            .expect("tag id")
+            .to_string();
+        assert_eq!(
+            registered[0]["result"]["structuredContent"]["tag"]["bound_entity_id"],
+            item_id
+        );
+
+        let listed = runtime.block_on(server.handle_line(
+            r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"wardrobe.list_tags","arguments":{}}}"#,
+        ));
+        assert_eq!(
+            listed[0]["result"]["structuredContent"]["tags"][0]["external_identifier"],
+            "04-A2-88-FF"
+        );
+
+        let fetched = runtime.block_on(server.handle_line(&format!(
+            r#"{{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{{"name":"wardrobe.get_tag","arguments":{{"tag_id":"{tag_id}"}}}}}}"#
+        )));
+        assert_eq!(
+            fetched[0]["result"]["structuredContent"]["tag"]["id"],
+            tag_id
+        );
+
+        let resolved = runtime.block_on(server.handle_line(
+            r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"wardrobe.resolve_physical_tag","arguments":{"tag_type":"nfc","external_identifier":"04-A2-88-FF"}}}"#,
+        ));
+        assert_eq!(
+            resolved[0]["result"]["structuredContent"]["resolved"]["entity_name"],
+            "Corduroy Overshirt"
         );
     }
 

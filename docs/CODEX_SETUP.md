@@ -24,6 +24,15 @@ The project now supports two Codex MCP paths:
 
 Codex should use the local wardrobe MCP server for live wardrobe state and actions instead of inferring from HTML or source files.
 
+Current live wardrobe operations now also include physical-tag MCP tools for listing, fetching, registering, and resolving tags against local wardrobe state.
+
+For live tag work, prefer the MCP path over guessing from docs or HTML:
+
+- `wardrobe.list_tags`
+- `wardrobe.get_tag`
+- `wardrobe.register_physical_tag`
+- `wardrobe.resolve_physical_tag`
+
 ## Choose the right operator path
 
 There are two different item-suggestion workflows in this repository, and they solve different operator problems:

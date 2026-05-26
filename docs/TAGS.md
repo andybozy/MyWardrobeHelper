@@ -86,7 +86,18 @@ Example resolve response:
 - no NFC write flow
 - no QR/barcode camera scanner yet
 - no tag editing or deletion API yet
-- no MCP tools for tags yet
+- no MCP tag update/delete tools yet
+
+## Current MCP surface
+
+The embedded MCP server now exposes:
+
+- `wardrobe.list_tags`
+- `wardrobe.get_tag`
+- `wardrobe.register_physical_tag`
+- `wardrobe.resolve_physical_tag`
+
+These tools call the same backend service layer used by the JSON API.
 
 ## Future examples
 

@@ -204,6 +204,12 @@ The supported user flow is:
 6. paste it into the `Paste ChatGPT response` box, not the bootstrap prompt box
 7. let the backend validate and prefill the item card
 
+Import behavior notes:
+
+- you can now paste the first fenced JSON block from a longer ChatGPT reply; the backend will extract it
+- common paste artifacts such as smart double quotes are normalized automatically
+- if the pasted content is still not strict JSON, the app now shows an explicit `Import failed:` message and keeps focus on the paste box
+
 ## Verification note
 
 If full Xcode is installed but not the active developer directory, you can still build with an explicit `DEVELOPER_DIR`, for example:

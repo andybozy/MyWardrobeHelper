@@ -506,12 +506,7 @@ impl WardrobeService {
     ) -> AppResult<ItemPhotoAnalysisSuggestion> {
         let json_payload = extract_pasted_json(raw_content)?;
         let envelope: ImportedItemSuggestionEnvelope = serde_json::from_str(&json_payload)
-            .map_err(|error| {
-                AppError::invalid_argument(format!(
-                    "item suggestion must be valid JSON matching `{}`: {error}",
-                    EXTERNAL_ITEM_SUGGESTION_FORMAT
-                ))
-            })?;
+            .map_err(|error| invalid_item_suggestion_json_error(error))?;
 
         if envelope.format != EXTERNAL_ITEM_SUGGESTION_FORMAT {
             return Err(AppError::invalid_argument(format!(
@@ -1196,49 +1191,68 @@ fn extract_pasted_json(raw_content: &str) -> AppResult<String> {
         ));
     }
 
-    if !trimmed.starts_with("```") {
-        return Ok(trimmed.to_string());
-    }
-
-    let mut lines = trimmed.lines();
-    let opening = lines.next().unwrap_or_default().trim();
-    if !opening.starts_with("```") {
-        return Ok(trimmed.to_string());
-    }
-
-    let mut body_lines = Vec::new();
-    let mut saw_closing_fence = false;
-
-    for line in lines.by_ref() {
-        if line.trim() == "```" {
-            saw_closing_fence = true;
-            break;
+    if let Some(code_block) = extract_first_code_block(trimmed) {
+        let normalized = normalize_pasted_json_text(&code_block);
+        if normalized.is_empty() {
+            return Err(AppError::invalid_argument(
+                "item suggestion JSON block must not be empty",
+            ));
         }
-        body_lines.push(line);
+        return Ok(normalized);
     }
 
-    if !saw_closing_fence {
-        return Err(AppError::invalid_argument(
-            "item suggestion code fence is missing a closing ``` line",
-        ));
+    Ok(normalize_pasted_json_text(trimmed))
+}
+
+fn extract_first_code_block(raw_content: &str) -> Option<String> {
+    let mut inside_block = false;
+    let mut lines = Vec::new();
+
+    for line in raw_content.lines() {
+        let trimmed = line.trim();
+        if !inside_block {
+            if trimmed.starts_with("```") {
+                inside_block = true;
+            }
+            continue;
+        }
+
+        if trimmed == "```" {
+            return Some(lines.join("\n"));
+        }
+
+        lines.push(line);
     }
 
-    let trailing = lines.collect::<Vec<_>>().join("\n");
-    if !trailing.trim().is_empty() {
-        return Err(AppError::invalid_argument(
-            "item suggestion must not contain extra text after the JSON block",
-        ));
-    }
+    None
+}
 
-    let json_payload = body_lines.join("\n");
-    let normalized = json_payload.trim();
-    if normalized.is_empty() {
-        return Err(AppError::invalid_argument(
-            "item suggestion JSON block must not be empty",
-        ));
-    }
+fn normalize_pasted_json_text(raw_content: &str) -> String {
+    raw_content
+        .replace('\u{201C}', "\"")
+        .replace('\u{201D}', "\"")
+        .replace('\u{00A0}', " ")
+        .replace('\u{200B}', "")
+        .replace('\u{200C}', "")
+        .replace('\u{200D}', "")
+        .trim()
+        .to_string()
+}
 
-    Ok(normalized.to_string())
+fn invalid_item_suggestion_json_error(error: serde_json::Error) -> AppError {
+    let raw_message = error.to_string();
+    let guidance = if raw_message.contains("key must be a string") {
+        "Paste the exact `MWH_ITEM_SUGGESTION_V1` JSON with double-quoted keys and values, not a JavaScript or Python-style object."
+    } else if raw_message.contains("expected value") {
+        "Paste the JSON block itself, not surrounding commentary or an empty response."
+    } else {
+        "Paste the exact `MWH_ITEM_SUGGESTION_V1` JSON block from ChatGPT."
+    };
+
+    AppError::invalid_argument(format!(
+        "item suggestion must be valid JSON matching `{}`. {} Parser detail: {}",
+        EXTERNAL_ITEM_SUGGESTION_FORMAT, guidance, raw_message
+    ))
 }
 
 fn normalize_usage_contexts(
@@ -2699,6 +2713,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn imported_external_item_suggestion_accepts_fenced_json_with_extra_prose() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+
+        let pasted = r#"Here is the JSON you asked for:
+
+```json
+{
+  “format”: “MWH_ITEM_SUGGESTION_V1”,
+  “suggestion”: {
+    “name”: “Olive Overshirt”,
+    “category”: “Outerwear”,
+    “subcategory”: null,
+    “brand”: null,
+    “size”: null,
+    “color_primary”: “Olive”,
+    “color_secondary”: null,
+    “material”: “Cotton”,
+    “season”: null,
+    “usage_contexts”: [“spring”, “fall”],
+    “formality”: null,
+    “status”: null,
+    “lifecycle_state”: null,
+    “remembered_last_used”: null,
+    “recorded_use_dates”: [],
+    “production_date”: null,
+    “acquired_on”: null,
+    “purchase_price”: null,
+    “acquisition_source”: null,
+    “provenance_type”: null,
+    “care_instructions”: null,
+    “last_cleaned_on”: null,
+    “last_repaired_on”: null,
+    “needs_repair”: null,
+    “condition_level”: null,
+    “condition_issues”: [],
+    “fit_notes”: null,
+    “alteration_notes”: null,
+    “notes”: null,
+    “summary”: “The image appears to show an olive overshirt.”,
+    “warnings”: []
+  }
+}
+```
+
+Hope that helps."#;
+
+        let suggestion = service
+            .import_external_item_suggestion(pasted)
+            .expect("external suggestion with prose should parse");
+
+        assert_eq!(suggestion.name.as_deref(), Some("Olive Overshirt"));
+        assert_eq!(suggestion.category.as_deref(), Some("Outerwear"));
+        assert_eq!(
+            suggestion.usage_contexts,
+            vec!["spring".to_string(), "fall".to_string()]
+        );
+    }
+
+    #[tokio::test]
     async fn imported_external_item_suggestion_rejects_wrong_format() {
         let sandbox = ServiceSandbox::new();
         let service = sandbox.service().await;
@@ -2749,6 +2823,22 @@ mod tests {
             error.to_string(),
             "invalid argument: item suggestion format must be `MWH_ITEM_SUGGESTION_V1`"
         );
+    }
+
+    #[tokio::test]
+    async fn imported_external_item_suggestion_reports_actionable_invalid_json_error() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+
+        let error = service
+            .import_external_item_suggestion(
+                "{format: \"MWH_ITEM_SUGGESTION_V1\", suggestion: {summary: \"Bad\"}}",
+            )
+            .expect_err("invalid json should fail");
+
+        let message = error.to_string();
+        assert!(message.contains("double-quoted keys and values"));
+        assert!(message.contains("Parser detail"));
     }
 
     struct ServiceSandbox {

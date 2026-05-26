@@ -732,7 +732,9 @@ Canonical external response rules:
 
 Backend behavior for pasted suggestions:
 
-- strips one outer fenced ```json block when present
+- accepts either a raw JSON body or the first fenced ```json block in a pasted chat response
+- tolerates harmless surrounding prose when a fenced JSON block is present
+- normalizes common paste artifacts such as smart double quotes and zero-width spacing before strict JSON parsing
 - validates the exact envelope shape
 - normalizes whitespace through the same suggestion model used by the Codex-backed flow
 - rejects malformed or non-conforming payloads with the standard JSON error envelope

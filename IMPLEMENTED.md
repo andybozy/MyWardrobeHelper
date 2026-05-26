@@ -687,3 +687,19 @@ Acceptance criteria met:
 - The debugging additions remain local-first and lightweight with no remote observability stack.
 Notes:
 - `logs recent` intentionally avoids initializing the logger for its own command so the helper does not pollute stdout or append a fresh startup record just to read existing issues.
+
+## SEC-043 - Manual item-suggestion import robustness and clearer failure feedback
+Completed: 2026-05-26
+Summary:
+- Made the shared backend manual-import parser more tolerant of real pasted chat output by accepting the first fenced JSON block from a longer response and normalizing common paste artifacts such as smart double quotes and zero-width spacing.
+- Replaced the raw parse failure path with a more actionable invalid-JSON message that explains the likely operator mistake, especially when the pasted content looks like a JavaScript or Python-style object instead of strict JSON.
+- Updated the iOS create-item flow so import failures are surfaced explicitly as `Import failed: ...` and keep focus on the paste box instead of looking like a silent no-op.
+- Added backend tests for chat-style fenced imports and the improved invalid-JSON guidance, then revalidated the iOS build.
+Acceptance criteria met:
+- The backend accepts a pasted fenced JSON block even when harmless surrounding prose is present.
+- The backend normalizes common paste artifacts that do not change intended JSON meaning.
+- Invalid pasted content now returns a more actionable failure message.
+- The iOS create-item flow surfaces import failure explicitly instead of silently doing nothing.
+- Tests cover the tolerant extraction path and clearer invalid-JSON feedback.
+Notes:
+- The parser remains conservative: it does not try to coerce arbitrary “almost JSON” into valid data, but it now handles the common real-world paste shapes more gracefully.

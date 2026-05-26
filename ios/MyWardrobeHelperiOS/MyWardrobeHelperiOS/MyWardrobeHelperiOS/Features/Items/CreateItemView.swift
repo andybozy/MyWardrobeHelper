@@ -331,7 +331,8 @@ struct CreateItemView: View {
             analysisWarnings = suggestion.warnings
             manualImportMessage = "Imported the pasted ChatGPT response into the item form. Scroll down to review the prefilled fields before saving."
         } catch {
-            manualImportMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            manualImportMessage = "Import failed: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            focusedField = .manualImportContent
         }
     }
 

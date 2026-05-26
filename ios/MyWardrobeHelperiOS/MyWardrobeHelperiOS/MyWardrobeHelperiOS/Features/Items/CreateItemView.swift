@@ -17,8 +17,25 @@ struct CreateItemView: View {
     @State private var colorSecondary = ""
     @State private var material = ""
     @State private var season = ""
+    @State private var usageContexts = ""
     @State private var formality = ""
     @State private var status = ""
+    @State private var lifecycleState = ""
+    @State private var rememberedLastUsed = ""
+    @State private var recordedUseDates = ""
+    @State private var productionDate = ""
+    @State private var acquiredOn = ""
+    @State private var purchasePrice = ""
+    @State private var acquisitionSource = ""
+    @State private var provenanceType = ""
+    @State private var careInstructions = ""
+    @State private var lastCleanedOn = ""
+    @State private var lastRepairedOn = ""
+    @State private var needsRepair = false
+    @State private var conditionLevel = ""
+    @State private var conditionIssues = ""
+    @State private var fitNotes = ""
+    @State private var alterationNotes = ""
     @State private var notes = ""
     @State private var selectedAnalysisImage: PhotosPickerItem?
     @State private var analysisMessage = "Select a photo to let Codex suggest item fields."
@@ -98,8 +115,25 @@ struct CreateItemView: View {
                     TextField("Secondary color", text: $colorSecondary)
                     TextField("Material", text: $material)
                     TextField("Season", text: $season)
+                    TextField("Usage contexts", text: $usageContexts, axis: .vertical)
                     TextField("Formality", text: $formality)
                     TextField("Status", text: $status)
+                    TextField("Lifecycle state", text: $lifecycleState)
+                    TextField("Remembered last use", text: $rememberedLastUsed)
+                    TextField("Recorded use dates", text: $recordedUseDates, axis: .vertical)
+                    TextField("Production date", text: $productionDate)
+                    TextField("Acquired on", text: $acquiredOn)
+                    TextField("Purchase price", text: $purchasePrice)
+                    TextField("Acquisition source", text: $acquisitionSource)
+                    TextField("Provenance type", text: $provenanceType)
+                    TextField("Care instructions", text: $careInstructions, axis: .vertical)
+                    TextField("Last cleaned on", text: $lastCleanedOn)
+                    TextField("Last repaired on", text: $lastRepairedOn)
+                    Toggle("Needs repair", isOn: $needsRepair)
+                    TextField("Condition level", text: $conditionLevel)
+                    TextField("Condition issues", text: $conditionIssues, axis: .vertical)
+                    TextField("Fit notes", text: $fitNotes, axis: .vertical)
+                    TextField("Alteration notes", text: $alterationNotes, axis: .vertical)
                     TextField("Notes", text: $notes, axis: .vertical)
                 }
 
@@ -130,9 +164,26 @@ struct CreateItemView: View {
                                     colorSecondary: colorSecondary,
                                     material: material,
                                     season: season,
+                                    usageContexts: splitList(usageContexts),
                                     formality: formality,
                                     status: status,
+                                    lifecycleState: lifecycleState,
                                     currentLocationID: nil,
+                                    rememberedLastUsed: rememberedLastUsed,
+                                    recordedUseDates: splitList(recordedUseDates),
+                                    productionDate: productionDate,
+                                    acquiredOn: acquiredOn,
+                                    purchasePrice: parsePrice(purchasePrice),
+                                    acquisitionSource: acquisitionSource,
+                                    provenanceType: provenanceType,
+                                    careInstructions: careInstructions,
+                                    lastCleanedOn: lastCleanedOn,
+                                    lastRepairedOn: lastRepairedOn,
+                                    needsRepair: needsRepair,
+                                    conditionLevel: conditionLevel,
+                                    conditionIssues: splitList(conditionIssues),
+                                    fitNotes: fitNotes,
+                                    alterationNotes: alterationNotes,
                                     notes: notes
                                 ),
                                 baseURLString: baseURLString
@@ -256,8 +307,28 @@ struct CreateItemView: View {
         if let value = suggestion.colorSecondary { colorSecondary = value }
         if let value = suggestion.material { material = value }
         if let value = suggestion.season { season = value }
+        if !suggestion.usageContexts.isEmpty { usageContexts = suggestion.usageContexts.joined(separator: ", ") }
         if let value = suggestion.formality { formality = value }
         if let value = suggestion.status { status = value }
+        if let value = suggestion.conditionLevel { conditionLevel = value }
+        if !suggestion.conditionIssues.isEmpty { conditionIssues = suggestion.conditionIssues.joined(separator: ", ") }
+        if let value = suggestion.fitNotes { fitNotes = value }
+        if let value = suggestion.alterationNotes { alterationNotes = value }
         if let value = suggestion.notes { notes = value }
+    }
+
+    private func splitList(_ rawValue: String) -> [String] {
+        rawValue
+            .split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func parsePrice(_ rawValue: String) -> Double? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+        return Double(trimmed)
     }
 }

@@ -13,8 +13,8 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::app::AppContext;
 use crate::config::AppConfig;
 use crate::domain::{
-    ItemFilter, MoveItemInput, NewItem, NewLocation, NewTrip, NewTripItem, UpdateTripInput,
-    UpdateTripItemInput,
+    ItemFilter, MoveItemInput, NewItem, NewLocation, NewTrip, NewTripItem, UpdateItemInput,
+    UpdateTripInput, UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
 
@@ -62,9 +62,64 @@ struct CreateItemArgs {
     color_secondary: Option<String>,
     material: Option<String>,
     season: Option<String>,
+    #[serde(default)]
+    usage_contexts: Vec<String>,
     formality: Option<String>,
     status: Option<String>,
+    lifecycle_state: Option<String>,
     current_location_id: Option<String>,
+    remembered_last_used: Option<String>,
+    #[serde(default)]
+    recorded_use_dates: Vec<String>,
+    production_date: Option<String>,
+    acquired_on: Option<String>,
+    purchase_price: Option<f64>,
+    acquisition_source: Option<String>,
+    provenance_type: Option<String>,
+    care_instructions: Option<String>,
+    last_cleaned_on: Option<String>,
+    last_repaired_on: Option<String>,
+    needs_repair: Option<bool>,
+    condition_level: Option<String>,
+    #[serde(default)]
+    condition_issues: Vec<String>,
+    fit_notes: Option<String>,
+    alteration_notes: Option<String>,
+    notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateItemArgs {
+    item_id: String,
+    name: Option<String>,
+    category: Option<String>,
+    subcategory: Option<String>,
+    brand: Option<String>,
+    size: Option<String>,
+    color_primary: Option<String>,
+    color_secondary: Option<String>,
+    material: Option<String>,
+    season: Option<String>,
+    usage_contexts: Option<Vec<String>>,
+    formality: Option<String>,
+    status: Option<String>,
+    lifecycle_state: Option<String>,
+    current_location_id: Option<String>,
+    remembered_last_used: Option<String>,
+    recorded_use_dates: Option<Vec<String>>,
+    production_date: Option<String>,
+    acquired_on: Option<String>,
+    purchase_price: Option<f64>,
+    acquisition_source: Option<String>,
+    provenance_type: Option<String>,
+    care_instructions: Option<String>,
+    last_cleaned_on: Option<String>,
+    last_repaired_on: Option<String>,
+    needs_repair: Option<bool>,
+    condition_level: Option<String>,
+    condition_issues: Option<Vec<String>>,
+    fit_notes: Option<String>,
+    alteration_notes: Option<String>,
     notes: Option<String>,
 }
 
@@ -479,11 +534,114 @@ impl McpServer {
                                 color_secondary: args.color_secondary,
                                 material: args.material,
                                 season: args.season,
+                                usage_contexts: args.usage_contexts,
                                 formality: args.formality,
                                 status: args.status,
+                                lifecycle_state: args.lifecycle_state,
                                 current_location_id: args.current_location_id,
+                                remembered_last_used: args.remembered_last_used,
+                                recorded_use_dates: args.recorded_use_dates,
+                                production_date: args.production_date,
+                                acquired_on: args.acquired_on,
+                                purchase_price: args.purchase_price,
+                                acquisition_source: args.acquisition_source,
+                                provenance_type: args.provenance_type,
+                                care_instructions: args.care_instructions,
+                                last_cleaned_on: args.last_cleaned_on,
+                                last_repaired_on: args.last_repaired_on,
+                                needs_repair: args.needs_repair.unwrap_or(false),
+                                condition_level: args.condition_level,
+                                condition_issues: args.condition_issues,
+                                fit_notes: args.fit_notes,
+                                alteration_notes: args.alteration_notes,
                                 notes: args.notes,
                             })
+                            .await?;
+                        Ok(json!({ "item": item }))
+                    }
+                })
+                .await,
+            ),
+            "wardrobe.update_item" => tool_success(
+                with_args::<UpdateItemArgs, _, _>(params.arguments, |args| {
+                    let service = service.clone();
+                    async move {
+                        if args.current_location_id.is_some() {
+                            return Err(AppError::invalid_argument(
+                                "use wardrobe.move_item to change an item's location",
+                            ));
+                        }
+
+                        let existing = service
+                            .get_item(&args.item_id)
+                            .await?
+                            .ok_or_else(|| AppError::invalid_argument("item does not exist"))?;
+                        let item = service
+                            .update_item(
+                                &args.item_id,
+                                UpdateItemInput {
+                                    name: args.name.unwrap_or(existing.name),
+                                    category: args.category.or(existing.category),
+                                    subcategory: args.subcategory.or(existing.subcategory),
+                                    brand: args.brand.or(existing.brand),
+                                    size: args.size.or(existing.size),
+                                    color_primary: args.color_primary.or(existing.color_primary),
+                                    color_secondary: args
+                                        .color_secondary
+                                        .or(existing.color_secondary),
+                                    material: args.material.or(existing.material),
+                                    season: args.season.or(existing.season),
+                                    usage_contexts: args
+                                        .usage_contexts
+                                        .unwrap_or(existing.usage_contexts),
+                                    formality: args.formality.or(existing.formality),
+                                    status: args.status.or(existing.status),
+                                    lifecycle_state: args
+                                        .lifecycle_state
+                                        .or(existing.lifecycle_state),
+                                    current_location_id: existing.current_location_id,
+                                    remembered_last_used: args
+                                        .remembered_last_used
+                                        .or(existing.remembered_last_used),
+                                    recorded_use_dates: args
+                                        .recorded_use_dates
+                                        .unwrap_or(existing.recorded_use_dates),
+                                    production_date: args
+                                        .production_date
+                                        .or(existing.production_date),
+                                    acquired_on: args.acquired_on.or(existing.acquired_on),
+                                    purchase_price: args.purchase_price.or(existing.purchase_price),
+                                    acquisition_source: args
+                                        .acquisition_source
+                                        .or(existing.acquisition_source),
+                                    provenance_type: args
+                                        .provenance_type
+                                        .or(existing.provenance_type),
+                                    care_instructions: args
+                                        .care_instructions
+                                        .or(existing.care_instructions),
+                                    last_cleaned_on: args
+                                        .last_cleaned_on
+                                        .or(existing.last_cleaned_on),
+                                    last_repaired_on: args
+                                        .last_repaired_on
+                                        .or(existing.last_repaired_on),
+                                    needs_repair: args
+                                        .needs_repair
+                                        .unwrap_or(existing.needs_repair),
+                                    condition_level: args
+                                        .condition_level
+                                        .or(existing.condition_level),
+                                    condition_issues: args
+                                        .condition_issues
+                                        .unwrap_or(existing.condition_issues),
+                                    fit_notes: args.fit_notes.or(existing.fit_notes),
+                                    alteration_notes: args
+                                        .alteration_notes
+                                        .or(existing.alteration_notes),
+                                    notes: args.notes.or(existing.notes),
+                                },
+                            )
                             .await?;
                         Ok(json!({ "item": item }))
                     }
@@ -849,12 +1007,72 @@ fn tool_definitions() -> Vec<Value> {
                     "color_secondary": { "type": "string" },
                     "material": { "type": "string" },
                     "season": { "type": "string" },
+                    "usage_contexts": { "type": "array", "items": { "type": "string" } },
                     "formality": { "type": "string" },
                     "status": { "type": "string" },
+                    "lifecycle_state": { "type": "string" },
                     "current_location_id": { "type": "string" },
+                    "remembered_last_used": { "type": "string" },
+                    "recorded_use_dates": { "type": "array", "items": { "type": "string" } },
+                    "production_date": { "type": "string" },
+                    "acquired_on": { "type": "string" },
+                    "purchase_price": { "type": "number" },
+                    "acquisition_source": { "type": "string" },
+                    "provenance_type": { "type": "string" },
+                    "care_instructions": { "type": "string" },
+                    "last_cleaned_on": { "type": "string" },
+                    "last_repaired_on": { "type": "string" },
+                    "needs_repair": { "type": "boolean" },
+                    "condition_level": { "type": "string" },
+                    "condition_issues": { "type": "array", "items": { "type": "string" } },
+                    "fit_notes": { "type": "string" },
+                    "alteration_notes": { "type": "string" },
                     "notes": { "type": "string" }
                 },
                 "required": ["name"]
+            }),
+            false,
+            false,
+            false,
+        ),
+        tool_definition(
+            "wardrobe.update_item",
+            "Update a wardrobe item in the local backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "item_id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "category": { "type": "string" },
+                    "subcategory": { "type": "string" },
+                    "brand": { "type": "string" },
+                    "size": { "type": "string" },
+                    "color_primary": { "type": "string" },
+                    "color_secondary": { "type": "string" },
+                    "material": { "type": "string" },
+                    "season": { "type": "string" },
+                    "usage_contexts": { "type": "array", "items": { "type": "string" } },
+                    "formality": { "type": "string" },
+                    "status": { "type": "string" },
+                    "lifecycle_state": { "type": "string" },
+                    "remembered_last_used": { "type": "string" },
+                    "recorded_use_dates": { "type": "array", "items": { "type": "string" } },
+                    "production_date": { "type": "string" },
+                    "acquired_on": { "type": "string" },
+                    "purchase_price": { "type": "number" },
+                    "acquisition_source": { "type": "string" },
+                    "provenance_type": { "type": "string" },
+                    "care_instructions": { "type": "string" },
+                    "last_cleaned_on": { "type": "string" },
+                    "last_repaired_on": { "type": "string" },
+                    "needs_repair": { "type": "boolean" },
+                    "condition_level": { "type": "string" },
+                    "condition_issues": { "type": "array", "items": { "type": "string" } },
+                    "fit_notes": { "type": "string" },
+                    "alteration_notes": { "type": "string" },
+                    "notes": { "type": "string" }
+                },
+                "required": ["item_id"]
             }),
             false,
             false,
@@ -1100,6 +1318,41 @@ mod tests {
 
     use super::*;
 
+    fn blank_new_item(name: &str) -> NewItem {
+        NewItem {
+            name: name.to_string(),
+            category: None,
+            subcategory: None,
+            brand: None,
+            size: None,
+            color_primary: None,
+            color_secondary: None,
+            material: None,
+            season: None,
+            usage_contexts: Vec::new(),
+            formality: None,
+            status: None,
+            lifecycle_state: None,
+            current_location_id: None,
+            remembered_last_used: None,
+            recorded_use_dates: Vec::new(),
+            production_date: None,
+            acquired_on: None,
+            purchase_price: None,
+            acquisition_source: None,
+            provenance_type: None,
+            care_instructions: None,
+            last_cleaned_on: None,
+            last_repaired_on: None,
+            needs_repair: false,
+            condition_level: None,
+            condition_issues: Vec::new(),
+            fit_notes: None,
+            alteration_notes: None,
+            notes: None,
+        }
+    }
+
     #[test]
     fn initialize_and_list_tools_flow() {
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
@@ -1174,6 +1427,7 @@ mod tests {
                     status: Some("ready".to_string()),
                     current_location_id: None,
                     notes: None,
+                    ..blank_new_item("")
                 })
                 .await
                 .expect("create item");
@@ -1193,6 +1447,7 @@ mod tests {
                     status: Some("storage".to_string()),
                     current_location_id: None,
                     notes: None,
+                    ..blank_new_item("")
                 })
                 .await
                 .expect("create item");
@@ -1240,6 +1495,7 @@ mod tests {
                     status: None,
                     current_location_id: None,
                     notes: None,
+                    ..blank_new_item("")
                 })
                 .await
                 .expect("create item");

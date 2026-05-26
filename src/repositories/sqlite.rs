@@ -17,6 +17,15 @@ pub struct SqliteWardrobeRepository {
     database_file: PathBuf,
 }
 
+const ITEM_SELECT_COLUMNS: &str = "
+    id, name, category, subcategory, brand, size, color_primary, color_secondary,
+    material, season, usage_contexts_json, formality, status, lifecycle_state,
+    current_location_id, remembered_last_used, recorded_use_dates_json, production_date,
+    acquired_on, purchase_price, acquisition_source, provenance_type, care_instructions,
+    last_cleaned_on, last_repaired_on, needs_repair, condition_level, condition_issues_json,
+    fit_notes, alteration_notes, notes, created_at, updated_at
+";
+
 impl SqliteWardrobeRepository {
     pub fn new(database_file: PathBuf) -> Self {
         Self { database_file }
@@ -27,8 +36,13 @@ impl SqliteWardrobeRepository {
         sqlx::query(
             "INSERT INTO items (
                 id, name, category, subcategory, brand, size, color_primary, color_secondary,
-                material, season, formality, status, current_location_id, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                material, season, usage_contexts_json, formality, status, lifecycle_state,
+                current_location_id, remembered_last_used, recorded_use_dates_json,
+                production_date, acquired_on, purchase_price, acquisition_source,
+                provenance_type, care_instructions, last_cleaned_on, last_repaired_on,
+                needs_repair, condition_level, condition_issues_json, fit_notes,
+                alteration_notes, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(&input.name)
@@ -40,9 +54,26 @@ impl SqliteWardrobeRepository {
         .bind(&input.color_secondary)
         .bind(&input.material)
         .bind(&input.season)
+        .bind(serialize_string_list(&input.usage_contexts))
         .bind(&input.formality)
         .bind(&input.status)
+        .bind(&input.lifecycle_state)
         .bind(&input.current_location_id)
+        .bind(&input.remembered_last_used)
+        .bind(serialize_string_list(&input.recorded_use_dates))
+        .bind(&input.production_date)
+        .bind(&input.acquired_on)
+        .bind(input.purchase_price)
+        .bind(&input.acquisition_source)
+        .bind(&input.provenance_type)
+        .bind(&input.care_instructions)
+        .bind(&input.last_cleaned_on)
+        .bind(&input.last_repaired_on)
+        .bind(input.needs_repair)
+        .bind(&input.condition_level)
+        .bind(serialize_string_list(&input.condition_issues))
+        .bind(&input.fit_notes)
+        .bind(&input.alteration_notes)
         .bind(&input.notes)
         .execute(&mut connection)
         .await
@@ -59,12 +90,8 @@ impl SqliteWardrobeRepository {
 
     pub async fn list_items_filtered(&self, filter: &ItemFilter) -> AppResult<Vec<Item>> {
         let mut connection = self.connect().await?;
-        let mut query_builder = QueryBuilder::new(
-            "SELECT
-                id, name, category, subcategory, brand, size, color_primary, color_secondary,
-                material, season, formality, status, current_location_id, notes, created_at, updated_at
-             FROM items",
-        );
+        let mut query_builder =
+            QueryBuilder::new(format!("SELECT {ITEM_SELECT_COLUMNS} FROM items"));
 
         let mut has_clause = false;
         if let Some(query) = non_empty(filter.query.as_deref()) {
@@ -93,10 +120,9 @@ impl SqliteWardrobeRepository {
             "brand",
             filter.brand.as_deref(),
         );
-        push_optional_eq(
+        push_optional_usage_context(
             &mut query_builder,
             &mut has_clause,
-            "season",
             filter.season.as_deref(),
         );
         push_optional_eq(
@@ -127,13 +153,9 @@ impl SqliteWardrobeRepository {
 
     pub async fn get_item(&self, id: &str) -> AppResult<Option<Item>> {
         let mut connection = self.connect().await?;
-        let row = sqlx::query(
-            "SELECT
-                id, name, category, subcategory, brand, size, color_primary, color_secondary,
-                material, season, formality, status, current_location_id, notes, created_at, updated_at
-             FROM items
-             WHERE id = ?",
-        )
+        let row = sqlx::query(&format!(
+            "SELECT {ITEM_SELECT_COLUMNS} FROM items WHERE id = ?"
+        ))
         .bind(id)
         .fetch_optional(&mut connection)
         .await
@@ -147,8 +169,13 @@ impl SqliteWardrobeRepository {
         sqlx::query(
             "UPDATE items
              SET name = ?, category = ?, subcategory = ?, brand = ?, size = ?, color_primary = ?,
-                 color_secondary = ?, material = ?, season = ?, formality = ?, status = ?,
-                 current_location_id = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+                 color_secondary = ?, material = ?, season = ?, usage_contexts_json = ?,
+                 formality = ?, status = ?, lifecycle_state = ?, current_location_id = ?,
+                 remembered_last_used = ?, recorded_use_dates_json = ?, production_date = ?,
+                 acquired_on = ?, purchase_price = ?, acquisition_source = ?, provenance_type = ?,
+                 care_instructions = ?, last_cleaned_on = ?, last_repaired_on = ?,
+                 needs_repair = ?, condition_level = ?, condition_issues_json = ?,
+                 fit_notes = ?, alteration_notes = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
              WHERE id = ?",
         )
         .bind(&input.name)
@@ -160,9 +187,26 @@ impl SqliteWardrobeRepository {
         .bind(&input.color_secondary)
         .bind(&input.material)
         .bind(&input.season)
+        .bind(serialize_string_list(&input.usage_contexts))
         .bind(&input.formality)
         .bind(&input.status)
+        .bind(&input.lifecycle_state)
         .bind(&input.current_location_id)
+        .bind(&input.remembered_last_used)
+        .bind(serialize_string_list(&input.recorded_use_dates))
+        .bind(&input.production_date)
+        .bind(&input.acquired_on)
+        .bind(input.purchase_price)
+        .bind(&input.acquisition_source)
+        .bind(&input.provenance_type)
+        .bind(&input.care_instructions)
+        .bind(&input.last_cleaned_on)
+        .bind(&input.last_repaired_on)
+        .bind(input.needs_repair)
+        .bind(&input.condition_level)
+        .bind(serialize_string_list(&input.condition_issues))
+        .bind(&input.fit_notes)
+        .bind(&input.alteration_notes)
         .bind(&input.notes)
         .bind(item_id)
         .execute(&mut connection)
@@ -249,13 +293,9 @@ impl SqliteWardrobeRepository {
             .await
             .map_err(|error| AppError::database("start item move transaction", error))?;
 
-        let Some(current_item_row) = sqlx::query(
-            "SELECT
-                id, name, category, subcategory, brand, size, color_primary, color_secondary,
-                material, season, formality, status, current_location_id, notes, created_at, updated_at
-             FROM items
-             WHERE id = ?",
-        )
+        let Some(current_item_row) = sqlx::query(&format!(
+            "SELECT {ITEM_SELECT_COLUMNS} FROM items WHERE id = ?"
+        ))
         .bind(item_id)
         .fetch_optional(&mut *transaction)
         .await
@@ -307,13 +347,9 @@ impl SqliteWardrobeRepository {
         .await
         .map_err(|error| AppError::database("insert movement", error))?;
 
-        let updated_item_row = sqlx::query(
-            "SELECT
-                id, name, category, subcategory, brand, size, color_primary, color_secondary,
-                material, season, formality, status, current_location_id, notes, created_at, updated_at
-             FROM items
-             WHERE id = ?",
-        )
+        let updated_item_row = sqlx::query(&format!(
+            "SELECT {ITEM_SELECT_COLUMNS} FROM items WHERE id = ?"
+        ))
         .bind(item_id)
         .fetch_one(&mut *transaction)
         .await
@@ -748,6 +784,36 @@ impl SqliteWardrobeRepository {
 }
 
 fn map_item_row(row: sqlx::sqlite::SqliteRow) -> AppResult<Item> {
+    let season: Option<String> = row
+        .try_get("season")
+        .map_err(|error| AppError::database("read item.season", error))?;
+    let mut usage_contexts = parse_string_list(
+        row.try_get::<String, _>("usage_contexts_json")
+            .map_err(|error| AppError::database("read item.usage_contexts_json", error))?,
+    )?;
+    if usage_contexts.is_empty()
+        && let Some(existing_season) = season.as_deref().filter(|value| !value.trim().is_empty())
+    {
+        usage_contexts.push(existing_season.to_string());
+    }
+
+    let recorded_use_dates = parse_string_list(
+        row.try_get::<String, _>("recorded_use_dates_json")
+            .map_err(|error| AppError::database("read item.recorded_use_dates_json", error))?,
+    )?;
+    let last_used_on = recorded_use_dates.iter().max().cloned();
+    let wear_count = recorded_use_dates.len() as i64;
+    let purchase_price: Option<f64> = row
+        .try_get("purchase_price")
+        .map_err(|error| AppError::database("read item.purchase_price", error))?;
+    let cost_per_wear = purchase_price.and_then(|value| {
+        if wear_count > 0 {
+            Some(value / wear_count as f64)
+        } else {
+            None
+        }
+    });
+
     Ok(Item {
         id: row
             .try_get("id")
@@ -776,18 +842,65 @@ fn map_item_row(row: sqlx::sqlite::SqliteRow) -> AppResult<Item> {
         material: row
             .try_get("material")
             .map_err(|error| AppError::database("read item.material", error))?,
-        season: row
-            .try_get("season")
-            .map_err(|error| AppError::database("read item.season", error))?,
+        season,
+        usage_contexts,
         formality: row
             .try_get("formality")
             .map_err(|error| AppError::database("read item.formality", error))?,
         status: row
             .try_get("status")
             .map_err(|error| AppError::database("read item.status", error))?,
+        lifecycle_state: row
+            .try_get("lifecycle_state")
+            .map_err(|error| AppError::database("read item.lifecycle_state", error))?,
         current_location_id: row
             .try_get("current_location_id")
             .map_err(|error| AppError::database("read item.current_location_id", error))?,
+        remembered_last_used: row
+            .try_get("remembered_last_used")
+            .map_err(|error| AppError::database("read item.remembered_last_used", error))?,
+        recorded_use_dates,
+        last_used_on,
+        wear_count,
+        production_date: row
+            .try_get("production_date")
+            .map_err(|error| AppError::database("read item.production_date", error))?,
+        acquired_on: row
+            .try_get("acquired_on")
+            .map_err(|error| AppError::database("read item.acquired_on", error))?,
+        purchase_price,
+        cost_per_wear,
+        acquisition_source: row
+            .try_get("acquisition_source")
+            .map_err(|error| AppError::database("read item.acquisition_source", error))?,
+        provenance_type: row
+            .try_get("provenance_type")
+            .map_err(|error| AppError::database("read item.provenance_type", error))?,
+        care_instructions: row
+            .try_get("care_instructions")
+            .map_err(|error| AppError::database("read item.care_instructions", error))?,
+        last_cleaned_on: row
+            .try_get("last_cleaned_on")
+            .map_err(|error| AppError::database("read item.last_cleaned_on", error))?,
+        last_repaired_on: row
+            .try_get("last_repaired_on")
+            .map_err(|error| AppError::database("read item.last_repaired_on", error))?,
+        needs_repair: row
+            .try_get("needs_repair")
+            .map_err(|error| AppError::database("read item.needs_repair", error))?,
+        condition_level: row
+            .try_get("condition_level")
+            .map_err(|error| AppError::database("read item.condition_level", error))?,
+        condition_issues: parse_string_list(
+            row.try_get::<String, _>("condition_issues_json")
+                .map_err(|error| AppError::database("read item.condition_issues_json", error))?,
+        )?,
+        fit_notes: row
+            .try_get("fit_notes")
+            .map_err(|error| AppError::database("read item.fit_notes", error))?,
+        alteration_notes: row
+            .try_get("alteration_notes")
+            .map_err(|error| AppError::database("read item.alteration_notes", error))?,
         notes: row
             .try_get("notes")
             .map_err(|error| AppError::database("read item.notes", error))?,
@@ -1012,8 +1125,48 @@ fn push_optional_eq(
     }
 }
 
+fn push_optional_usage_context(
+    query_builder: &mut QueryBuilder<'_, sqlx::Sqlite>,
+    has_clause: &mut bool,
+    value: Option<&str>,
+) {
+    if let Some(value) = non_empty(value) {
+        let lowered = value.to_lowercase();
+        let json_like = format!("%\"{}\"%", lowered);
+        push_where(query_builder, has_clause);
+        query_builder.push("(lower(season) = ");
+        query_builder.push_bind(lowered.clone());
+        query_builder.push(" OR lower(usage_contexts_json) LIKE ");
+        query_builder.push_bind(json_like);
+        query_builder.push(")");
+    }
+}
+
 fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn serialize_string_list(values: &[String]) -> String {
+    serde_json::to_string(values).unwrap_or_else(|_| "[]".to_string())
+}
+
+fn parse_string_list(raw: String) -> AppResult<Vec<String>> {
+    match serde_json::from_str::<Vec<String>>(&raw) {
+        Ok(values) => Ok(values
+            .into_iter()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .collect()),
+        Err(error) => {
+            if raw.trim().is_empty() {
+                Ok(Vec::new())
+            } else {
+                Err(AppError::config(format!(
+                    "parse stored item JSON array `{raw}`: {error}"
+                )))
+            }
+        }
+    }
 }
 
 async fn count_rows(connection: &mut SqliteConnection, table_name: &str) -> AppResult<i64> {

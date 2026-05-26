@@ -6,6 +6,7 @@ The JSON API foundation is available under `/api/v1`. It currently covers:
 
 - health and runtime info
 - item list/create/get/update
+- richer item lifecycle, acquisition, care, condition, fit, and usage-context metadata
 - item photo analysis for field suggestions
 - external ChatGPT suggestion bootstrap and pasted-suggestion import
 - item move and movement history
@@ -122,9 +123,29 @@ Tags:
       "color_secondary": null,
       "material": null,
       "season": null,
+      "usage_contexts": [],
       "formality": null,
       "status": null,
+      "lifecycle_state": null,
       "current_location_id": null,
+      "remembered_last_used": null,
+      "recorded_use_dates": [],
+      "last_used_on": null,
+      "wear_count": 0,
+      "production_date": null,
+      "acquired_on": null,
+      "purchase_price": null,
+      "cost_per_wear": null,
+      "acquisition_source": null,
+      "provenance_type": null,
+      "care_instructions": null,
+      "last_cleaned_on": null,
+      "last_repaired_on": null,
+      "needs_repair": false,
+      "condition_level": null,
+      "condition_issues": [],
+      "fit_notes": null,
+      "alteration_notes": null,
       "notes": null,
       "created_at": "2026-05-25 18:41:13",
       "updated_at": "2026-05-25 18:41:13"
@@ -158,9 +179,29 @@ Response: `200 OK`
   "color_secondary": null,
   "material": null,
   "season": null,
+  "usage_contexts": [],
   "formality": null,
   "status": "ready",
+  "lifecycle_state": null,
   "current_location_id": null,
+  "remembered_last_used": null,
+  "recorded_use_dates": [],
+  "last_used_on": null,
+  "wear_count": 0,
+  "production_date": null,
+  "acquired_on": null,
+  "purchase_price": null,
+  "cost_per_wear": null,
+  "acquisition_source": null,
+  "provenance_type": null,
+  "care_instructions": null,
+  "last_cleaned_on": null,
+  "last_repaired_on": null,
+  "needs_repair": false,
+  "condition_level": null,
+  "condition_issues": [],
+  "fit_notes": null,
+  "alteration_notes": null,
   "notes": null,
   "created_at": "2026-05-25 18:41:13",
   "updated_at": "2026-05-25 18:59:01"
@@ -511,6 +552,42 @@ Backend behavior for pasted suggestions:
 - rejects malformed or non-conforming payloads with the standard JSON error envelope
 
 The manual ChatGPT import path does not require the backend machine to run the local `codex` CLI.
+
+## Extended item metadata
+
+Item create, get, patch, list, web forms, MCP item payloads, exports, and the iOS client now share these additional item fields:
+
+- `usage_contexts`
+- `lifecycle_state`
+- `remembered_last_used`
+- `recorded_use_dates`
+- `last_used_on`
+- `wear_count`
+- `production_date`
+- `acquired_on`
+- `purchase_price`
+- `cost_per_wear`
+- `acquisition_source`
+- `provenance_type`
+- `care_instructions`
+- `last_cleaned_on`
+- `last_repaired_on`
+- `needs_repair`
+- `condition_level`
+- `condition_issues`
+- `fit_notes`
+- `alteration_notes`
+
+Behavior notes:
+
+- `usage_contexts` is the richer multi-value successor to the older single `season` field; `season` is still populated for compatibility from the first seasonal context when available.
+- `recorded_use_dates` stores exact `YYYY-MM-DD` dates and the backend derives `last_used_on` and `wear_count`.
+- `cost_per_wear` is backend-derived when both `purchase_price` and at least one recorded use date are available.
+- `production_date` accepts either `YYYY` or `YYYY-MM-DD`.
+- `acquired_on`, `last_cleaned_on`, and `last_repaired_on` use `YYYY-MM-DD`.
+- `lifecycle_state` currently normalizes to `active`, `archive`, `for-sale`, `donate`, `repair`, or `lent-out`.
+- `provenance_type` currently normalizes to `bought-new`, `second-hand`, `gifted`, `handmade`, or `other`.
+- `condition_level` currently normalizes to `excellent`, `good`, `fair`, or `poor`.
 
 Current limitations:
 

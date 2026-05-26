@@ -17,6 +17,7 @@ struct ItemDetailView: View {
                     LabeledContent("Category", value: item.category ?? "Not set")
                     LabeledContent("Brand", value: item.brand ?? "Not set")
                     LabeledContent("Status", value: item.status ?? "Not set")
+                    LabeledContent("Lifecycle", value: item.lifecycleState ?? "Not set")
                 }
 
                 Section("Details") {
@@ -25,7 +26,32 @@ struct ItemDetailView: View {
                     LabeledContent("Primary color", value: item.colorPrimary ?? "Not set")
                     LabeledContent("Material", value: item.material ?? "Not set")
                     LabeledContent("Season", value: item.season ?? "Not set")
+                    LabeledContent("Usage contexts", value: listLabel(item.usageContexts))
+                    LabeledContent("Condition level", value: item.conditionLevel ?? "Not set")
+                    LabeledContent("Condition issues", value: listLabel(item.conditionIssues))
+                    LabeledContent("Fit notes", value: item.fitNotes ?? "Not set")
+                    LabeledContent("Alteration notes", value: item.alterationNotes ?? "Not set")
                     LabeledContent("Current location id", value: item.currentLocationID ?? "Not set")
+                }
+
+                Section("Lifecycle") {
+                    LabeledContent("Remembered last use", value: item.rememberedLastUsed ?? "Not set")
+                    LabeledContent("Recorded use dates", value: listLabel(item.recordedUseDates))
+                    LabeledContent("Last used on", value: item.lastUsedOn ?? "Not set")
+                    LabeledContent("Wear count", value: "\(item.wearCount)")
+                    LabeledContent("Purchase price", value: currencyLabel(item.purchasePrice))
+                    LabeledContent("Cost per wear", value: currencyLabel(item.costPerWear))
+                    LabeledContent("Production date", value: item.productionDate ?? "Not set")
+                    LabeledContent("Acquired on", value: item.acquiredOn ?? "Not set")
+                    LabeledContent("Acquisition source", value: item.acquisitionSource ?? "Not set")
+                    LabeledContent("Provenance", value: item.provenanceType ?? "Not set")
+                }
+
+                Section("Care") {
+                    LabeledContent("Care instructions", value: item.careInstructions ?? "Not set")
+                    LabeledContent("Last cleaned", value: item.lastCleanedOn ?? "Not set")
+                    LabeledContent("Last repaired", value: item.lastRepairedOn ?? "Not set")
+                    LabeledContent("Needs repair", value: item.needsRepair ? "Yes" : "No")
                 }
 
                 Section("Backend Metadata") {
@@ -129,5 +155,16 @@ struct ItemDetailView: View {
         }
 
         return uploads
+    }
+
+    private func listLabel(_ values: [String]) -> String {
+        values.isEmpty ? "Not set" : values.joined(separator: ", ")
+    }
+
+    private func currencyLabel(_ value: Double?) -> String {
+        guard let value else {
+            return "Not set"
+        }
+        return String(format: "%.2f", value)
     }
 }

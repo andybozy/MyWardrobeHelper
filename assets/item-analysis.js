@@ -26,10 +26,17 @@
     color_secondary: "input[name='color_secondary']",
     material: "input[name='material']",
     season: "input[name='season']",
+    usage_contexts: "textarea[name='usage_contexts']",
     formality: "input[name='formality']",
     status: "input[name='status']",
+    condition_level: "input[name='condition_level']",
+    condition_issues: "textarea[name='condition_issues']",
+    fit_notes: "textarea[name='fit_notes']",
+    alteration_notes: "textarea[name='alteration_notes']",
     notes: "textarea[name='notes']",
   };
+
+  const arrayFields = new Set(["usage_contexts", "condition_issues"]);
 
   function updateWarnings(items) {
     warnings.innerHTML = "";
@@ -47,13 +54,17 @@
   function applySuggestion(suggestion) {
     Object.entries(fieldMap).forEach(([key, selector]) => {
       const value = suggestion[key];
-      if (typeof value !== "string" || value.trim() === "") {
+      if (arrayFields.has(key)) {
+        if (!Array.isArray(value) || value.length === 0) {
+          return;
+        }
+      } else if (typeof value !== "string" || value.trim() === "") {
         return;
       }
 
       const element = document.querySelector(selector);
       if (element) {
-        element.value = value;
+        element.value = arrayFields.has(key) ? value.join(", ") : value;
       }
     });
   }

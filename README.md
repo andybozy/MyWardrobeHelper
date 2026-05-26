@@ -22,7 +22,7 @@ Constraints for this repository:
 
 ## Current status
 
-The repository now has its first backend lifecycle and browser UI layers:
+The repository now has a working local-first stack:
 
 - Rust backend binary project exists and builds
 - Project guidance, backlog tracking, and core docs are initialized
@@ -46,8 +46,8 @@ The repository now has its first backend lifecycle and browser UI layers:
 - A single `cargo run --release` startup path now auto-initializes missing local state, serves the web/API stack, enables LAN access for iOS, and exposes a local MCP listener for Codex
 - Codex-bin photo analysis can now suggest item fields through the backend, web item form, JSON API, iOS create flow, and MCP
 - A personal ChatGPT bootstrap-and-paste path now lets users prefill item fields through the same backend suggestion model without spending backend-side Codex quota
-- The native iOS companion app now covers connection setup, item browsing, media upload, and tag-resolution groundwork
-- The remaining API surface and iOS client work remain planned in `TODO.md`
+- Items now support richer lifecycle, acquisition, care, condition, fit, and usage-context metadata with backend-derived wear metrics
+- The native iOS companion app now covers connection setup, item browsing, richer item detail, metadata-heavy item creation, media upload, and tag-resolution groundwork
 
 ## Repository layout
 

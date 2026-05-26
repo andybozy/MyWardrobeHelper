@@ -45,9 +45,29 @@ struct WardrobeItem: Codable, Equatable, Identifiable {
     let colorSecondary: String?
     let material: String?
     let season: String?
+    let usageContexts: [String]
     let formality: String?
     let status: String?
+    let lifecycleState: String?
     let currentLocationID: String?
+    let rememberedLastUsed: String?
+    let recordedUseDates: [String]
+    let lastUsedOn: String?
+    let wearCount: Int
+    let productionDate: String?
+    let acquiredOn: String?
+    let purchasePrice: Double?
+    let costPerWear: Double?
+    let acquisitionSource: String?
+    let provenanceType: String?
+    let careInstructions: String?
+    let lastCleanedOn: String?
+    let lastRepairedOn: String?
+    let needsRepair: Bool
+    let conditionLevel: String?
+    let conditionIssues: [String]
+    let fitNotes: String?
+    let alterationNotes: String?
     let notes: String?
     let createdAt: String
     let updatedAt: String
@@ -63,9 +83,29 @@ struct WardrobeItem: Codable, Equatable, Identifiable {
         case colorSecondary = "color_secondary"
         case material
         case season
+        case usageContexts = "usage_contexts"
         case formality
         case status
+        case lifecycleState = "lifecycle_state"
         case currentLocationID = "current_location_id"
+        case rememberedLastUsed = "remembered_last_used"
+        case recordedUseDates = "recorded_use_dates"
+        case lastUsedOn = "last_used_on"
+        case wearCount = "wear_count"
+        case productionDate = "production_date"
+        case acquiredOn = "acquired_on"
+        case purchasePrice = "purchase_price"
+        case costPerWear = "cost_per_wear"
+        case acquisitionSource = "acquisition_source"
+        case provenanceType = "provenance_type"
+        case careInstructions = "care_instructions"
+        case lastCleanedOn = "last_cleaned_on"
+        case lastRepairedOn = "last_repaired_on"
+        case needsRepair = "needs_repair"
+        case conditionLevel = "condition_level"
+        case conditionIssues = "condition_issues"
+        case fitNotes = "fit_notes"
+        case alterationNotes = "alteration_notes"
         case notes
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -82,9 +122,26 @@ struct CreateItemRequest: Encodable, Equatable {
     let colorSecondary: String?
     let material: String?
     let season: String?
+    let usageContexts: [String]
     let formality: String?
     let status: String?
+    let lifecycleState: String?
     let currentLocationID: String?
+    let rememberedLastUsed: String?
+    let recordedUseDates: [String]
+    let productionDate: String?
+    let acquiredOn: String?
+    let purchasePrice: Double?
+    let acquisitionSource: String?
+    let provenanceType: String?
+    let careInstructions: String?
+    let lastCleanedOn: String?
+    let lastRepairedOn: String?
+    let needsRepair: Bool
+    let conditionLevel: String?
+    let conditionIssues: [String]
+    let fitNotes: String?
+    let alterationNotes: String?
     let notes: String?
 
     enum CodingKeys: String, CodingKey {
@@ -97,9 +154,26 @@ struct CreateItemRequest: Encodable, Equatable {
         case colorSecondary = "color_secondary"
         case material
         case season
+        case usageContexts = "usage_contexts"
         case formality
         case status
+        case lifecycleState = "lifecycle_state"
         case currentLocationID = "current_location_id"
+        case rememberedLastUsed = "remembered_last_used"
+        case recordedUseDates = "recorded_use_dates"
+        case productionDate = "production_date"
+        case acquiredOn = "acquired_on"
+        case purchasePrice = "purchase_price"
+        case acquisitionSource = "acquisition_source"
+        case provenanceType = "provenance_type"
+        case careInstructions = "care_instructions"
+        case lastCleanedOn = "last_cleaned_on"
+        case lastRepairedOn = "last_repaired_on"
+        case needsRepair = "needs_repair"
+        case conditionLevel = "condition_level"
+        case conditionIssues = "condition_issues"
+        case fitNotes = "fit_notes"
+        case alterationNotes = "alteration_notes"
         case notes
     }
 }
@@ -163,8 +237,13 @@ struct ItemPhotoAnalysisSuggestion: Codable, Equatable {
     let colorSecondary: String?
     let material: String?
     let season: String?
+    let usageContexts: [String]
     let formality: String?
     let status: String?
+    let conditionLevel: String?
+    let conditionIssues: [String]
+    let fitNotes: String?
+    let alterationNotes: String?
     let notes: String?
     let summary: String
     let warnings: [String]
@@ -179,8 +258,13 @@ struct ItemPhotoAnalysisSuggestion: Codable, Equatable {
         case colorSecondary = "color_secondary"
         case material
         case season
+        case usageContexts = "usage_contexts"
         case formality
         case status
+        case conditionLevel = "condition_level"
+        case conditionIssues = "condition_issues"
+        case fitNotes = "fit_notes"
+        case alterationNotes = "alteration_notes"
         case notes
         case summary
         case warnings

@@ -26,8 +26,19 @@ const OUTPUT_SCHEMA: &str = r#"{
     "color_secondary": { "type": ["string", "null"] },
     "material": { "type": ["string", "null"] },
     "season": { "type": ["string", "null"] },
+    "usage_contexts": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "formality": { "type": ["string", "null"] },
     "status": { "type": ["string", "null"] },
+    "condition_level": { "type": ["string", "null"] },
+    "condition_issues": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "fit_notes": { "type": ["string", "null"] },
+    "alteration_notes": { "type": ["string", "null"] },
     "notes": { "type": ["string", "null"] },
     "summary": { "type": "string" },
     "warnings": {
@@ -45,8 +56,13 @@ const OUTPUT_SCHEMA: &str = r#"{
     "color_secondary",
     "material",
     "season",
+    "usage_contexts",
     "formality",
     "status",
+    "condition_level",
+    "condition_issues",
+    "fit_notes",
+    "alteration_notes",
     "notes",
     "summary",
     "warnings"
@@ -63,6 +79,8 @@ Rules:
 - Keep text concise and user-facing.
 - `name` should be a short item title if the garment is identifiable.
 - `category` should be a broad wardrobe category such as Outerwear, Tops, Bottoms, Footwear, Accessories, Bags, Formalwear, Activewear, Swimwear, Sleepwear, or Other when appropriate.
+- `usage_contexts` may include seasonal or activity contexts such as winter, summer, skiing, tennis, or swimming when they are visually justified.
+- `condition_level` and `condition_issues` should only mention clearly visible wear or damage.
 - `summary` must explain in one short sentence what the model believes is visible.
 - `warnings` should contain short strings for ambiguity or uncertainty.
 - Return valid JSON matching the provided schema and nothing else in the final answer."#;
@@ -84,8 +102,15 @@ struct RawItemPhotoAnalysisSuggestion {
     color_secondary: Option<String>,
     material: Option<String>,
     season: Option<String>,
+    #[serde(default)]
+    usage_contexts: Vec<String>,
     formality: Option<String>,
     status: Option<String>,
+    condition_level: Option<String>,
+    #[serde(default)]
+    condition_issues: Vec<String>,
+    fit_notes: Option<String>,
+    alteration_notes: Option<String>,
     notes: Option<String>,
     summary: String,
     warnings: Vec<String>,
@@ -291,8 +316,13 @@ impl CodexItemAnalyzer {
             color_secondary: parsed.color_secondary,
             material: parsed.material,
             season: parsed.season,
+            usage_contexts: parsed.usage_contexts,
             formality: parsed.formality,
             status: parsed.status,
+            condition_level: parsed.condition_level,
+            condition_issues: parsed.condition_issues,
+            fit_notes: parsed.fit_notes,
+            alteration_notes: parsed.alteration_notes,
             notes: parsed.notes,
             summary: parsed.summary,
             warnings: parsed.warnings,

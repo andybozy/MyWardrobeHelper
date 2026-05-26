@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub const EXTERNAL_ITEM_SUGGESTION_FORMAT: &str = "MWH_ITEM_SUGGESTION_V1";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub name: String,
@@ -14,15 +14,35 @@ pub struct Item {
     pub color_secondary: Option<String>,
     pub material: Option<String>,
     pub season: Option<String>,
+    pub usage_contexts: Vec<String>,
     pub formality: Option<String>,
     pub status: Option<String>,
+    pub lifecycle_state: Option<String>,
     pub current_location_id: Option<String>,
+    pub remembered_last_used: Option<String>,
+    pub recorded_use_dates: Vec<String>,
+    pub last_used_on: Option<String>,
+    pub wear_count: i64,
+    pub production_date: Option<String>,
+    pub acquired_on: Option<String>,
+    pub purchase_price: Option<f64>,
+    pub cost_per_wear: Option<f64>,
+    pub acquisition_source: Option<String>,
+    pub provenance_type: Option<String>,
+    pub care_instructions: Option<String>,
+    pub last_cleaned_on: Option<String>,
+    pub last_repaired_on: Option<String>,
+    pub needs_repair: bool,
+    pub condition_level: Option<String>,
+    pub condition_issues: Vec<String>,
+    pub fit_notes: Option<String>,
+    pub alteration_notes: Option<String>,
     pub notes: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewItem {
     pub name: String,
     pub category: Option<String>,
@@ -33,13 +53,30 @@ pub struct NewItem {
     pub color_secondary: Option<String>,
     pub material: Option<String>,
     pub season: Option<String>,
+    pub usage_contexts: Vec<String>,
     pub formality: Option<String>,
     pub status: Option<String>,
+    pub lifecycle_state: Option<String>,
     pub current_location_id: Option<String>,
+    pub remembered_last_used: Option<String>,
+    pub recorded_use_dates: Vec<String>,
+    pub production_date: Option<String>,
+    pub acquired_on: Option<String>,
+    pub purchase_price: Option<f64>,
+    pub acquisition_source: Option<String>,
+    pub provenance_type: Option<String>,
+    pub care_instructions: Option<String>,
+    pub last_cleaned_on: Option<String>,
+    pub last_repaired_on: Option<String>,
+    pub needs_repair: bool,
+    pub condition_level: Option<String>,
+    pub condition_issues: Vec<String>,
+    pub fit_notes: Option<String>,
+    pub alteration_notes: Option<String>,
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateItemInput {
     pub name: String,
     pub category: Option<String>,
@@ -50,9 +87,26 @@ pub struct UpdateItemInput {
     pub color_secondary: Option<String>,
     pub material: Option<String>,
     pub season: Option<String>,
+    pub usage_contexts: Vec<String>,
     pub formality: Option<String>,
     pub status: Option<String>,
+    pub lifecycle_state: Option<String>,
     pub current_location_id: Option<String>,
+    pub remembered_last_used: Option<String>,
+    pub recorded_use_dates: Vec<String>,
+    pub production_date: Option<String>,
+    pub acquired_on: Option<String>,
+    pub purchase_price: Option<f64>,
+    pub acquisition_source: Option<String>,
+    pub provenance_type: Option<String>,
+    pub care_instructions: Option<String>,
+    pub last_cleaned_on: Option<String>,
+    pub last_repaired_on: Option<String>,
+    pub needs_repair: bool,
+    pub condition_level: Option<String>,
+    pub condition_issues: Vec<String>,
+    pub fit_notes: Option<String>,
+    pub alteration_notes: Option<String>,
     pub notes: Option<String>,
 }
 
@@ -100,10 +154,18 @@ pub struct ItemPhotoAnalysisSuggestion {
     pub color_secondary: Option<String>,
     pub material: Option<String>,
     pub season: Option<String>,
+    #[serde(default)]
+    pub usage_contexts: Vec<String>,
     pub formality: Option<String>,
     pub status: Option<String>,
+    pub condition_level: Option<String>,
+    #[serde(default)]
+    pub condition_issues: Vec<String>,
+    pub fit_notes: Option<String>,
+    pub alteration_notes: Option<String>,
     pub notes: Option<String>,
     pub summary: String,
+    #[serde(default)]
     pub warnings: Vec<String>,
 }
 
@@ -119,8 +181,13 @@ impl ItemPhotoAnalysisSuggestion {
             color_secondary: normalize_suggestion_text(self.color_secondary),
             material: normalize_suggestion_text(self.material),
             season: normalize_suggestion_text(self.season),
+            usage_contexts: normalize_string_list(self.usage_contexts),
             formality: normalize_suggestion_text(self.formality),
             status: normalize_suggestion_text(self.status),
+            condition_level: normalize_suggestion_text(self.condition_level),
+            condition_issues: normalize_string_list(self.condition_issues),
+            fit_notes: normalize_suggestion_text(self.fit_notes),
+            alteration_notes: normalize_suggestion_text(self.alteration_notes),
             notes: normalize_suggestion_text(self.notes),
             summary: normalize_suggestion_text(Some(self.summary))
                 .unwrap_or_else(|| "No analysis summary was produced.".to_string()),
@@ -142,6 +209,19 @@ fn normalize_suggestion_text(value: Option<String>) -> Option<String> {
             Some(trimmed.to_string())
         }
     })
+}
+
+fn normalize_string_list(values: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for value in values {
+        let Some(trimmed) = normalize_suggestion_text(Some(value)) else {
+            continue;
+        };
+        if !normalized.iter().any(|existing| existing == &trimmed) {
+            normalized.push(trimmed);
+        }
+    }
+    normalized
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,7 +297,7 @@ pub struct MoveItemInput {
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MoveItemResult {
     pub item: Item,
     pub movement: Movement,

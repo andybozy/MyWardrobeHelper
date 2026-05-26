@@ -10,6 +10,7 @@ If you open the `docs/` folder on GitHub, this page is meant to work as the docu
 - the MCP/Codex integration
 - Codex-powered photo analysis and item-card autocomplete
 - manual personal-ChatGPT item suggestion import
+- richer item lifecycle and condition metadata
 - the native iOS app
 - storage, backup, export, and local development workflows
 
@@ -170,6 +171,7 @@ Current browser areas:
 - edit items
 - analyze a photo and prefill item fields in the browser form
 - copy a reusable ChatGPT bootstrap prompt and import a pasted suggestion into the same item form
+- track richer lifecycle, acquisition, care, condition, fit, and usage-context metadata on item records
 - upload item images and videos
 - move items between locations
 - inspect movement history

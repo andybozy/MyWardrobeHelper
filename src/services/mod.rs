@@ -38,8 +38,13 @@ Return exactly this envelope:
     "color_secondary": string|null,
     "material": string|null,
     "season": string|null,
+    "usage_contexts": string[],
     "formality": string|null,
     "status": string|null,
+    "condition_level": string|null,
+    "condition_issues": string[],
+    "fit_notes": string|null,
+    "alteration_notes": string|null,
     "notes": string|null,
     "summary": string,
     "warnings": string[]
@@ -51,6 +56,8 @@ Rules:
 - Keep all text short and user-facing.
 - Base every non-null value only on what is visible in the photo.
 - `category` should stay broad, such as Outerwear, Tops, Bottoms, Footwear, Accessories, Bags, Formalwear, Activewear, Swimwear, Sleepwear, or Other.
+- `usage_contexts` may include seasonal or activity contexts such as winter, summer, skiing, tennis, or swimming when they are visually justified.
+- `condition_level` and `condition_issues` should stay conservative and only mention visible wear.
 - `summary` must be one short sentence about what appears visible.
 - `warnings` should contain short uncertainty notes, or [] when there are none.
 - Do not add extra keys.
@@ -77,10 +84,18 @@ struct ImportedItemSuggestionPayload {
     color_secondary: Option<String>,
     material: Option<String>,
     season: Option<String>,
+    #[serde(default)]
+    usage_contexts: Vec<String>,
     formality: Option<String>,
     status: Option<String>,
+    condition_level: Option<String>,
+    #[serde(default)]
+    condition_issues: Vec<String>,
+    fit_notes: Option<String>,
+    alteration_notes: Option<String>,
     notes: Option<String>,
     summary: String,
+    #[serde(default)]
     warnings: Vec<String>,
 }
 
@@ -102,6 +117,7 @@ impl WardrobeService {
     }
 
     pub async fn create_item(&self, input: NewItem) -> AppResult<Item> {
+        let usage_contexts = normalize_usage_contexts(input.usage_contexts, input.season)?;
         let normalized = NewItem {
             name: require_name("item name", input.name)?,
             category: normalize_optional(input.category),
@@ -111,10 +127,27 @@ impl WardrobeService {
             color_primary: normalize_optional(input.color_primary),
             color_secondary: normalize_optional(input.color_secondary),
             material: normalize_optional(input.material),
-            season: normalize_optional(input.season),
+            season: derive_primary_season(&usage_contexts),
+            usage_contexts,
             formality: normalize_optional(input.formality),
             status: normalize_optional(input.status),
+            lifecycle_state: normalize_lifecycle_state(input.lifecycle_state)?,
             current_location_id: normalize_optional(input.current_location_id),
+            remembered_last_used: normalize_optional(input.remembered_last_used),
+            recorded_use_dates: normalize_recorded_use_dates(input.recorded_use_dates)?,
+            production_date: normalize_production_date(input.production_date)?,
+            acquired_on: normalize_date_optional("acquired on", input.acquired_on)?,
+            purchase_price: normalize_price_optional(input.purchase_price)?,
+            acquisition_source: normalize_optional(input.acquisition_source),
+            provenance_type: normalize_provenance_type(input.provenance_type)?,
+            care_instructions: normalize_optional(input.care_instructions),
+            last_cleaned_on: normalize_date_optional("last cleaned on", input.last_cleaned_on)?,
+            last_repaired_on: normalize_date_optional("last repaired on", input.last_repaired_on)?,
+            needs_repair: input.needs_repair,
+            condition_level: normalize_condition_level(input.condition_level)?,
+            condition_issues: normalize_string_list(input.condition_issues),
+            fit_notes: normalize_optional(input.fit_notes),
+            alteration_notes: normalize_optional(input.alteration_notes),
             notes: normalize_optional(input.notes),
         };
 
@@ -153,6 +186,7 @@ impl WardrobeService {
             )));
         }
 
+        let usage_contexts = normalize_usage_contexts(input.usage_contexts, input.season)?;
         let normalized = UpdateItemInput {
             name: require_name("item name", input.name)?,
             category: normalize_optional(input.category),
@@ -162,10 +196,27 @@ impl WardrobeService {
             color_primary: normalize_optional(input.color_primary),
             color_secondary: normalize_optional(input.color_secondary),
             material: normalize_optional(input.material),
-            season: normalize_optional(input.season),
+            season: derive_primary_season(&usage_contexts),
+            usage_contexts,
             formality: normalize_optional(input.formality),
             status: normalize_optional(input.status),
+            lifecycle_state: normalize_lifecycle_state(input.lifecycle_state)?,
             current_location_id: normalize_optional(input.current_location_id),
+            remembered_last_used: normalize_optional(input.remembered_last_used),
+            recorded_use_dates: normalize_recorded_use_dates(input.recorded_use_dates)?,
+            production_date: normalize_production_date(input.production_date)?,
+            acquired_on: normalize_date_optional("acquired on", input.acquired_on)?,
+            purchase_price: normalize_price_optional(input.purchase_price)?,
+            acquisition_source: normalize_optional(input.acquisition_source),
+            provenance_type: normalize_provenance_type(input.provenance_type)?,
+            care_instructions: normalize_optional(input.care_instructions),
+            last_cleaned_on: normalize_date_optional("last cleaned on", input.last_cleaned_on)?,
+            last_repaired_on: normalize_date_optional("last repaired on", input.last_repaired_on)?,
+            needs_repair: input.needs_repair,
+            condition_level: normalize_condition_level(input.condition_level)?,
+            condition_issues: normalize_string_list(input.condition_issues),
+            fit_notes: normalize_optional(input.fit_notes),
+            alteration_notes: normalize_optional(input.alteration_notes),
             notes: normalize_optional(input.notes),
         };
 
@@ -335,8 +386,13 @@ impl WardrobeService {
             color_secondary: envelope.suggestion.color_secondary,
             material: envelope.suggestion.material,
             season: envelope.suggestion.season,
+            usage_contexts: envelope.suggestion.usage_contexts,
             formality: envelope.suggestion.formality,
             status: envelope.suggestion.status,
+            condition_level: envelope.suggestion.condition_level,
+            condition_issues: envelope.suggestion.condition_issues,
+            fit_notes: envelope.suggestion.fit_notes,
+            alteration_notes: envelope.suggestion.alteration_notes,
             notes: envelope.suggestion.notes,
             summary: envelope.suggestion.summary,
             warnings: envelope.suggestion.warnings,
@@ -627,6 +683,168 @@ fn extract_pasted_json(raw_content: &str) -> AppResult<String> {
     Ok(normalized.to_string())
 }
 
+fn normalize_usage_contexts(
+    values: Vec<String>,
+    legacy_season: Option<String>,
+) -> AppResult<Vec<String>> {
+    let mut normalized = normalize_string_list(values)
+        .into_iter()
+        .map(|value| value.to_lowercase())
+        .collect::<Vec<_>>();
+
+    if normalized.is_empty() && let Some(season) = normalize_optional(legacy_season) {
+        normalized.push(season.to_lowercase());
+    }
+
+    if normalized.len() > 24 {
+        return Err(AppError::invalid_argument(
+            "usage contexts are limited to 24 values per item",
+        ));
+    }
+
+    Ok(normalized)
+}
+
+fn derive_primary_season(usage_contexts: &[String]) -> Option<String> {
+    for season in ["spring", "summer", "autumn", "fall", "winter"] {
+        if usage_contexts.iter().any(|value| value == season) {
+            return Some(season.to_string());
+        }
+    }
+    None
+}
+
+fn normalize_recorded_use_dates(values: Vec<String>) -> AppResult<Vec<String>> {
+    let mut normalized = Vec::new();
+    for value in normalize_string_list(values) {
+        let date = validate_iso_date("recorded use date", &value)?.to_string();
+        if !normalized.iter().any(|existing| existing == &date) {
+            normalized.push(date);
+        }
+    }
+    normalized.sort();
+    Ok(normalized)
+}
+
+fn normalize_production_date(value: Option<String>) -> AppResult<Option<String>> {
+    let Some(value) = normalize_optional(value) else {
+        return Ok(None);
+    };
+
+    if is_iso_year(&value) || is_iso_date(&value) {
+        Ok(Some(value))
+    } else {
+        Err(AppError::invalid_argument(
+            "production date must use YYYY or YYYY-MM-DD",
+        ))
+    }
+}
+
+fn normalize_date_optional(field: &str, value: Option<String>) -> AppResult<Option<String>> {
+    let Some(value) = normalize_optional(value) else {
+        return Ok(None);
+    };
+
+    Ok(Some(validate_iso_date(field, &value)?.to_string()))
+}
+
+fn normalize_price_optional(value: Option<f64>) -> AppResult<Option<f64>> {
+    match value {
+        Some(value) if !value.is_finite() => Err(AppError::invalid_argument(
+            "purchase price must be a finite number",
+        )),
+        Some(value) if value < 0.0 => Err(AppError::invalid_argument(
+            "purchase price cannot be negative",
+        )),
+        Some(value) => Ok(Some(value)),
+        None => Ok(None),
+    }
+}
+
+fn normalize_lifecycle_state(value: Option<String>) -> AppResult<Option<String>> {
+    normalize_choice(
+        "lifecycle state",
+        value,
+        &[
+            "active", "archive", "for-sale", "donate", "repair", "lent-out",
+        ],
+    )
+}
+
+fn normalize_provenance_type(value: Option<String>) -> AppResult<Option<String>> {
+    normalize_choice(
+        "provenance type",
+        value,
+        &["bought-new", "second-hand", "gifted", "handmade", "other"],
+    )
+}
+
+fn normalize_condition_level(value: Option<String>) -> AppResult<Option<String>> {
+    normalize_choice(
+        "condition level",
+        value,
+        &["excellent", "good", "fair", "poor"],
+    )
+}
+
+fn normalize_choice(
+    field: &str,
+    value: Option<String>,
+    allowed: &[&str],
+) -> AppResult<Option<String>> {
+    let Some(value) = normalize_optional(value) else {
+        return Ok(None);
+    };
+
+    let lowered = value.to_lowercase();
+    if allowed.iter().any(|allowed| *allowed == lowered) {
+        Ok(Some(lowered))
+    } else {
+        Err(AppError::invalid_argument(format!(
+            "{field} must be one of: {}",
+            allowed.join(", ")
+        )))
+    }
+}
+
+fn normalize_string_list(values: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for value in values {
+        let Some(value) = normalize_optional(Some(value)) else {
+            continue;
+        };
+        if !normalized.iter().any(|existing| existing == &value) {
+            normalized.push(value);
+        }
+    }
+    normalized
+}
+
+fn validate_iso_date<'a>(field: &str, value: &'a str) -> AppResult<&'a str> {
+    if is_iso_date(value) {
+        Ok(value)
+    } else {
+        Err(AppError::invalid_argument(format!(
+            "{field} must use YYYY-MM-DD"
+        )))
+    }
+}
+
+fn is_iso_year(value: &str) -> bool {
+    value.len() == 4 && value.chars().all(|character| character.is_ascii_digit())
+}
+
+fn is_iso_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+}
+
 fn normalize_optional(value: Option<String>) -> Option<String> {
     value.and_then(|inner| {
         let trimmed = inner.trim();
@@ -712,6 +930,76 @@ mod tests {
 
     use super::*;
 
+    fn blank_new_item(name: &str) -> NewItem {
+        NewItem {
+            name: name.to_string(),
+            category: None,
+            subcategory: None,
+            brand: None,
+            size: None,
+            color_primary: None,
+            color_secondary: None,
+            material: None,
+            season: None,
+            usage_contexts: Vec::new(),
+            formality: None,
+            status: None,
+            lifecycle_state: None,
+            current_location_id: None,
+            remembered_last_used: None,
+            recorded_use_dates: Vec::new(),
+            production_date: None,
+            acquired_on: None,
+            purchase_price: None,
+            acquisition_source: None,
+            provenance_type: None,
+            care_instructions: None,
+            last_cleaned_on: None,
+            last_repaired_on: None,
+            needs_repair: false,
+            condition_level: None,
+            condition_issues: Vec::new(),
+            fit_notes: None,
+            alteration_notes: None,
+            notes: None,
+        }
+    }
+
+    fn blank_update_item(name: &str) -> UpdateItemInput {
+        UpdateItemInput {
+            name: name.to_string(),
+            category: None,
+            subcategory: None,
+            brand: None,
+            size: None,
+            color_primary: None,
+            color_secondary: None,
+            material: None,
+            season: None,
+            usage_contexts: Vec::new(),
+            formality: None,
+            status: None,
+            lifecycle_state: None,
+            current_location_id: None,
+            remembered_last_used: None,
+            recorded_use_dates: Vec::new(),
+            production_date: None,
+            acquired_on: None,
+            purchase_price: None,
+            acquisition_source: None,
+            provenance_type: None,
+            care_instructions: None,
+            last_cleaned_on: None,
+            last_repaired_on: None,
+            needs_repair: false,
+            condition_level: None,
+            condition_issues: Vec::new(),
+            fit_notes: None,
+            alteration_notes: None,
+            notes: None,
+        }
+    }
+
     #[tokio::test]
     async fn health_starts_with_zero_counts() {
         let sandbox = ServiceSandbox::new();
@@ -740,9 +1028,26 @@ mod tests {
                 color_secondary: None,
                 material: Some("Linen".to_string()),
                 season: Some("Summer".to_string()),
+                usage_contexts: vec!["summer".to_string(), "tennis".to_string()],
                 formality: Some("Smart casual".to_string()),
                 status: Some("active".to_string()),
+                lifecycle_state: Some("active".to_string()),
                 current_location_id: None,
+                remembered_last_used: Some("last spring".to_string()),
+                recorded_use_dates: vec!["2026-05-01".to_string(), "2026-05-09".to_string()],
+                production_date: Some("2024".to_string()),
+                acquired_on: Some("2025-03-10".to_string()),
+                purchase_price: Some(120.0),
+                acquisition_source: Some("Milan boutique".to_string()),
+                provenance_type: Some("bought-new".to_string()),
+                care_instructions: Some("Cold wash".to_string()),
+                last_cleaned_on: Some("2026-05-10".to_string()),
+                last_repaired_on: None,
+                needs_repair: false,
+                condition_level: Some("good".to_string()),
+                condition_issues: vec!["slight fading".to_string()],
+                fit_notes: Some("Relaxed fit".to_string()),
+                alteration_notes: Some("Sleeves shortened".to_string()),
                 notes: Some("Favorite".to_string()),
             })
             .await
@@ -757,6 +1062,12 @@ mod tests {
             .expect("item should exist");
 
         assert_eq!(fetched.id, item.id);
+        assert_eq!(fetched.usage_contexts, vec!["summer", "tennis"]);
+        assert_eq!(fetched.last_used_on.as_deref(), Some("2026-05-09"));
+        assert_eq!(fetched.wear_count, 2);
+        assert_eq!(fetched.cost_per_wear, Some(60.0));
+        assert_eq!(fetched.provenance_type.as_deref(), Some("bought-new"));
+        assert_eq!(fetched.condition_issues, vec!["slight fading"]);
         assert_eq!(service.list_items().await.expect("list items").len(), 1);
     }
 
@@ -837,6 +1148,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect_err("empty item name should fail");
@@ -873,6 +1185,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -921,6 +1234,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1019,6 +1333,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1097,6 +1412,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1118,6 +1434,7 @@ mod tests {
                     status: Some("ready".to_string()),
                     current_location_id: None,
                     notes: Some("Packed often".to_string()),
+                    ..blank_update_item("")
                 },
             )
             .await
@@ -1148,6 +1465,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1198,6 +1516,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1291,6 +1610,7 @@ mod tests {
                 status: Some("ready".to_string()),
                 current_location_id: Some(location.id.clone()),
                 notes: Some("Pack for Rome".to_string()),
+                ..blank_new_item("")
             })
             .await
             .expect("create filtered item");
@@ -1309,6 +1629,7 @@ mod tests {
                 status: Some("storage".to_string()),
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create second item");

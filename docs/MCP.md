@@ -42,6 +42,7 @@ Implemented tools:
 - `wardrobe.list_items`
 - `wardrobe.get_item`
 - `wardrobe.create_item`
+- `wardrobe.update_item`
 - `wardrobe.analyze_item_photo`
 - `wardrobe.list_locations`
 - `wardrobe.create_location`
@@ -86,6 +87,7 @@ Current filtering support:
 
 - `wardrobe.list_items` accepts optional `q`, `category`, `brand`, `season`, `current_location_id`, and `status` arguments
 - `wardrobe.analyze_item_photo` accepts a local `image_path` argument and returns structured item-field suggestions from the Codex-backed backend
+- `wardrobe.create_item` and `wardrobe.update_item` now accept the richer lifecycle, acquisition, care, condition, fit, and usage-context metadata supported by the shared item model
 
 ## Protocol flow
 
@@ -127,7 +129,6 @@ Call a tool:
 
 - no MCP resources or prompts yet
 - no tool-update notifications (`listChanged` is `false`)
-- no `wardrobe.update_item` yet
 - no streamable HTTP transport yet
 - photo analysis depends on a working local `codex` CLI login on the backend machine
 

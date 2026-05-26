@@ -375,3 +375,27 @@ Acceptance criteria met:
 Notes:
 - The manual ChatGPT path reduces dependence on backend-side Codex quota without changing backend ownership of parsing and field normalization.
 - The parser accepts one outer fenced JSON block when present and rejects malformed or non-conforming payloads through the standard API error envelope.
+
+## SEC-024 - Richer item lifecycle, condition, and usage metadata
+Completed: 2026-05-26
+Summary:
+- Added a second SQLite migration plus a shared backend item model that now carries richer lifecycle, acquisition, care, fit, condition, and usage-context metadata.
+- Added backend-owned derived usage metrics so `last_used_on`, `wear_count`, and `cost_per_wear` are computed once in the Rust service/repository layer and then reused across every transport.
+- Updated the web UI, JSON API, MCP tool surface, OpenAPI contract, item suggestion flows, and the native iOS client to create, display, and update the richer item metadata consistently.
+- Kept the older single `season` field compatible by deriving it from the richer multi-value `usage_contexts` model when seasonal contexts are present.
+Acceptance criteria met:
+- Each item can store an approximate remembered-use note.
+- Each item can store explicit tracked use dates and expose a derived last-use date.
+- Each item can store a production date or production year.
+- Each item can store acquisition metadata including acquired date, purchase price, source, and provenance type.
+- Each item can store care metadata including care instructions, last clean date, last repair date, and a needs-repair flag.
+- Each item can store structured condition information with an overall condition level plus specific issues.
+- Seasonal metadata is extended through a multi-value `usage_contexts` model.
+- Each item can store fit and alteration notes.
+- The backend derives and exposes wear count and cost-per-wear when the source data is available.
+- The lifecycle model distinguishes active, archive, for-sale, donate, repair, and lent-out states.
+- The same metadata is supported through the backend domain/service layer, SQLite schema, web UI, JSON API, MCP, iOS client, and suggestion/import flows where relevant.
+- Tests exist for create/read/update behavior and the introduced metadata behavior.
+Notes:
+- The migration keeps older rows valid and derives `season` from `usage_contexts` for compatibility instead of forcing a destructive reset.
+- Exact tracked use dates remain distinct from approximate remembered-use notes.

@@ -103,9 +103,29 @@ struct ItemResponse {
     color_secondary: Option<String>,
     material: Option<String>,
     season: Option<String>,
+    usage_contexts: Vec<String>,
     formality: Option<String>,
     status: Option<String>,
+    lifecycle_state: Option<String>,
     current_location_id: Option<String>,
+    remembered_last_used: Option<String>,
+    recorded_use_dates: Vec<String>,
+    last_used_on: Option<String>,
+    wear_count: i64,
+    production_date: Option<String>,
+    acquired_on: Option<String>,
+    purchase_price: Option<f64>,
+    cost_per_wear: Option<f64>,
+    acquisition_source: Option<String>,
+    provenance_type: Option<String>,
+    care_instructions: Option<String>,
+    last_cleaned_on: Option<String>,
+    last_repaired_on: Option<String>,
+    needs_repair: bool,
+    condition_level: Option<String>,
+    condition_issues: Vec<String>,
+    fit_notes: Option<String>,
+    alteration_notes: Option<String>,
     notes: Option<String>,
     created_at: String,
     updated_at: String,
@@ -199,9 +219,30 @@ struct CreateItemRequest {
     color_secondary: Option<String>,
     material: Option<String>,
     season: Option<String>,
+    #[serde(default)]
+    usage_contexts: Vec<String>,
     formality: Option<String>,
     status: Option<String>,
+    lifecycle_state: Option<String>,
     current_location_id: Option<String>,
+    remembered_last_used: Option<String>,
+    #[serde(default)]
+    recorded_use_dates: Vec<String>,
+    production_date: Option<String>,
+    acquired_on: Option<String>,
+    purchase_price: Option<f64>,
+    acquisition_source: Option<String>,
+    provenance_type: Option<String>,
+    care_instructions: Option<String>,
+    last_cleaned_on: Option<String>,
+    last_repaired_on: Option<String>,
+    #[serde(default)]
+    needs_repair: bool,
+    condition_level: Option<String>,
+    #[serde(default)]
+    condition_issues: Vec<String>,
+    fit_notes: Option<String>,
+    alteration_notes: Option<String>,
     notes: Option<String>,
 }
 
@@ -245,9 +286,26 @@ struct PatchItemRequest {
     color_secondary: Option<String>,
     material: Option<String>,
     season: Option<String>,
+    usage_contexts: Option<Vec<String>>,
     formality: Option<String>,
     status: Option<String>,
+    lifecycle_state: Option<String>,
     current_location_id: Option<String>,
+    remembered_last_used: Option<String>,
+    recorded_use_dates: Option<Vec<String>>,
+    production_date: Option<String>,
+    acquired_on: Option<String>,
+    purchase_price: Option<f64>,
+    acquisition_source: Option<String>,
+    provenance_type: Option<String>,
+    care_instructions: Option<String>,
+    last_cleaned_on: Option<String>,
+    last_repaired_on: Option<String>,
+    needs_repair: Option<bool>,
+    condition_level: Option<String>,
+    condition_issues: Option<Vec<String>>,
+    fit_notes: Option<String>,
+    alteration_notes: Option<String>,
     notes: Option<String>,
 }
 
@@ -443,9 +501,26 @@ async fn create_item_handler(
             color_secondary: request.color_secondary,
             material: request.material,
             season: request.season,
+            usage_contexts: request.usage_contexts,
             formality: request.formality,
             status: request.status,
+            lifecycle_state: request.lifecycle_state,
             current_location_id: request.current_location_id,
+            remembered_last_used: request.remembered_last_used,
+            recorded_use_dates: request.recorded_use_dates,
+            production_date: request.production_date,
+            acquired_on: request.acquired_on,
+            purchase_price: request.purchase_price,
+            acquisition_source: request.acquisition_source,
+            provenance_type: request.provenance_type,
+            care_instructions: request.care_instructions,
+            last_cleaned_on: request.last_cleaned_on,
+            last_repaired_on: request.last_repaired_on,
+            needs_repair: request.needs_repair,
+            condition_level: request.condition_level,
+            condition_issues: request.condition_issues,
+            fit_notes: request.fit_notes,
+            alteration_notes: request.alteration_notes,
             notes: request.notes,
         })
         .await
@@ -517,9 +592,32 @@ async fn update_item_handler(
                 color_secondary: request.color_secondary.or(existing.color_secondary),
                 material: request.material.or(existing.material),
                 season: request.season.or(existing.season),
+                usage_contexts: request.usage_contexts.unwrap_or(existing.usage_contexts),
                 formality: request.formality.or(existing.formality),
                 status: request.status.or(existing.status),
+                lifecycle_state: request.lifecycle_state.or(existing.lifecycle_state),
                 current_location_id: request.current_location_id.or(existing.current_location_id),
+                remembered_last_used: request
+                    .remembered_last_used
+                    .or(existing.remembered_last_used),
+                recorded_use_dates: request
+                    .recorded_use_dates
+                    .unwrap_or(existing.recorded_use_dates),
+                production_date: request.production_date.or(existing.production_date),
+                acquired_on: request.acquired_on.or(existing.acquired_on),
+                purchase_price: request.purchase_price.or(existing.purchase_price),
+                acquisition_source: request.acquisition_source.or(existing.acquisition_source),
+                provenance_type: request.provenance_type.or(existing.provenance_type),
+                care_instructions: request.care_instructions.or(existing.care_instructions),
+                last_cleaned_on: request.last_cleaned_on.or(existing.last_cleaned_on),
+                last_repaired_on: request.last_repaired_on.or(existing.last_repaired_on),
+                needs_repair: request.needs_repair.unwrap_or(existing.needs_repair),
+                condition_level: request.condition_level.or(existing.condition_level),
+                condition_issues: request
+                    .condition_issues
+                    .unwrap_or(existing.condition_issues),
+                fit_notes: request.fit_notes.or(existing.fit_notes),
+                alteration_notes: request.alteration_notes.or(existing.alteration_notes),
                 notes: request.notes.or(existing.notes),
             },
         )
@@ -1024,9 +1122,29 @@ impl ItemResponse {
             color_secondary: item.color_secondary,
             material: item.material,
             season: item.season,
+            usage_contexts: item.usage_contexts,
             formality: item.formality,
             status: item.status,
+            lifecycle_state: item.lifecycle_state,
             current_location_id: item.current_location_id,
+            remembered_last_used: item.remembered_last_used,
+            recorded_use_dates: item.recorded_use_dates,
+            last_used_on: item.last_used_on,
+            wear_count: item.wear_count,
+            production_date: item.production_date,
+            acquired_on: item.acquired_on,
+            purchase_price: item.purchase_price,
+            cost_per_wear: item.cost_per_wear,
+            acquisition_source: item.acquisition_source,
+            provenance_type: item.provenance_type,
+            care_instructions: item.care_instructions,
+            last_cleaned_on: item.last_cleaned_on,
+            last_repaired_on: item.last_repaired_on,
+            needs_repair: item.needs_repair,
+            condition_level: item.condition_level,
+            condition_issues: item.condition_issues,
+            fit_notes: item.fit_notes,
+            alteration_notes: item.alteration_notes,
             notes: item.notes,
             created_at: item.created_at,
             updated_at: item.updated_at,
@@ -1366,7 +1484,15 @@ mod tests {
                         json!({
                             "name": "Travel Blazer",
                             "category": "Outerwear",
-                            "brand": "Example"
+                            "brand": "Example",
+                            "usage_contexts": ["summer", "tennis"],
+                            "lifecycle_state": "active",
+                            "recorded_use_dates": ["2026-05-01", "2026-05-10"],
+                            "purchase_price": 200.0,
+                            "provenance_type": "bought-new",
+                            "condition_level": "good",
+                            "condition_issues": ["minor fading"],
+                            "needs_repair": false
                         })
                         .to_string(),
                     ))
@@ -1378,6 +1504,10 @@ mod tests {
         assert_eq!(create_response.status(), StatusCode::CREATED);
         let created_item = to_json(create_response.into_body()).await;
         let item_id = created_item["id"].as_str().unwrap().to_string();
+        assert_eq!(created_item["usage_contexts"][0], "summer");
+        assert_eq!(created_item["wear_count"], 2);
+        assert_eq!(created_item["cost_per_wear"], 100.0);
+        assert_eq!(created_item["condition_issues"][0], "minor fading");
 
         let list_response = app
             .clone()
@@ -1405,6 +1535,7 @@ mod tests {
         assert_eq!(get_response.status(), StatusCode::OK);
         let get_body = to_json(get_response.into_body()).await;
         assert_eq!(get_body["id"], item_id);
+        assert_eq!(get_body["lifecycle_state"], "active");
     }
 
     #[tokio::test]

@@ -83,6 +83,10 @@
                     <span>Season</span>
                     <input type="text" name="season" value="{{ item.season }}">
                 </label>
+                <label class="wide-field">
+                    <span>Usage contexts</span>
+                    <textarea name="usage_contexts" rows="2" placeholder="spring, summer, skiing, tennis">{{ item.usage_contexts }}</textarea>
+                </label>
                 <label>
                     <span>Formality</span>
                     <input type="text" name="formality" value="{{ item.formality }}">
@@ -90,6 +94,70 @@
                 <label>
                     <span>Status</span>
                     <input type="text" name="status" value="{{ item.status }}">
+                </label>
+                <label>
+                    <span>Lifecycle state</span>
+                    <input type="text" name="lifecycle_state" value="{{ item.lifecycle_state }}" placeholder="active, archive, for-sale">
+                </label>
+                <label>
+                    <span>Remembered last use</span>
+                    <input type="text" name="remembered_last_used" value="{{ item.remembered_last_used }}" placeholder="last winter, Rome trip">
+                </label>
+                <label class="wide-field">
+                    <span>Recorded use dates</span>
+                    <textarea name="recorded_use_dates" rows="2" placeholder="2026-05-01, 2026-05-10">{{ item.recorded_use_dates }}</textarea>
+                </label>
+                <label>
+                    <span>Production date</span>
+                    <input type="text" name="production_date" value="{{ item.production_date }}" placeholder="2024 or 2024-09-01">
+                </label>
+                <label>
+                    <span>Acquired on</span>
+                    <input type="date" name="acquired_on" value="{{ item.acquired_on }}">
+                </label>
+                <label>
+                    <span>Purchase price</span>
+                    <input type="number" step="0.01" min="0" name="purchase_price" value="{{ item.purchase_price }}">
+                </label>
+                <label>
+                    <span>Acquisition source</span>
+                    <input type="text" name="acquisition_source" value="{{ item.acquisition_source }}">
+                </label>
+                <label>
+                    <span>Provenance</span>
+                    <input type="text" name="provenance_type" value="{{ item.provenance_type }}" placeholder="bought-new, second-hand, gifted">
+                </label>
+                <label class="wide-field">
+                    <span>Care instructions</span>
+                    <textarea name="care_instructions" rows="2">{{ item.care_instructions }}</textarea>
+                </label>
+                <label>
+                    <span>Last cleaned</span>
+                    <input type="date" name="last_cleaned_on" value="{{ item.last_cleaned_on }}">
+                </label>
+                <label>
+                    <span>Last repaired</span>
+                    <input type="date" name="last_repaired_on" value="{{ item.last_repaired_on }}">
+                </label>
+                <label class="checkbox-field">
+                    <span>Needs repair</span>
+                    <input type="checkbox" name="needs_repair"{% if item.needs_repair %} checked{% endif %}>
+                </label>
+                <label>
+                    <span>Condition level</span>
+                    <input type="text" name="condition_level" value="{{ item.condition_level }}" placeholder="excellent, good, fair, poor">
+                </label>
+                <label class="wide-field">
+                    <span>Condition issues</span>
+                    <textarea name="condition_issues" rows="2" placeholder="fading, stain, loose seam">{{ item.condition_issues }}</textarea>
+                </label>
+                <label class="wide-field">
+                    <span>Fit notes</span>
+                    <textarea name="fit_notes" rows="2">{{ item.fit_notes }}</textarea>
+                </label>
+                <label class="wide-field">
+                    <span>Alteration notes</span>
+                    <textarea name="alteration_notes" rows="2">{{ item.alteration_notes }}</textarea>
                 </label>
                 <label class="wide-field">
                     <span>Notes</span>

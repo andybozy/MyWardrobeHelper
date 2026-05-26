@@ -1,0 +1,17 @@
+ALTER TABLE items ADD COLUMN usage_contexts_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE items ADD COLUMN lifecycle_state TEXT;
+ALTER TABLE items ADD COLUMN remembered_last_used TEXT;
+ALTER TABLE items ADD COLUMN recorded_use_dates_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE items ADD COLUMN production_date TEXT;
+ALTER TABLE items ADD COLUMN acquired_on TEXT;
+ALTER TABLE items ADD COLUMN purchase_price REAL;
+ALTER TABLE items ADD COLUMN acquisition_source TEXT;
+ALTER TABLE items ADD COLUMN provenance_type TEXT;
+ALTER TABLE items ADD COLUMN care_instructions TEXT;
+ALTER TABLE items ADD COLUMN last_cleaned_on TEXT;
+ALTER TABLE items ADD COLUMN last_repaired_on TEXT;
+ALTER TABLE items ADD COLUMN needs_repair INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE items ADD COLUMN condition_level TEXT;
+ALTER TABLE items ADD COLUMN condition_issues_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE items ADD COLUMN fit_notes TEXT;
+ALTER TABLE items ADD COLUMN alteration_notes TEXT;

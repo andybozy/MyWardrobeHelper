@@ -68,9 +68,32 @@ final class ItemsViewModel: ObservableObject {
                     colorSecondary: emptyToNil(requestBody.colorSecondary),
                     material: emptyToNil(requestBody.material),
                     season: emptyToNil(requestBody.season),
+                    usageContexts: requestBody.usageContexts
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty },
                     formality: emptyToNil(requestBody.formality),
                     status: emptyToNil(requestBody.status),
+                    lifecycleState: emptyToNil(requestBody.lifecycleState),
                     currentLocationID: nil,
+                    rememberedLastUsed: emptyToNil(requestBody.rememberedLastUsed),
+                    recordedUseDates: requestBody.recordedUseDates
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty },
+                    productionDate: emptyToNil(requestBody.productionDate),
+                    acquiredOn: emptyToNil(requestBody.acquiredOn),
+                    purchasePrice: requestBody.purchasePrice,
+                    acquisitionSource: emptyToNil(requestBody.acquisitionSource),
+                    provenanceType: emptyToNil(requestBody.provenanceType),
+                    careInstructions: emptyToNil(requestBody.careInstructions),
+                    lastCleanedOn: emptyToNil(requestBody.lastCleanedOn),
+                    lastRepairedOn: emptyToNil(requestBody.lastRepairedOn),
+                    needsRepair: requestBody.needsRepair,
+                    conditionLevel: emptyToNil(requestBody.conditionLevel),
+                    conditionIssues: requestBody.conditionIssues
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty },
+                    fitNotes: emptyToNil(requestBody.fitNotes),
+                    alterationNotes: emptyToNil(requestBody.alterationNotes),
                     notes: emptyToNil(requestBody.notes)
                 ),
                 baseURL: baseURL

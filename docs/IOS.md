@@ -19,6 +19,11 @@ The repository contains a native SwiftUI companion app at:
 - the app can open an item detail screen backed by `/api/v1/items/:id`
 - the app can create a basic item record through `/api/v1/items`
 
+`SEC-024` is now in place:
+
+- the app can create item records with richer lifecycle, acquisition, care, condition, fit, and usage-context metadata
+- the item detail screen shows the backend-derived wear metrics and the richer lifecycle metadata fields
+
 `SEC-013` is now in place:
 
 - the app can select images and videos from the photo library
@@ -58,11 +63,13 @@ The current app focuses on local-network connection setup:
 - browse the backend item list
 - open item detail screens
 - create a basic item record from iOS
+- create a richer item record with lifecycle, condition, care, acquisition, and usage-context metadata
 - select one photo during item creation and let the backend prefill fields
 - copy the reusable manual ChatGPT bootstrap prompt during item creation
 - paste a manual ChatGPT response and prefill the same create-item fields
 - upload one or more images/videos from the photo library to an item
 - show uploaded media entries after success
+- inspect richer lifecycle metadata and derived wear metrics on the item detail screen
 - resolve backend tags manually from iOS
 - expose a future scanner boundary without pretending NFC already works
 

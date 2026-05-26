@@ -125,8 +125,25 @@ struct ItemFormView {
     color_secondary: String,
     material: String,
     season: String,
+    usage_contexts: String,
     formality: String,
     status: String,
+    lifecycle_state: String,
+    remembered_last_used: String,
+    recorded_use_dates: String,
+    production_date: String,
+    acquired_on: String,
+    purchase_price: String,
+    acquisition_source: String,
+    provenance_type: String,
+    care_instructions: String,
+    last_cleaned_on: String,
+    last_repaired_on: String,
+    needs_repair: bool,
+    condition_level: String,
+    condition_issues: String,
+    fit_notes: String,
+    alteration_notes: String,
     notes: String,
 }
 
@@ -169,9 +186,26 @@ struct ItemFormData {
     color_secondary: Option<String>,
     material: Option<String>,
     season: Option<String>,
+    usage_contexts: Option<String>,
     formality: Option<String>,
     status: Option<String>,
+    lifecycle_state: Option<String>,
     current_location_id: Option<String>,
+    remembered_last_used: Option<String>,
+    recorded_use_dates: Option<String>,
+    production_date: Option<String>,
+    acquired_on: Option<String>,
+    purchase_price: Option<String>,
+    acquisition_source: Option<String>,
+    provenance_type: Option<String>,
+    care_instructions: Option<String>,
+    last_cleaned_on: Option<String>,
+    last_repaired_on: Option<String>,
+    needs_repair: Option<String>,
+    condition_level: Option<String>,
+    condition_issues: Option<String>,
+    fit_notes: Option<String>,
+    alteration_notes: Option<String>,
     notes: Option<String>,
 }
 
@@ -619,21 +653,7 @@ async fn item_create_handler(
     let item = state
         .context
         .service
-        .create_item(NewItem {
-            name: form.name,
-            category: form.category,
-            subcategory: form.subcategory,
-            brand: form.brand,
-            size: form.size,
-            color_primary: form.color_primary,
-            color_secondary: form.color_secondary,
-            material: form.material,
-            season: form.season,
-            formality: form.formality,
-            status: form.status,
-            current_location_id: form.current_location_id,
-            notes: form.notes,
-        })
+        .create_item(new_item_from_form(form, None).map_err(invalid_form_status)?)
         .await
         .map_err(internal_error_status)?;
 
@@ -760,21 +780,8 @@ async fn item_update_handler(
         .service
         .update_item(
             &id,
-            UpdateItemInput {
-                name: form.name,
-                category: form.category,
-                subcategory: form.subcategory,
-                brand: form.brand,
-                size: form.size,
-                color_primary: form.color_primary,
-                color_secondary: form.color_secondary,
-                material: form.material,
-                season: form.season,
-                formality: form.formality,
-                status: form.status,
-                current_location_id: existing.current_location_id,
-                notes: form.notes,
-            },
+            update_item_from_form(form, existing.current_location_id)
+                .map_err(invalid_form_status)?,
         )
         .await
         .map_err(internal_error_status)?;
@@ -1259,8 +1266,55 @@ fn item_fields(item: &Item) -> Vec<ItemField> {
         field("Secondary color", item.color_secondary.as_deref()),
         field("Material", item.material.as_deref()),
         field("Season", item.season.as_deref()),
+        ItemField {
+            label: "Usage contexts",
+            value: join_string_list(&item.usage_contexts),
+        },
         field("Formality", item.formality.as_deref()),
         field("Status", item.status.as_deref()),
+        field("Lifecycle state", item.lifecycle_state.as_deref()),
+        field("Remembered last use", item.remembered_last_used.as_deref()),
+        ItemField {
+            label: "Recorded use dates",
+            value: join_string_list(&item.recorded_use_dates),
+        },
+        field("Last used on", item.last_used_on.as_deref()),
+        ItemField {
+            label: "Wear count",
+            value: item.wear_count.to_string(),
+        },
+        ItemField {
+            label: "Purchase price",
+            value: item
+                .purchase_price
+                .map(|value| format!("{value:.2}"))
+                .unwrap_or_else(|| "Not set".to_string()),
+        },
+        ItemField {
+            label: "Cost per wear",
+            value: item
+                .cost_per_wear
+                .map(|value| format!("{value:.2}"))
+                .unwrap_or_else(|| "Not available".to_string()),
+        },
+        field("Production date", item.production_date.as_deref()),
+        field("Acquired on", item.acquired_on.as_deref()),
+        field("Acquisition source", item.acquisition_source.as_deref()),
+        field("Provenance", item.provenance_type.as_deref()),
+        field("Care instructions", item.care_instructions.as_deref()),
+        field("Last cleaned", item.last_cleaned_on.as_deref()),
+        field("Last repaired", item.last_repaired_on.as_deref()),
+        ItemField {
+            label: "Needs repair",
+            value: if item.needs_repair { "Yes" } else { "No" }.to_string(),
+        },
+        field("Condition level", item.condition_level.as_deref()),
+        ItemField {
+            label: "Condition issues",
+            value: join_string_list(&item.condition_issues),
+        },
+        field("Fit notes", item.fit_notes.as_deref()),
+        field("Alteration notes", item.alteration_notes.as_deref()),
         field("Notes", item.notes.as_deref()),
         ItemField {
             label: "Created",
@@ -1295,8 +1349,28 @@ fn item_form_view(item: &Item) -> ItemFormView {
         color_secondary: item.color_secondary.clone().unwrap_or_default(),
         material: item.material.clone().unwrap_or_default(),
         season: item.season.clone().unwrap_or_default(),
+        usage_contexts: item.usage_contexts.join(", "),
         formality: item.formality.clone().unwrap_or_default(),
         status: item.status.clone().unwrap_or_default(),
+        lifecycle_state: item.lifecycle_state.clone().unwrap_or_default(),
+        remembered_last_used: item.remembered_last_used.clone().unwrap_or_default(),
+        recorded_use_dates: item.recorded_use_dates.join(", "),
+        production_date: item.production_date.clone().unwrap_or_default(),
+        acquired_on: item.acquired_on.clone().unwrap_or_default(),
+        purchase_price: item
+            .purchase_price
+            .map(|value| format!("{value:.2}"))
+            .unwrap_or_default(),
+        acquisition_source: item.acquisition_source.clone().unwrap_or_default(),
+        provenance_type: item.provenance_type.clone().unwrap_or_default(),
+        care_instructions: item.care_instructions.clone().unwrap_or_default(),
+        last_cleaned_on: item.last_cleaned_on.clone().unwrap_or_default(),
+        last_repaired_on: item.last_repaired_on.clone().unwrap_or_default(),
+        needs_repair: item.needs_repair,
+        condition_level: item.condition_level.clone().unwrap_or_default(),
+        condition_issues: item.condition_issues.join(", "),
+        fit_notes: item.fit_notes.clone().unwrap_or_default(),
+        alteration_notes: item.alteration_notes.clone().unwrap_or_default(),
         notes: item.notes.clone().unwrap_or_default(),
     }
 }
@@ -1429,9 +1503,141 @@ fn empty_item_form() -> ItemFormView {
         color_secondary: String::new(),
         material: String::new(),
         season: String::new(),
+        usage_contexts: String::new(),
         formality: String::new(),
         status: String::new(),
+        lifecycle_state: String::new(),
+        remembered_last_used: String::new(),
+        recorded_use_dates: String::new(),
+        production_date: String::new(),
+        acquired_on: String::new(),
+        purchase_price: String::new(),
+        acquisition_source: String::new(),
+        provenance_type: String::new(),
+        care_instructions: String::new(),
+        last_cleaned_on: String::new(),
+        last_repaired_on: String::new(),
+        needs_repair: false,
+        condition_level: String::new(),
+        condition_issues: String::new(),
+        fit_notes: String::new(),
+        alteration_notes: String::new(),
         notes: String::new(),
+    }
+}
+
+fn new_item_from_form(
+    form: ItemFormData,
+    current_location_id: Option<String>,
+) -> AppResult<NewItem> {
+    Ok(NewItem {
+        name: form.name,
+        category: form.category,
+        subcategory: form.subcategory,
+        brand: form.brand,
+        size: form.size,
+        color_primary: form.color_primary,
+        color_secondary: form.color_secondary,
+        material: form.material,
+        season: form.season,
+        usage_contexts: split_form_list(form.usage_contexts),
+        formality: form.formality,
+        status: form.status,
+        lifecycle_state: form.lifecycle_state,
+        current_location_id: current_location_id.or(form.current_location_id),
+        remembered_last_used: form.remembered_last_used,
+        recorded_use_dates: split_form_list(form.recorded_use_dates),
+        production_date: form.production_date,
+        acquired_on: form.acquired_on,
+        purchase_price: parse_optional_price(form.purchase_price)?,
+        acquisition_source: form.acquisition_source,
+        provenance_type: form.provenance_type,
+        care_instructions: form.care_instructions,
+        last_cleaned_on: form.last_cleaned_on,
+        last_repaired_on: form.last_repaired_on,
+        needs_repair: form.needs_repair.is_some(),
+        condition_level: form.condition_level,
+        condition_issues: split_form_list(form.condition_issues),
+        fit_notes: form.fit_notes,
+        alteration_notes: form.alteration_notes,
+        notes: form.notes,
+    })
+}
+
+fn update_item_from_form(
+    form: ItemFormData,
+    current_location_id: Option<String>,
+) -> AppResult<UpdateItemInput> {
+    Ok(UpdateItemInput {
+        name: form.name,
+        category: form.category,
+        subcategory: form.subcategory,
+        brand: form.brand,
+        size: form.size,
+        color_primary: form.color_primary,
+        color_secondary: form.color_secondary,
+        material: form.material,
+        season: form.season,
+        usage_contexts: split_form_list(form.usage_contexts),
+        formality: form.formality,
+        status: form.status,
+        lifecycle_state: form.lifecycle_state,
+        current_location_id,
+        remembered_last_used: form.remembered_last_used,
+        recorded_use_dates: split_form_list(form.recorded_use_dates),
+        production_date: form.production_date,
+        acquired_on: form.acquired_on,
+        purchase_price: parse_optional_price(form.purchase_price)?,
+        acquisition_source: form.acquisition_source,
+        provenance_type: form.provenance_type,
+        care_instructions: form.care_instructions,
+        last_cleaned_on: form.last_cleaned_on,
+        last_repaired_on: form.last_repaired_on,
+        needs_repair: form.needs_repair.is_some(),
+        condition_level: form.condition_level,
+        condition_issues: split_form_list(form.condition_issues),
+        fit_notes: form.fit_notes,
+        alteration_notes: form.alteration_notes,
+        notes: form.notes,
+    })
+}
+
+fn split_form_list(value: Option<String>) -> Vec<String> {
+    value
+        .unwrap_or_default()
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn parse_optional_price(value: Option<String>) -> AppResult<Option<f64>> {
+    let Some(value) = value.map(|value| value.trim().to_string()) else {
+        return Ok(None);
+    };
+    if value.is_empty() {
+        return Ok(None);
+    }
+
+    value
+        .parse::<f64>()
+        .map(Some)
+        .map_err(|_| AppError::invalid_argument("purchase price must be a number"))
+}
+
+fn join_string_list(values: &[String]) -> String {
+    if values.is_empty() {
+        "Not set".to_string()
+    } else {
+        values.join(", ")
+    }
+}
+
+fn invalid_form_status(error: AppError) -> StatusCode {
+    match error {
+        AppError::InvalidArgument(_) => StatusCode::BAD_REQUEST,
+        _ => internal_error_status(error),
     }
 }
 
@@ -1498,6 +1704,41 @@ mod tests {
 
     use super::*;
 
+    fn blank_new_item(name: &str) -> NewItem {
+        NewItem {
+            name: name.to_string(),
+            category: None,
+            subcategory: None,
+            brand: None,
+            size: None,
+            color_primary: None,
+            color_secondary: None,
+            material: None,
+            season: None,
+            usage_contexts: Vec::new(),
+            formality: None,
+            status: None,
+            lifecycle_state: None,
+            current_location_id: None,
+            remembered_last_used: None,
+            recorded_use_dates: Vec::new(),
+            production_date: None,
+            acquired_on: None,
+            purchase_price: None,
+            acquisition_source: None,
+            provenance_type: None,
+            care_instructions: None,
+            last_cleaned_on: None,
+            last_repaired_on: None,
+            needs_repair: false,
+            condition_level: None,
+            condition_issues: Vec::new(),
+            fit_notes: None,
+            alteration_notes: None,
+            notes: None,
+        }
+    }
+
     #[tokio::test]
     async fn home_page_renders_dashboard() {
         let sandbox = WebSandbox::new();
@@ -1519,6 +1760,7 @@ mod tests {
                 status: Some("ready".to_string()),
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create sample item");
@@ -1561,6 +1803,7 @@ mod tests {
                 status: Some("ready".to_string()),
                 current_location_id: None,
                 notes: Some("Rome trip".to_string()),
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1580,6 +1823,7 @@ mod tests {
                 status: Some("storage".to_string()),
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1655,6 +1899,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create sample item");
@@ -1772,6 +2017,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1869,6 +2115,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create item");
@@ -1941,6 +2188,7 @@ mod tests {
                 status: None,
                 current_location_id: None,
                 notes: None,
+                ..blank_new_item("")
             })
             .await
             .expect("create sample item");

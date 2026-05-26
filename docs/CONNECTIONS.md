@@ -104,3 +104,17 @@ This design intentionally does not include:
 
 - `SEC-037 - Backend trusted-device pairing and persistent session primitives`
 - `SEC-038 - iOS trusted-device pairing and persistent session client`
+
+## Backend status after SEC-037
+
+The backend now has the documented primitives for:
+
+- short-lived pairing approval issuance
+- pairing completion with backend-issued device certificates
+- trusted device persistence
+- backend-tracked device sessions
+- session heartbeat refresh
+- explicit session close
+- duplicate-session replacement for the same trusted device
+
+The remaining follow-on work is the native iOS pairing and reconnect client in `SEC-038`.

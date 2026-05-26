@@ -1,17 +1,22 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rand::distr::{Alphanumeric, SampleString};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::domain::{
-    AnalyzeItemPhotoInput, EXTERNAL_ITEM_SUGGESTION_FORMAT, HealthSnapshot, Item, ItemFilter,
-    ItemMedia, ItemPhotoAnalysisSuggestion, Location, MoveItemInput, MoveItemResult, Movement,
-    NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip, NewTripItem, PhysicalTag,
-    ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, UpdateItemInput,
-    UpdatePhysicalTagInput, UpdateTripInput, UpdateTripItemInput,
+    AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, DeviceSessionLease,
+    EXTERNAL_ITEM_SUGGESTION_FORMAT, HealthSnapshot, Item, ItemFilter, ItemMedia,
+    ItemPhotoAnalysisSuggestion, Location, MoveItemInput, MoveItemResult, Movement, NewItem,
+    NewItemMediaInput, NewLocation, NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem,
+    OpenDeviceSessionInput, PairingApproval, PhysicalTag, RefreshDeviceSessionInput,
+    ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, TrustedDevice,
+    TrustedDeviceBundle, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
+    UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
-use crate::infra::{CodexItemAnalyzer, MediaStorage};
+use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
 use crate::repositories::SqliteWardrobeRepository;
 
 #[derive(Debug, Clone)]
@@ -19,6 +24,7 @@ pub struct WardrobeService {
     repository: SqliteWardrobeRepository,
     media_storage: MediaStorage,
     codex_item_analyzer: CodexItemAnalyzer,
+    trusted_device_authority: TrustedDeviceAuthority,
 }
 
 const EXTERNAL_ITEM_SUGGESTION_BOOTSTRAP_PROMPT: &str = r#"You are helping me catalog one wardrobe item in MyWardrobeHelper.
@@ -129,11 +135,13 @@ impl WardrobeService {
         repository: SqliteWardrobeRepository,
         media_storage: MediaStorage,
         codex_item_analyzer: CodexItemAnalyzer,
+        trusted_device_authority: TrustedDeviceAuthority,
     ) -> Self {
         Self {
             repository,
             media_storage,
             codex_item_analyzer,
+            trusted_device_authority,
         }
     }
 
@@ -599,6 +607,167 @@ impl WardrobeService {
         self.repository.resolve_physical_tag(&normalized).await
     }
 
+    pub async fn create_pairing_approval(
+        &self,
+        input: NewPairingApproval,
+    ) -> AppResult<PairingApproval> {
+        let pairing_code = {
+            let mut rng = rand::rng();
+            Alphanumeric.sample_string(&mut rng, 6).to_uppercase()
+        };
+        self.repository
+            .create_pairing_approval(
+                &generate_id("pairing"),
+                &pairing_code,
+                input.requested_device_name.as_deref(),
+            )
+            .await
+    }
+
+    pub async fn list_pairing_approvals(&self) -> AppResult<Vec<PairingApproval>> {
+        self.repository.list_pairing_approvals().await
+    }
+
+    pub async fn complete_pairing(
+        &self,
+        input: CompletePairingInput,
+    ) -> AppResult<TrustedDeviceBundle> {
+        let pairing_code = require_name("pairing code", input.pairing_code)?.to_uppercase();
+        let display_name = require_name("device display name", input.display_name)?;
+
+        let approval = self
+            .repository
+            .get_pairing_approval_by_code(&pairing_code)
+            .await?
+            .ok_or_else(|| AppError::invalid_argument("pairing approval does not exist or has expired"))?;
+
+        let issued = self
+            .trusted_device_authority
+            .issue_device_certificate(&display_name)?;
+        let device = self
+            .repository
+            .create_trusted_device(
+                &generate_id("device"),
+                &display_name,
+                &issued.certificate_pem,
+                &issued.certificate_fingerprint_sha256,
+            )
+            .await?;
+        self.repository
+            .consume_pairing_approval(&approval.id)
+            .await?;
+
+        Ok(TrustedDeviceBundle {
+            device,
+            certificate_pem: issued.certificate_pem,
+            private_key_pem: issued.private_key_pem,
+            ca_certificate_pem: issued.ca_certificate_pem,
+        })
+    }
+
+    pub async fn list_trusted_devices(&self) -> AppResult<Vec<TrustedDevice>> {
+        self.repository.list_trusted_devices().await
+    }
+
+    pub async fn get_trusted_device(&self, device_id: &str) -> AppResult<Option<TrustedDevice>> {
+        let device_id = require_identifier("device id", device_id)?;
+        self.repository.get_trusted_device(device_id).await
+    }
+
+    pub async fn open_device_session(
+        &self,
+        input: OpenDeviceSessionInput,
+    ) -> AppResult<DeviceSessionLease> {
+        let device_id = require_identifier("device id", &input.device_id)?.to_string();
+        let certificate_pem = if input.certificate_pem.trim().is_empty() {
+            return Err(AppError::invalid_argument("certificate pem cannot be empty"));
+        } else {
+            input.certificate_pem
+        };
+        let transport_kind = require_name("transport kind", input.transport_kind)?;
+        let transport_address = normalize_optional(input.transport_address);
+
+        let device = self
+            .repository
+            .get_trusted_device(&device_id)
+            .await?
+            .ok_or_else(|| AppError::invalid_argument("trusted device does not exist"))?;
+
+        if device.status != "active" {
+            return Err(AppError::invalid_argument("trusted device is not active"));
+        }
+
+        let fingerprint = certificate_fingerprint_sha256(&certificate_pem);
+        if fingerprint != device.certificate_fingerprint_sha256 {
+            return Err(AppError::invalid_argument(
+                "certificate fingerprint does not match the trusted device",
+            ));
+        }
+
+        self.repository.expire_stale_sessions().await?;
+        self.repository
+            .close_active_sessions_for_device(&device_id, "superseded-by-new-session")
+            .await?;
+
+        let session_token = generate_session_token();
+        let session = self
+            .repository
+            .create_device_session(
+                &generate_id("session"),
+                &device_id,
+                &sha256_hex(&session_token),
+                &transport_kind,
+                transport_address.as_deref(),
+            )
+            .await?;
+        self.repository
+            .touch_trusted_device_last_seen(&device_id)
+            .await?;
+
+        Ok(DeviceSessionLease {
+            session,
+            session_token,
+        })
+    }
+
+    pub async fn list_device_sessions(&self) -> AppResult<Vec<DeviceSession>> {
+        self.repository.expire_stale_sessions().await?;
+        self.repository.list_device_sessions().await
+    }
+
+    pub async fn refresh_device_session(
+        &self,
+        session_id: &str,
+        input: RefreshDeviceSessionInput,
+    ) -> AppResult<DeviceSession> {
+        let session_id = require_identifier("session id", session_id)?;
+        let session_token = require_name("session token", input.session_token)?;
+
+        self.repository.expire_stale_sessions().await?;
+        let existing = self
+            .repository
+            .get_active_device_session_by_token(session_id, &sha256_hex(&session_token))
+            .await?
+            .ok_or_else(|| AppError::invalid_argument("device session does not exist"))?;
+
+        let session = self
+            .repository
+            .heartbeat_device_session(&existing.id)
+            .await?;
+        self.repository
+            .touch_trusted_device_last_seen(&existing.device_id)
+            .await?;
+        Ok(session)
+    }
+
+    pub async fn close_device_session(&self, session_id: &str, reason: &str) -> AppResult<()> {
+        let session_id = require_identifier("session id", session_id)?;
+        let reason = require_name("session close reason", reason.to_string())?;
+        self.repository
+            .close_device_session(session_id, &reason)
+            .await
+    }
+
     pub async fn create_trip(&self, input: NewTrip) -> AppResult<Trip> {
         let normalized = NewTrip {
             name: require_name("trip name", input.name)?,
@@ -1026,6 +1195,21 @@ fn generate_id(prefix: &str) -> String {
     format!("{prefix}-{millis}-{counter}")
 }
 
+fn generate_session_token() -> String {
+    let mut rng = rand::rng();
+    Alphanumeric.sample_string(&mut rng, 48)
+}
+
+fn sha256_hex(value: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(value.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn certificate_fingerprint_sha256(certificate_pem: &str) -> String {
+    sha256_hex(certificate_pem)
+}
+
 #[cfg(test)]
 mod tests {
     use std::env;
@@ -1042,7 +1226,7 @@ mod tests {
         NewPhysicalTag, NewTrip, NewTripItem, ResolvePhysicalTagInput, UpdateItemInput,
         UpdateTripInput, UpdateTripItemInput,
     };
-    use crate::infra::{CodexItemAnalyzer, MediaStorage};
+    use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
     use crate::repositories::SqliteWardrobeRepository;
 
     use super::*;
@@ -1763,6 +1947,107 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pairing_and_device_session_lifecycle() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+
+        let approval = service
+            .create_pairing_approval(NewPairingApproval {
+                requested_device_name: Some("iPhone".to_string()),
+            })
+            .await
+            .expect("create pairing approval");
+
+        assert_eq!(
+            service
+                .list_pairing_approvals()
+                .await
+                .expect("list approvals")
+                .len(),
+            1
+        );
+        assert_eq!(approval.status, "pending");
+
+        let bundle = service
+            .complete_pairing(CompletePairingInput {
+                pairing_code: approval.pairing_code.clone(),
+                display_name: "Andrea iPhone".to_string(),
+            })
+            .await
+            .expect("complete pairing");
+
+        assert_eq!(bundle.device.status, "active");
+        assert!(bundle.certificate_pem.contains("BEGIN CERTIFICATE"));
+        assert!(bundle.private_key_pem.contains("BEGIN PRIVATE KEY"));
+        assert_eq!(
+            service
+                .list_trusted_devices()
+                .await
+                .expect("list devices")
+                .len(),
+            1
+        );
+
+        let first_session = service
+            .open_device_session(OpenDeviceSessionInput {
+                device_id: bundle.device.id.clone(),
+                certificate_pem: bundle.certificate_pem.clone(),
+                transport_kind: "tcp".to_string(),
+                transport_address: Some("127.0.0.1:9000".to_string()),
+            })
+            .await
+            .expect("open first session");
+        assert_eq!(first_session.session.status, "active");
+
+        let second_session = service
+            .open_device_session(OpenDeviceSessionInput {
+                device_id: bundle.device.id.clone(),
+                certificate_pem: bundle.certificate_pem.clone(),
+                transport_kind: "tcp".to_string(),
+                transport_address: Some("127.0.0.1:9001".to_string()),
+            })
+            .await
+            .expect("open second session");
+        assert_eq!(second_session.session.status, "active");
+
+        let sessions = service.list_device_sessions().await.expect("list sessions");
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(
+            sessions
+                .iter()
+                .filter(|session| session.status == "active")
+                .count(),
+            1
+        );
+
+        let refreshed = service
+            .refresh_device_session(
+                &second_session.session.id,
+                RefreshDeviceSessionInput {
+                    session_token: second_session.session_token.clone(),
+                },
+            )
+            .await
+            .expect("refresh session");
+        assert_eq!(refreshed.id, second_session.session.id);
+
+        service
+            .close_device_session(&second_session.session.id, "manual-close")
+            .await
+            .expect("close session");
+        assert_eq!(
+            service
+                .list_device_sessions()
+                .await
+                .expect("list sessions after close")
+                .iter()
+                .filter(|session| session.status == "active")
+                .count(),
+            0
+        );
+    }
+
+    #[tokio::test]
     async fn item_filters_cover_required_fields_and_query() {
         let sandbox = ServiceSandbox::new();
         let service = sandbox.service().await;
@@ -2136,6 +2421,7 @@ mod tests {
                 repository,
                 MediaStorage::new(layout.root.clone()),
                 CodexItemAnalyzer::with_command(layout.root.join("codex"), script_path),
+                TrustedDeviceAuthority::new(&layout.root),
             )
         }
     }

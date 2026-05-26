@@ -1055,6 +1055,230 @@
           }
         }
       }
+    },
+    "/pairing-approvals": {
+      "get": {
+        "summary": "List pairing approvals",
+        "operationId": "listPairingApprovals",
+        "responses": {
+          "200": {
+            "description": "Current pairing approvals",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PairingApprovalsListResponse" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a pairing approval",
+        "operationId": "createPairingApproval",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreatePairingApprovalRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created pairing approval",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PairingApproval" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pairing/complete": {
+      "post": {
+        "summary": "Complete trusted-device pairing",
+        "operationId": "completePairing",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CompletePairingRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Trusted device bundle",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TrustedDeviceBundleResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or expired pairing approval",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trusted-devices": {
+      "get": {
+        "summary": "List trusted devices",
+        "operationId": "listTrustedDevices",
+        "responses": {
+          "200": {
+            "description": "Trusted device records",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TrustedDevicesListResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/trusted-devices/{id}": {
+      "get": {
+        "summary": "Get one trusted device",
+        "operationId": "getTrustedDevice",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trusted device found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TrustedDevice" }
+              }
+            }
+          },
+          "404": {
+            "description": "Trusted device not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/device-sessions": {
+      "get": {
+        "summary": "List device sessions",
+        "operationId": "listDeviceSessions",
+        "responses": {
+          "200": {
+            "description": "Device session records",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeviceSessionsListResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/device-sessions/open": {
+      "post": {
+        "summary": "Open a trusted-device session",
+        "operationId": "openDeviceSession",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/OpenDeviceSessionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Opened device session lease",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeviceSessionLeaseResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid trusted-device session request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/device-sessions/{id}/heartbeat": {
+      "post": {
+        "summary": "Refresh a trusted-device session heartbeat",
+        "operationId": "refreshDeviceSession",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RefreshDeviceSessionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Refreshed device session",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeviceSession" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid session or token",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/device-sessions/{id}/close": {
+      "post": {
+        "summary": "Close a trusted-device session",
+        "operationId": "closeDeviceSession",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CloseDeviceSessionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Device session closed" },
+          "400": {
+            "description": "Invalid close request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1177,6 +1401,36 @@
           "tags": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/PhysicalTag" }
+          }
+        }
+      },
+      "PairingApprovalsListResponse": {
+        "type": "object",
+        "required": ["approvals"],
+        "properties": {
+          "approvals": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/PairingApproval" }
+          }
+        }
+      },
+      "TrustedDevicesListResponse": {
+        "type": "object",
+        "required": ["devices"],
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/TrustedDevice" }
+          }
+        }
+      },
+      "DeviceSessionsListResponse": {
+        "type": "object",
+        "required": ["sessions"],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/DeviceSession" }
           }
         }
       },
@@ -1326,6 +1580,44 @@
           "bound_entity_type": { "type": "string" },
           "bound_entity_id": { "type": "string" },
           "notes": { "type": ["string", "null"] }
+        }
+      },
+      "CreatePairingApprovalRequest": {
+        "type": "object",
+        "properties": {
+          "requested_device_name": { "type": ["string", "null"] }
+        }
+      },
+      "CompletePairingRequest": {
+        "type": "object",
+        "required": ["pairing_code", "display_name"],
+        "properties": {
+          "pairing_code": { "type": "string" },
+          "display_name": { "type": "string" }
+        }
+      },
+      "OpenDeviceSessionRequest": {
+        "type": "object",
+        "required": ["device_id", "certificate_pem", "transport_kind"],
+        "properties": {
+          "device_id": { "type": "string" },
+          "certificate_pem": { "type": "string" },
+          "transport_kind": { "type": "string" },
+          "transport_address": { "type": ["string", "null"] }
+        }
+      },
+      "RefreshDeviceSessionRequest": {
+        "type": "object",
+        "required": ["session_token"],
+        "properties": {
+          "session_token": { "type": "string" }
+        }
+      },
+      "CloseDeviceSessionRequest": {
+        "type": "object",
+        "required": ["reason"],
+        "properties": {
+          "reason": { "type": "string" }
         }
       },
       "PatchPhysicalTagRequest": {
@@ -1522,6 +1814,88 @@
           "notes": { "type": ["string", "null"] },
           "created_at": { "type": "string" },
           "updated_at": { "type": "string" }
+        }
+      },
+      "PairingApproval": {
+        "type": "object",
+        "required": ["id", "pairing_code", "status", "expires_at", "created_at"],
+        "properties": {
+          "id": { "type": "string" },
+          "pairing_code": { "type": "string" },
+          "requested_device_name": { "type": ["string", "null"] },
+          "status": { "type": "string" },
+          "expires_at": { "type": "string" },
+          "consumed_at": { "type": ["string", "null"] },
+          "created_at": { "type": "string" }
+        }
+      },
+      "TrustedDevice": {
+        "type": "object",
+        "required": [
+          "id",
+          "display_name",
+          "certificate_pem",
+          "certificate_fingerprint_sha256",
+          "status",
+          "paired_at"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "display_name": { "type": "string" },
+          "certificate_pem": { "type": "string" },
+          "certificate_fingerprint_sha256": { "type": "string" },
+          "status": { "type": "string" },
+          "paired_at": { "type": "string" },
+          "last_seen_at": { "type": ["string", "null"] },
+          "revoked_at": { "type": ["string", "null"] },
+          "notes": { "type": ["string", "null"] }
+        }
+      },
+      "TrustedDeviceBundleResponse": {
+        "type": "object",
+        "required": [
+          "device",
+          "certificate_pem",
+          "private_key_pem",
+          "ca_certificate_pem"
+        ],
+        "properties": {
+          "device": { "$ref": "#/components/schemas/TrustedDevice" },
+          "certificate_pem": { "type": "string" },
+          "private_key_pem": { "type": "string" },
+          "ca_certificate_pem": { "type": "string" }
+        }
+      },
+      "DeviceSession": {
+        "type": "object",
+        "required": [
+          "id",
+          "device_id",
+          "status",
+          "transport_kind",
+          "started_at",
+          "last_heartbeat_at",
+          "expires_at"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "device_id": { "type": "string" },
+          "status": { "type": "string" },
+          "transport_kind": { "type": "string" },
+          "transport_address": { "type": ["string", "null"] },
+          "started_at": { "type": "string" },
+          "last_heartbeat_at": { "type": "string" },
+          "expires_at": { "type": "string" },
+          "ended_at": { "type": ["string", "null"] },
+          "end_reason": { "type": ["string", "null"] }
+        }
+      },
+      "DeviceSessionLeaseResponse": {
+        "type": "object",
+        "required": ["session", "session_token"],
+        "properties": {
+          "session": { "$ref": "#/components/schemas/DeviceSession" },
+          "session_token": { "type": "string" }
         }
       },
       "ResolvedPhysicalTagResponse": {

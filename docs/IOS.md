@@ -8,6 +8,8 @@ The repository contains a native SwiftUI companion app at:
 
 The current iOS app still uses ordinary local-network HTTP for backend requests. The planned stronger trusted-device pairing and persistent-session model is documented in [CONNECTIONS.md](CONNECTIONS.md).
 
+The backend pairing and persistent-session primitives now exist, but the native iOS client pairing/reconnect flow is still the next dedicated section.
+
 `SEC-011` is now in place:
 
 - a native SwiftUI project exists

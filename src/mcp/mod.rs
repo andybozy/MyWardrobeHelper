@@ -1542,7 +1542,7 @@ mod tests {
     use crate::app::{AppContext, AppLayout, init_app, open_context};
     use crate::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
     use crate::domain::{NewItem, NewLocation, NewTrip};
-    use crate::infra::{CodexItemAnalyzer, MediaStorage};
+    use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
     use crate::repositories::SqliteWardrobeRepository;
     use crate::services::WardrobeService;
 
@@ -2026,6 +2026,7 @@ mod tests {
                 repository,
                 MediaStorage::new(layout.root.clone()),
                 CodexItemAnalyzer::with_command(layout.root.join("codex"), script_path),
+                TrustedDeviceAuthority::new(&layout.root),
             );
 
             AppContext {

@@ -8,10 +8,13 @@ use serde_json::{Value, json};
 
 use crate::app::AppContext;
 use crate::domain::{
-    AnalyzeItemPhotoInput, Item, ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location,
-    MoveItemInput, Movement, NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip,
-    NewTripItem, PhysicalTag, ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem,
-    UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput, UpdateTripItemInput,
+    AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, DeviceSessionLease, Item,
+    ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location, MoveItemInput, Movement, NewItem,
+    NewItemMediaInput, NewLocation, NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem,
+    OpenDeviceSessionInput, PairingApproval, PhysicalTag, RefreshDeviceSessionInput,
+    ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, TrustedDevice,
+    TrustedDeviceBundle, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
+    UpdateTripItemInput,
 };
 use crate::error::AppError;
 
@@ -60,6 +63,21 @@ struct PhysicalTagsListResponse {
 }
 
 #[derive(Debug, Serialize)]
+struct PairingApprovalsListResponse {
+    approvals: Vec<PairingApprovalResponse>,
+}
+
+#[derive(Debug, Serialize)]
+struct TrustedDevicesListResponse {
+    devices: Vec<TrustedDeviceResponse>,
+}
+
+#[derive(Debug, Serialize)]
+struct DeviceSessionsListResponse {
+    sessions: Vec<DeviceSessionResponse>,
+}
+
+#[derive(Debug, Serialize)]
 struct ItemMediaListResponse {
     media: Vec<ItemMediaResponse>,
 }
@@ -84,6 +102,58 @@ struct TripItemsListResponse {
 struct ResolvedPhysicalTagResponse {
     tag: PhysicalTagResponse,
     entity_name: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct PairingApprovalResponse {
+    id: String,
+    pairing_code: String,
+    requested_device_name: Option<String>,
+    status: String,
+    expires_at: String,
+    consumed_at: Option<String>,
+    created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+struct TrustedDeviceResponse {
+    id: String,
+    display_name: String,
+    certificate_pem: String,
+    certificate_fingerprint_sha256: String,
+    status: String,
+    paired_at: String,
+    last_seen_at: Option<String>,
+    revoked_at: Option<String>,
+    notes: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct TrustedDeviceBundleResponse {
+    device: TrustedDeviceResponse,
+    certificate_pem: String,
+    private_key_pem: String,
+    ca_certificate_pem: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DeviceSessionResponse {
+    id: String,
+    device_id: String,
+    status: String,
+    transport_kind: String,
+    transport_address: Option<String>,
+    started_at: String,
+    last_heartbeat_at: String,
+    expires_at: String,
+    ended_at: Option<String>,
+    end_reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct DeviceSessionLeaseResponse {
+    session: DeviceSessionResponse,
+    session_token: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -373,6 +443,35 @@ struct ResolvePhysicalTagRequest {
     external_identifier: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct CreatePairingApprovalRequest {
+    requested_device_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompletePairingRequest {
+    pairing_code: String,
+    display_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenDeviceSessionRequest {
+    device_id: String,
+    certificate_pem: String,
+    transport_kind: String,
+    transport_address: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RefreshDeviceSessionRequest {
+    session_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CloseDeviceSessionRequest {
+    reason: String,
+}
+
 #[derive(Debug, Serialize)]
 struct ErrorEnvelope {
     error: ErrorBody,
@@ -437,6 +536,23 @@ pub fn router(context: AppContext) -> Router {
         )
         .route("/tags", get(list_tags_handler).post(create_tag_handler))
         .route("/tags/resolve", post(resolve_tag_handler))
+        .route(
+            "/pairing-approvals",
+            get(list_pairing_approvals_handler).post(create_pairing_approval_handler),
+        )
+        .route("/pairing/complete", post(complete_pairing_handler))
+        .route("/trusted-devices", get(list_trusted_devices_handler))
+        .route("/trusted-devices/{id}", get(get_trusted_device_handler))
+        .route("/device-sessions", get(list_device_sessions_handler))
+        .route("/device-sessions/open", post(open_device_session_handler))
+        .route(
+            "/device-sessions/{id}/heartbeat",
+            post(refresh_device_session_handler),
+        )
+        .route(
+            "/device-sessions/{id}/close",
+            post(close_device_session_handler),
+        )
         .route(
             "/tags/{id}",
             get(get_tag_handler)
@@ -1181,6 +1297,177 @@ async fn resolve_tag_handler(
     Ok(Json(ResolvedPhysicalTagResponse::from(resolved)))
 }
 
+async fn list_pairing_approvals_handler(
+    State(state): State<ApiState>,
+) -> Result<Json<PairingApprovalsListResponse>, ApiError> {
+    let approvals = state
+        .context
+        .service
+        .list_pairing_approvals()
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(PairingApprovalsListResponse {
+        approvals: approvals
+            .into_iter()
+            .map(PairingApprovalResponse::from)
+            .collect(),
+    }))
+}
+
+async fn create_pairing_approval_handler(
+    State(state): State<ApiState>,
+    Json(request): Json<CreatePairingApprovalRequest>,
+) -> Result<(StatusCode, Json<PairingApprovalResponse>), ApiError> {
+    let approval = state
+        .context
+        .service
+        .create_pairing_approval(NewPairingApproval {
+            requested_device_name: request.requested_device_name,
+        })
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(PairingApprovalResponse::from(approval)),
+    ))
+}
+
+async fn complete_pairing_handler(
+    State(state): State<ApiState>,
+    Json(request): Json<CompletePairingRequest>,
+) -> Result<(StatusCode, Json<TrustedDeviceBundleResponse>), ApiError> {
+    let bundle = state
+        .context
+        .service
+        .complete_pairing(CompletePairingInput {
+            pairing_code: request.pairing_code,
+            display_name: request.display_name,
+        })
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(TrustedDeviceBundleResponse::from(bundle)),
+    ))
+}
+
+async fn list_trusted_devices_handler(
+    State(state): State<ApiState>,
+) -> Result<Json<TrustedDevicesListResponse>, ApiError> {
+    let devices = state
+        .context
+        .service
+        .list_trusted_devices()
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(TrustedDevicesListResponse {
+        devices: devices
+            .into_iter()
+            .map(TrustedDeviceResponse::from)
+            .collect(),
+    }))
+}
+
+async fn get_trusted_device_handler(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+) -> Result<Json<TrustedDeviceResponse>, ApiError> {
+    let device = state
+        .context
+        .service
+        .get_trusted_device(&id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "TRUSTED_DEVICE_NOT_FOUND",
+                "Trusted device not found",
+                Some(json!({ "device_id": id })),
+            )
+        })?;
+
+    Ok(Json(TrustedDeviceResponse::from(device)))
+}
+
+async fn list_device_sessions_handler(
+    State(state): State<ApiState>,
+) -> Result<Json<DeviceSessionsListResponse>, ApiError> {
+    let sessions = state
+        .context
+        .service
+        .list_device_sessions()
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(DeviceSessionsListResponse {
+        sessions: sessions
+            .into_iter()
+            .map(DeviceSessionResponse::from)
+            .collect(),
+    }))
+}
+
+async fn open_device_session_handler(
+    State(state): State<ApiState>,
+    Json(request): Json<OpenDeviceSessionRequest>,
+) -> Result<(StatusCode, Json<DeviceSessionLeaseResponse>), ApiError> {
+    let lease = state
+        .context
+        .service
+        .open_device_session(OpenDeviceSessionInput {
+            device_id: request.device_id,
+            certificate_pem: request.certificate_pem,
+            transport_kind: request.transport_kind,
+            transport_address: request.transport_address,
+        })
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(DeviceSessionLeaseResponse::from(lease)),
+    ))
+}
+
+async fn refresh_device_session_handler(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    Json(request): Json<RefreshDeviceSessionRequest>,
+) -> Result<Json<DeviceSessionResponse>, ApiError> {
+    let session = state
+        .context
+        .service
+        .refresh_device_session(
+            &id,
+            RefreshDeviceSessionInput {
+                session_token: request.session_token,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(DeviceSessionResponse::from(session)))
+}
+
+async fn close_device_session_handler(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    Json(request): Json<CloseDeviceSessionRequest>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .context
+        .service
+        .close_device_session(&id, &request.reason)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
 impl ItemResponse {
     fn from_domain(item: Item) -> Self {
         Self {
@@ -1316,6 +1603,73 @@ impl From<ResolvedPhysicalTag> for ResolvedPhysicalTagResponse {
         Self {
             tag: PhysicalTagResponse::from(value.tag),
             entity_name: value.entity_name,
+        }
+    }
+}
+
+impl From<PairingApproval> for PairingApprovalResponse {
+    fn from(value: PairingApproval) -> Self {
+        Self {
+            id: value.id,
+            pairing_code: value.pairing_code,
+            requested_device_name: value.requested_device_name,
+            status: value.status,
+            expires_at: value.expires_at,
+            consumed_at: value.consumed_at,
+            created_at: value.created_at,
+        }
+    }
+}
+
+impl From<TrustedDevice> for TrustedDeviceResponse {
+    fn from(value: TrustedDevice) -> Self {
+        Self {
+            id: value.id,
+            display_name: value.display_name,
+            certificate_pem: value.certificate_pem,
+            certificate_fingerprint_sha256: value.certificate_fingerprint_sha256,
+            status: value.status,
+            paired_at: value.paired_at,
+            last_seen_at: value.last_seen_at,
+            revoked_at: value.revoked_at,
+            notes: value.notes,
+        }
+    }
+}
+
+impl From<TrustedDeviceBundle> for TrustedDeviceBundleResponse {
+    fn from(value: TrustedDeviceBundle) -> Self {
+        Self {
+            device: TrustedDeviceResponse::from(value.device),
+            certificate_pem: value.certificate_pem,
+            private_key_pem: value.private_key_pem,
+            ca_certificate_pem: value.ca_certificate_pem,
+        }
+    }
+}
+
+impl From<DeviceSession> for DeviceSessionResponse {
+    fn from(value: DeviceSession) -> Self {
+        Self {
+            id: value.id,
+            device_id: value.device_id,
+            status: value.status,
+            transport_kind: value.transport_kind,
+            transport_address: value.transport_address,
+            started_at: value.started_at,
+            last_heartbeat_at: value.last_heartbeat_at,
+            expires_at: value.expires_at,
+            ended_at: value.ended_at,
+            end_reason: value.end_reason,
+        }
+    }
+}
+
+impl From<DeviceSessionLease> for DeviceSessionLeaseResponse {
+    fn from(value: DeviceSessionLease) -> Self {
+        Self {
+            session: DeviceSessionResponse::from(value.session),
+            session_token: value.session_token,
         }
     }
 }
@@ -1485,7 +1839,7 @@ mod tests {
 
     use crate::app::{AppContext, AppLayout, init_app, open_context};
     use crate::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
-    use crate::infra::{CodexItemAnalyzer, MediaStorage};
+    use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
     use crate::repositories::SqliteWardrobeRepository;
     use crate::services::WardrobeService;
 
@@ -2393,6 +2747,120 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pairing_and_device_session_routes_work() {
+        let sandbox = ApiSandbox::new();
+        let app = router(sandbox.context().await);
+
+        let created_approval = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/pairing-approvals")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "requested_device_name": "iPhone" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("create pairing approval response");
+        assert_eq!(created_approval.status(), StatusCode::CREATED);
+        let approval_body = to_json(created_approval.into_body()).await;
+        let pairing_code = approval_body["pairing_code"].as_str().unwrap().to_string();
+
+        let completed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/pairing/complete")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "pairing_code": pairing_code,
+                            "display_name": "Andrea iPhone"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("complete pairing response");
+        assert_eq!(completed.status(), StatusCode::CREATED);
+        let bundle_body = to_json(completed.into_body()).await;
+        let device_id = bundle_body["device"]["id"].as_str().unwrap().to_string();
+        let certificate_pem = bundle_body["certificate_pem"].as_str().unwrap().to_string();
+
+        let listed_devices = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/trusted-devices")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("list trusted devices response");
+        assert_eq!(listed_devices.status(), StatusCode::OK);
+
+        let opened_session = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/device-sessions/open")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "device_id": device_id,
+                            "certificate_pem": certificate_pem,
+                            "transport_kind": "tcp",
+                            "transport_address": "127.0.0.1:9000"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("open device session response");
+        assert_eq!(opened_session.status(), StatusCode::CREATED);
+        let session_body = to_json(opened_session.into_body()).await;
+        let session_id = session_body["session"]["id"].as_str().unwrap().to_string();
+        let session_token = session_body["session_token"].as_str().unwrap().to_string();
+
+        let refreshed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/device-sessions/{session_id}/heartbeat"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "session_token": session_token }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("heartbeat response");
+        assert_eq!(refreshed.status(), StatusCode::OK);
+
+        let closed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/device-sessions/{session_id}/close"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "reason": "manual-close" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .expect("close session response");
+        assert_eq!(closed.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
     async fn missing_item_uses_structured_error_shape() {
         let sandbox = ApiSandbox::new();
         let app = router(sandbox.context().await);
@@ -2468,6 +2936,7 @@ mod tests {
                 repository,
                 MediaStorage::new(layout.root.clone()),
                 CodexItemAnalyzer::with_command(layout.root.join("codex"), script_path),
+                TrustedDeviceAuthority::new(&layout.root),
             );
 
             AppContext {

@@ -5,10 +5,10 @@ use sqlx::{Connection, Row, SqliteConnection};
 
 use crate::db;
 use crate::domain::{
-    HealthSnapshot, Item, ItemFilter, ItemMedia, Location, MoveItemInput, MoveItemResult, Movement,
-    NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip, NewTripItem, PhysicalTag,
-    ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, UpdateItemInput, UpdateTripInput,
-    UpdateTripItemInput,
+    DeviceSession, HealthSnapshot, Item, ItemFilter, ItemMedia, Location, MoveItemInput,
+    MoveItemResult, Movement, NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip,
+    NewTripItem, PairingApproval, PhysicalTag, ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip,
+    TripItem, TrustedDevice, UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
 
@@ -744,6 +744,344 @@ impl SqliteWardrobeRepository {
         Ok(Some(ResolvedPhysicalTag { tag, entity_name }))
     }
 
+    pub async fn create_pairing_approval(
+        &self,
+        approval_id: &str,
+        pairing_code: &str,
+        requested_device_name: Option<&str>,
+    ) -> AppResult<PairingApproval> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "INSERT INTO pairing_approvals (
+                id, pairing_code, requested_device_name, status, expires_at
+             ) VALUES (?, ?, ?, 'pending', datetime('now', '+10 minutes'))",
+        )
+        .bind(approval_id)
+        .bind(pairing_code)
+        .bind(requested_device_name)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("insert pairing approval", error))?;
+
+        self.get_pairing_approval(approval_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::database(
+                    "load pairing approval after insert",
+                    sqlx::Error::RowNotFound,
+                )
+            })
+    }
+
+    pub async fn get_pairing_approval(
+        &self,
+        approval_id: &str,
+    ) -> AppResult<Option<PairingApproval>> {
+        let mut connection = self.connect().await?;
+        let row = sqlx::query(
+            "SELECT id, pairing_code, requested_device_name, status, expires_at, consumed_at, created_at
+             FROM pairing_approvals
+             WHERE id = ?",
+        )
+        .bind(approval_id)
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| AppError::database("get pairing approval", error))?;
+
+        row.map(map_pairing_approval_row).transpose()
+    }
+
+    pub async fn list_pairing_approvals(&self) -> AppResult<Vec<PairingApproval>> {
+        let mut connection = self.connect().await?;
+        let rows = sqlx::query(
+            "SELECT id, pairing_code, requested_device_name, status, expires_at, consumed_at, created_at
+             FROM pairing_approvals
+             ORDER BY created_at DESC, id DESC",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|error| AppError::database("list pairing approvals", error))?;
+
+        rows.into_iter()
+            .map(map_pairing_approval_row)
+            .collect::<AppResult<Vec<_>>>()
+    }
+
+    pub async fn get_pairing_approval_by_code(
+        &self,
+        pairing_code: &str,
+    ) -> AppResult<Option<PairingApproval>> {
+        let mut connection = self.connect().await?;
+        let row = sqlx::query(
+            "SELECT id, pairing_code, requested_device_name, status, expires_at, consumed_at, created_at
+             FROM pairing_approvals
+             WHERE pairing_code = ? AND status = 'pending' AND expires_at > CURRENT_TIMESTAMP",
+        )
+        .bind(pairing_code)
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| AppError::database("get pairing approval by code", error))?;
+
+        row.map(map_pairing_approval_row).transpose()
+    }
+
+    pub async fn consume_pairing_approval(&self, approval_id: &str) -> AppResult<()> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "UPDATE pairing_approvals
+             SET status = 'consumed', consumed_at = CURRENT_TIMESTAMP
+             WHERE id = ?",
+        )
+        .bind(approval_id)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("consume pairing approval", error))?;
+        Ok(())
+    }
+
+    pub async fn create_trusted_device(
+        &self,
+        device_id: &str,
+        display_name: &str,
+        certificate_pem: &str,
+        certificate_fingerprint_sha256: &str,
+    ) -> AppResult<TrustedDevice> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "INSERT INTO trusted_devices (
+                id, display_name, certificate_pem, certificate_fingerprint_sha256, status
+             ) VALUES (?, ?, ?, ?, 'active')",
+        )
+        .bind(device_id)
+        .bind(display_name)
+        .bind(certificate_pem)
+        .bind(certificate_fingerprint_sha256)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("insert trusted device", error))?;
+
+        self.get_trusted_device(device_id).await?.ok_or_else(|| {
+            AppError::database("load trusted device after insert", sqlx::Error::RowNotFound)
+        })
+    }
+
+    pub async fn list_trusted_devices(&self) -> AppResult<Vec<TrustedDevice>> {
+        let mut connection = self.connect().await?;
+        let rows = sqlx::query(
+            "SELECT id, display_name, certificate_pem, certificate_fingerprint_sha256, status,
+                    paired_at, last_seen_at, revoked_at, notes
+             FROM trusted_devices
+             ORDER BY paired_at, id",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|error| AppError::database("list trusted devices", error))?;
+
+        rows.into_iter()
+            .map(map_trusted_device_row)
+            .collect::<AppResult<Vec<_>>>()
+    }
+
+    pub async fn get_trusted_device(&self, device_id: &str) -> AppResult<Option<TrustedDevice>> {
+        let mut connection = self.connect().await?;
+        let row = sqlx::query(
+            "SELECT id, display_name, certificate_pem, certificate_fingerprint_sha256, status,
+                    paired_at, last_seen_at, revoked_at, notes
+             FROM trusted_devices
+             WHERE id = ?",
+        )
+        .bind(device_id)
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| AppError::database("get trusted device", error))?;
+
+        row.map(map_trusted_device_row).transpose()
+    }
+
+    pub async fn get_trusted_device_by_fingerprint(
+        &self,
+        fingerprint: &str,
+    ) -> AppResult<Option<TrustedDevice>> {
+        let mut connection = self.connect().await?;
+        let row = sqlx::query(
+            "SELECT id, display_name, certificate_pem, certificate_fingerprint_sha256, status,
+                    paired_at, last_seen_at, revoked_at, notes
+             FROM trusted_devices
+             WHERE certificate_fingerprint_sha256 = ?",
+        )
+        .bind(fingerprint)
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| AppError::database("get trusted device by fingerprint", error))?;
+
+        row.map(map_trusted_device_row).transpose()
+    }
+
+    pub async fn touch_trusted_device_last_seen(&self, device_id: &str) -> AppResult<()> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "UPDATE trusted_devices
+             SET last_seen_at = CURRENT_TIMESTAMP
+             WHERE id = ?",
+        )
+        .bind(device_id)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("update trusted device last seen", error))?;
+        Ok(())
+    }
+
+    pub async fn close_active_sessions_for_device(
+        &self,
+        device_id: &str,
+        reason: &str,
+    ) -> AppResult<()> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "UPDATE device_sessions
+             SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = ?
+             WHERE device_id = ? AND status = 'active'",
+        )
+        .bind(reason)
+        .bind(device_id)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("close active device sessions", error))?;
+        Ok(())
+    }
+
+    pub async fn expire_stale_sessions(&self) -> AppResult<()> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "UPDATE device_sessions
+             SET status = 'expired', ended_at = CURRENT_TIMESTAMP, end_reason = 'heartbeat-timeout'
+             WHERE status = 'active' AND expires_at <= CURRENT_TIMESTAMP",
+        )
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("expire stale sessions", error))?;
+        Ok(())
+    }
+
+    pub async fn create_device_session(
+        &self,
+        session_id: &str,
+        device_id: &str,
+        session_token_sha256: &str,
+        transport_kind: &str,
+        transport_address: Option<&str>,
+    ) -> AppResult<DeviceSession> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "INSERT INTO device_sessions (
+                id, device_id, session_token_sha256, status, transport_kind, transport_address,
+                expires_at
+             ) VALUES (?, ?, ?, 'active', ?, ?, datetime('now', '+90 seconds'))",
+        )
+        .bind(session_id)
+        .bind(device_id)
+        .bind(session_token_sha256)
+        .bind(transport_kind)
+        .bind(transport_address)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("insert device session", error))?;
+
+        self.get_device_session(session_id).await?.ok_or_else(|| {
+            AppError::database("load device session after insert", sqlx::Error::RowNotFound)
+        })
+    }
+
+    pub async fn list_device_sessions(&self) -> AppResult<Vec<DeviceSession>> {
+        let mut connection = self.connect().await?;
+        let rows = sqlx::query(
+            "SELECT id, device_id, status, transport_kind, transport_address, started_at,
+                    last_heartbeat_at, expires_at, ended_at, end_reason
+             FROM device_sessions
+             ORDER BY started_at DESC, id DESC",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|error| AppError::database("list device sessions", error))?;
+
+        rows.into_iter()
+            .map(map_device_session_row)
+            .collect::<AppResult<Vec<_>>>()
+    }
+
+    pub async fn get_device_session(&self, session_id: &str) -> AppResult<Option<DeviceSession>> {
+        let mut connection = self.connect().await?;
+        let row = sqlx::query(
+            "SELECT id, device_id, status, transport_kind, transport_address, started_at,
+                    last_heartbeat_at, expires_at, ended_at, end_reason
+             FROM device_sessions
+             WHERE id = ?",
+        )
+        .bind(session_id)
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| AppError::database("get device session", error))?;
+
+        row.map(map_device_session_row).transpose()
+    }
+
+    pub async fn get_active_device_session_by_token(
+        &self,
+        session_id: &str,
+        session_token_sha256: &str,
+    ) -> AppResult<Option<DeviceSession>> {
+        let mut connection = self.connect().await?;
+        let row = sqlx::query(
+            "SELECT id, device_id, status, transport_kind, transport_address, started_at,
+                    last_heartbeat_at, expires_at, ended_at, end_reason
+             FROM device_sessions
+             WHERE id = ? AND session_token_sha256 = ? AND status = 'active'",
+        )
+        .bind(session_id)
+        .bind(session_token_sha256)
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| AppError::database("get active device session by token", error))?;
+
+        row.map(map_device_session_row).transpose()
+    }
+
+    pub async fn heartbeat_device_session(&self, session_id: &str) -> AppResult<DeviceSession> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "UPDATE device_sessions
+             SET last_heartbeat_at = CURRENT_TIMESTAMP,
+                 expires_at = datetime('now', '+90 seconds')
+             WHERE id = ? AND status = 'active'",
+        )
+        .bind(session_id)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("heartbeat device session", error))?;
+
+        self.get_device_session(session_id).await?.ok_or_else(|| {
+            AppError::database(
+                "load device session after heartbeat",
+                sqlx::Error::RowNotFound,
+            )
+        })
+    }
+
+    pub async fn close_device_session(&self, session_id: &str, reason: &str) -> AppResult<()> {
+        let mut connection = self.connect().await?;
+        sqlx::query(
+            "UPDATE device_sessions
+             SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = ?
+             WHERE id = ? AND status = 'active'",
+        )
+        .bind(reason)
+        .bind(session_id)
+        .execute(&mut connection)
+        .await
+        .map_err(|error| AppError::database("close device session", error))?;
+        Ok(())
+    }
+
     pub async fn health_snapshot(&self) -> AppResult<HealthSnapshot> {
         let mut connection = self.connect().await?;
 
@@ -1138,6 +1476,99 @@ fn map_physical_tag_row(row: sqlx::sqlite::SqliteRow) -> AppResult<PhysicalTag> 
         updated_at: row
             .try_get("updated_at")
             .map_err(|error| AppError::database("read physical_tag.updated_at", error))?,
+    })
+}
+
+fn map_pairing_approval_row(row: sqlx::sqlite::SqliteRow) -> AppResult<PairingApproval> {
+    Ok(PairingApproval {
+        id: row
+            .try_get("id")
+            .map_err(|error| AppError::database("read pairing_approval.id", error))?,
+        pairing_code: row
+            .try_get("pairing_code")
+            .map_err(|error| AppError::database("read pairing_approval.pairing_code", error))?,
+        requested_device_name: row.try_get("requested_device_name").map_err(|error| {
+            AppError::database("read pairing_approval.requested_device_name", error)
+        })?,
+        status: row
+            .try_get("status")
+            .map_err(|error| AppError::database("read pairing_approval.status", error))?,
+        expires_at: row
+            .try_get("expires_at")
+            .map_err(|error| AppError::database("read pairing_approval.expires_at", error))?,
+        consumed_at: row
+            .try_get("consumed_at")
+            .map_err(|error| AppError::database("read pairing_approval.consumed_at", error))?,
+        created_at: row
+            .try_get("created_at")
+            .map_err(|error| AppError::database("read pairing_approval.created_at", error))?,
+    })
+}
+
+fn map_trusted_device_row(row: sqlx::sqlite::SqliteRow) -> AppResult<TrustedDevice> {
+    Ok(TrustedDevice {
+        id: row
+            .try_get("id")
+            .map_err(|error| AppError::database("read trusted_device.id", error))?,
+        display_name: row
+            .try_get("display_name")
+            .map_err(|error| AppError::database("read trusted_device.display_name", error))?,
+        certificate_pem: row
+            .try_get("certificate_pem")
+            .map_err(|error| AppError::database("read trusted_device.certificate_pem", error))?,
+        certificate_fingerprint_sha256: row.try_get("certificate_fingerprint_sha256").map_err(
+            |error| AppError::database("read trusted_device.certificate_fingerprint_sha256", error),
+        )?,
+        status: row
+            .try_get("status")
+            .map_err(|error| AppError::database("read trusted_device.status", error))?,
+        paired_at: row
+            .try_get("paired_at")
+            .map_err(|error| AppError::database("read trusted_device.paired_at", error))?,
+        last_seen_at: row
+            .try_get("last_seen_at")
+            .map_err(|error| AppError::database("read trusted_device.last_seen_at", error))?,
+        revoked_at: row
+            .try_get("revoked_at")
+            .map_err(|error| AppError::database("read trusted_device.revoked_at", error))?,
+        notes: row
+            .try_get("notes")
+            .map_err(|error| AppError::database("read trusted_device.notes", error))?,
+    })
+}
+
+fn map_device_session_row(row: sqlx::sqlite::SqliteRow) -> AppResult<DeviceSession> {
+    Ok(DeviceSession {
+        id: row
+            .try_get("id")
+            .map_err(|error| AppError::database("read device_session.id", error))?,
+        device_id: row
+            .try_get("device_id")
+            .map_err(|error| AppError::database("read device_session.device_id", error))?,
+        status: row
+            .try_get("status")
+            .map_err(|error| AppError::database("read device_session.status", error))?,
+        transport_kind: row
+            .try_get("transport_kind")
+            .map_err(|error| AppError::database("read device_session.transport_kind", error))?,
+        transport_address: row
+            .try_get("transport_address")
+            .map_err(|error| AppError::database("read device_session.transport_address", error))?,
+        started_at: row
+            .try_get("started_at")
+            .map_err(|error| AppError::database("read device_session.started_at", error))?,
+        last_heartbeat_at: row
+            .try_get("last_heartbeat_at")
+            .map_err(|error| AppError::database("read device_session.last_heartbeat_at", error))?,
+        expires_at: row
+            .try_get("expires_at")
+            .map_err(|error| AppError::database("read device_session.expires_at", error))?,
+        ended_at: row
+            .try_get("ended_at")
+            .map_err(|error| AppError::database("read device_session.ended_at", error))?,
+        end_reason: row
+            .try_get("end_reason")
+            .map_err(|error| AppError::database("read device_session.end_reason", error))?,
     })
 }
 

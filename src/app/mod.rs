@@ -9,7 +9,7 @@ use crate::config::AppConfig;
 use crate::db;
 use crate::domain::{Item, ItemMedia, Location, Movement, PhysicalTag, Trip, TripItem};
 use crate::error::{AppError, AppResult, io_error, io_error_path};
-use crate::infra::{CodexItemAnalyzer, MediaStorage};
+use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
 use crate::repositories::SqliteWardrobeRepository;
 use crate::services::WardrobeService;
 
@@ -21,6 +21,9 @@ pub struct AppLayout {
     pub item_media_root: PathBuf,
     pub backups_root: PathBuf,
     pub exports_root: PathBuf,
+    pub certs_root: PathBuf,
+    pub ca_cert_file: PathBuf,
+    pub ca_key_file: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +90,7 @@ impl AppLayout {
         let item_media_root = media_root.join("items");
         let backups_root = root.join("backups");
         let exports_root = root.join("exports");
+        let certs_root = root.join("certs");
 
         Self {
             database_file: root.join("wardrobe.sqlite3"),
@@ -95,6 +99,9 @@ impl AppLayout {
             item_media_root,
             backups_root,
             exports_root,
+            ca_cert_file: certs_root.join("ca-cert.pem"),
+            ca_key_file: certs_root.join("ca-key.pem"),
+            certs_root,
         }
     }
 
@@ -112,6 +119,10 @@ impl AppLayout {
         fs::create_dir_all(&self.exports_root).map_err(io_error_path(
             "create exports directory",
             &self.exports_root,
+        ))?;
+        fs::create_dir_all(&self.certs_root).map_err(io_error_path(
+            "create certificates directory",
+            &self.certs_root,
         ))?;
 
         let created_database_file = !self.database_file.exists();
@@ -146,6 +157,7 @@ impl AppLayout {
             &self.item_media_root,
             &self.backups_root,
             &self.exports_root,
+            &self.certs_root,
         ] {
             if !required_dir.is_dir() {
                 return Err(AppError::not_initialized(
@@ -200,6 +212,7 @@ async fn open_context_with_options(
         repository,
         MediaStorage::new(layout.root.clone()),
         CodexItemAnalyzer::new(layout.root.join("codex")),
+        TrustedDeviceAuthority::new(&layout.root),
     );
 
     Ok(AppContext {
@@ -769,6 +782,7 @@ mod tests {
         std::fs::create_dir_all(&layout.item_media_root).expect("create item media dir");
         std::fs::create_dir_all(&layout.backups_root).expect("create backups dir");
         std::fs::create_dir_all(&layout.exports_root).expect("create exports dir");
+        std::fs::create_dir_all(&layout.certs_root).expect("create certs dir");
 
         let options = SqliteConnectOptions::new()
             .filename(&layout.database_file)
@@ -816,7 +830,7 @@ mod tests {
             .await
             .expect("read migrated schema status");
 
-        assert_eq!(status.applied_migration_count, 2);
+        assert_eq!(status.applied_migration_count, 3);
         assert!(
             context
                 .service

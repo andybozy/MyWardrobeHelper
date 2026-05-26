@@ -587,3 +587,19 @@ Acceptance criteria met:
 - The transport and trust behavior are documented in `README.md`, `docs/API.md`, `docs/IOS.md`, and `docs/CONNECTIONS.md`.
 Notes:
 - The actual runtime implementation was deliberately split into `SEC-037` and `SEC-038` so the design, backend primitives, and iOS client can each be reviewed and completed honestly.
+
+## SEC-037 - Backend trusted-device pairing and persistent session primitives
+Completed: 2026-05-26
+Summary:
+- Added backend pairing approvals, trusted device records, certificate issuance support, and persistent device-session persistence on top of the local-first Rust backend.
+- Added backend API endpoints for pairing approval creation, pairing completion, trusted-device listing, and device-session open/heartbeat/close/list operations.
+- Added certificate-backed session validation using backend-issued device certificates plus duplicate-session replacement and heartbeat-expiry primitives.
+- Added regression coverage across service and API layers for the pairing and device-session lifecycle.
+Acceptance criteria met:
+- The backend can issue and validate short-lived pairing approvals.
+- The backend can register and persist trusted devices with certificate-backed identity metadata.
+- The backend can accept one persistent authenticated session per paired device and track connection state.
+- The backend enforces keepalive or heartbeat expiry and duplicate-session handling.
+- Tests cover backend pairing/session lifecycle behavior where practical.
+Notes:
+- This section focused on backend primitives and contracts only; the native iOS pairing and reconnect client remains the next dedicated section in `SEC-038`.

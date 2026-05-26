@@ -404,6 +404,82 @@ pub struct ResolvedPhysicalTag {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingApproval {
+    pub id: String,
+    pub pairing_code: String,
+    pub requested_device_name: Option<String>,
+    pub status: String,
+    pub expires_at: String,
+    pub consumed_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPairingApproval {
+    pub requested_device_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletePairingInput {
+    pub pairing_code: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedDevice {
+    pub id: String,
+    pub display_name: String,
+    pub certificate_pem: String,
+    pub certificate_fingerprint_sha256: String,
+    pub status: String,
+    pub paired_at: String,
+    pub last_seen_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedDeviceBundle {
+    pub device: TrustedDevice,
+    pub certificate_pem: String,
+    pub private_key_pem: String,
+    pub ca_certificate_pem: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceSession {
+    pub id: String,
+    pub device_id: String,
+    pub status: String,
+    pub transport_kind: String,
+    pub transport_address: Option<String>,
+    pub started_at: String,
+    pub last_heartbeat_at: String,
+    pub expires_at: String,
+    pub ended_at: Option<String>,
+    pub end_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenDeviceSessionInput {
+    pub device_id: String,
+    pub certificate_pem: String,
+    pub transport_kind: String,
+    pub transport_address: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceSessionLease {
+    pub session: DeviceSession,
+    pub session_token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshDeviceSessionInput {
+    pub session_token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthSnapshot {
     pub item_count: i64,
     pub location_count: i64,

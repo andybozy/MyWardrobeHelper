@@ -17,6 +17,9 @@ const EXPECTED_TABLES: &[&str] = &[
     "trips",
     "trip_items",
     "physical_tags",
+    "pairing_approvals",
+    "trusted_devices",
+    "device_sessions",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

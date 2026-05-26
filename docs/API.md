@@ -15,6 +15,7 @@ The JSON API foundation is available under `/api/v1`. It currently covers:
 - trip list/create/get/update
 - trip item list/create/update/delete
 - physical tag list/create/get/resolve
+- trusted device pairing and backend session primitives
 - shared item filtering via query parameters
 - a stable JSON error envelope
 
@@ -28,6 +29,8 @@ Item deletion and media deletion remain future sections.
 - Versioning strategy: additive changes within `v1`, new base path for breaking changes later
 
 The current API is still request/response oriented. The planned stronger paired-device and persistent-session architecture is documented separately in [CONNECTIONS.md](CONNECTIONS.md).
+
+The current backend section now includes the pairing and session primitives needed for that architecture, but it does not yet replace the iOS app's ordinary HTTP request flow on its own.
 
 ## Implemented endpoints
 
@@ -83,6 +86,30 @@ Tags:
 - `PATCH /api/v1/tags/:id`
 - `DELETE /api/v1/tags/:id`
 - `POST /api/v1/tags/resolve`
+
+Trusted device pairing and session primitives:
+
+- `GET /api/v1/pairing-approvals`
+- `POST /api/v1/pairing-approvals`
+- `POST /api/v1/pairing/complete`
+- `GET /api/v1/trusted-devices`
+- `GET /api/v1/trusted-devices/:id`
+- `GET /api/v1/device-sessions`
+- `POST /api/v1/device-sessions/open`
+- `POST /api/v1/device-sessions/:id/heartbeat`
+- `POST /api/v1/device-sessions/:id/close`
+
+Trusted device pairing and sessions:
+
+- `GET /api/v1/pairing-approvals`
+- `POST /api/v1/pairing-approvals`
+- `POST /api/v1/pairing/complete`
+- `GET /api/v1/trusted-devices`
+- `GET /api/v1/trusted-devices/:id`
+- `GET /api/v1/device-sessions`
+- `POST /api/v1/device-sessions/open`
+- `POST /api/v1/device-sessions/:id/heartbeat`
+- `POST /api/v1/device-sessions/:id/close`
 
 ## Response shape
 
@@ -480,6 +507,95 @@ Response: `200 OK`
 `DELETE /api/v1/tags/:id`
 
 Response: `204 No Content`
+
+`POST /api/v1/pairing-approvals`
+
+Request:
+
+```json
+{
+  "requested_device_name": "iPhone"
+}
+```
+
+Response: `201 Created`
+
+```json
+{
+  "id": "pairing-1779800000000-0",
+  "pairing_code": "A1B2C3",
+  "requested_device_name": "iPhone",
+  "status": "pending",
+  "expires_at": "2026-05-26 15:10:00",
+  "consumed_at": null,
+  "created_at": "2026-05-26 15:00:00"
+}
+```
+
+`POST /api/v1/pairing/complete`
+
+Request:
+
+```json
+{
+  "pairing_code": "A1B2C3",
+  "display_name": "Andrea iPhone"
+}
+```
+
+Response: `201 Created`
+
+```json
+{
+  "device": {
+    "id": "device-1779800005000-1",
+    "display_name": "Andrea iPhone",
+    "certificate_pem": "-----BEGIN CERTIFICATE-----\n...",
+    "certificate_fingerprint_sha256": "abc123...",
+    "status": "active",
+    "paired_at": "2026-05-26 15:00:05",
+    "last_seen_at": null,
+    "revoked_at": null,
+    "notes": null
+  },
+  "certificate_pem": "-----BEGIN CERTIFICATE-----\n...",
+  "private_key_pem": "-----BEGIN PRIVATE KEY-----\n...",
+  "ca_certificate_pem": "-----BEGIN CERTIFICATE-----\n..."
+}
+```
+
+`POST /api/v1/device-sessions/open`
+
+Request:
+
+```json
+{
+  "device_id": "device-1779800005000-1",
+  "certificate_pem": "-----BEGIN CERTIFICATE-----\n...",
+  "transport_kind": "tcp",
+  "transport_address": "127.0.0.1:9000"
+}
+```
+
+Response: `201 Created`
+
+```json
+{
+  "session": {
+    "id": "session-1779800010000-2",
+    "device_id": "device-1779800005000-1",
+    "status": "active",
+    "transport_kind": "tcp",
+    "transport_address": "127.0.0.1:9000",
+    "started_at": "2026-05-26 15:00:10",
+    "last_heartbeat_at": "2026-05-26 15:00:10",
+    "expires_at": "2026-05-26 15:01:40",
+    "ended_at": null,
+    "end_reason": null
+  },
+  "session_token": "opaque-session-token"
+}
+```
 
 Response: `201 Created`
 

@@ -511,3 +511,16 @@ Acceptance criteria met:
 - The documented iOS build validation path passes.
 Notes:
 - This section stayed focused on item editing and did not expand into offline sync or a broader UI redesign.
+
+## SEC-032 - iOS create-item inline error feedback
+Completed: 2026-05-26
+Summary:
+- Added inline create-status feedback to the iOS create-item sheet so backend/API failures are visible where the operator taps `Create`.
+- Kept successful creates dismissing the sheet normally while exposing backend validation or transport failures in a dedicated status section.
+- Updated the iOS docs so the current create flow now explicitly includes inline feedback for rejected or failed creates.
+Acceptance criteria met:
+- Tapping `Create` with invalid or rejected data now shows an inline message inside the create-item sheet.
+- The create flow still dismisses normally on success.
+- The documented iOS build validation path passes.
+Notes:
+- This section stayed focused on create-item feedback and did not expand into a broader offline/error-state redesign.

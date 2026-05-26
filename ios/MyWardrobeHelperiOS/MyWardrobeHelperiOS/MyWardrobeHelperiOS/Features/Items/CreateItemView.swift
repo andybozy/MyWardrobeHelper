@@ -49,6 +49,7 @@ struct CreateItemView: View {
     @State private var manualImportContent = ""
     @State private var manualImportMessage = "Copy the reusable bootstrap prompt into your own ChatGPT chat, upload one item photo there, then paste the JSON response here."
     @State private var isImportingSuggestion = false
+    @State private var createMessage = "Fill the item fields and tap Create."
     @FocusState private var focusedField: FocusField?
 
     var body: some View {
@@ -168,6 +169,11 @@ struct CreateItemView: View {
                     Text("This creates the item through the backend JSON API. Either Codex photo analysis or a pasted ChatGPT response can prefill the form before you save it.")
                         .foregroundStyle(.secondary)
                 }
+
+                Section("Create Status") {
+                    Text(createMessage)
+                        .foregroundStyle(.secondary)
+                }
             }
             .navigationTitle("Create Item")
             .toolbar {
@@ -180,6 +186,7 @@ struct CreateItemView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         Task {
+                            createMessage = "Creating item through the backend..."
                             let created = await itemsViewModel.createItem(
                                 requestBody: CreateItemRequest(
                                     name: name,
@@ -217,6 +224,8 @@ struct CreateItemView: View {
                             )
                             if created {
                                 dismiss()
+                            } else {
+                                createMessage = itemsViewModel.statusMessage
                             }
                         }
                     } label: {

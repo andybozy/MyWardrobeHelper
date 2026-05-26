@@ -79,6 +79,7 @@ The current app focuses on local-network connection setup:
 - create item records from iOS
 - edit existing item records from iOS
 - create a richer item record with lifecycle, condition, care, acquisition, and usage-context metadata
+- show inline create-status feedback when item creation is rejected or fails
 - select one photo during item creation and let the backend prefill fields
 - copy the reusable manual ChatGPT bootstrap prompt during item creation
 - paste a manual ChatGPT response and prefill the same create-item fields

@@ -14,6 +14,9 @@ Working rules:
 - Implement business rules once in the backend service layer; UI, API, and MCP handlers must call that layer instead of duplicating logic.
 - Treat the iOS app strictly as a client; it must not become a second source of truth.
 - When a task needs live wardrobe state or actions, use the local wardrobe MCP server instead of inferring from HTML or guessing from source files.
+- When a task involves item-photo field suggestions, distinguish clearly between:
+  - backend-side Codex analysis for integrated local workflow
+  - the personal ChatGPT bootstrap-and-paste path for quota-sensitive manual operation
 - Keep mutable data outside the binary and inside the configured data directory.
 
 Build and test:
@@ -38,3 +41,4 @@ Tracking and commits:
 Documentation expectations:
 - Update `README.md` whenever product scope, commands, or current status changes.
 - Update `docs/API.md` for API-visible changes, `docs/MCP.md` and `docs/CODEX_SETUP.md` for MCP/Codex changes, `docs/IOS.md` for iOS-visible changes, and `docs/TAGS.md` for physical-tag changes.
+- Keep Codex-facing setup guidance aligned across `AGENTS.md`, `.codex/config.toml.example`, and `docs/CODEX_SETUP.md`.

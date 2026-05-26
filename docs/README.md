@@ -14,6 +14,13 @@ If you open the `docs/` folder on GitHub, this page is meant to work as the docu
 - the native iOS app
 - storage, backup, export, and local development workflows
 
+For operators, there are two distinct item-suggestion paths:
+
+- live backend-side Codex analysis
+- personal ChatGPT bootstrap plus paste-back import
+
+Both are supported first-class, but they solve different workflow needs.
+
 ## Contents
 
 - [What the project is](#what-the-project-is)
@@ -94,6 +101,12 @@ Typical URLs:
 
 - local browser UI: `http://127.0.0.1:8787`
 - physical iPhone or iPad: use the printed LAN URL, usually `http://192.168.x.x:8787`
+
+### Choose the right suggestion path
+
+- Use Codex through the backend when you want the shortest integrated workflow and the backend machine already has a working local `codex` login.
+- Use personal ChatGPT when you want to conserve backend-side Codex quota and do not mind a copy/paste handoff.
+- In both cases, the backend still validates and normalizes the item suggestion before save.
 
 ## Backend
 

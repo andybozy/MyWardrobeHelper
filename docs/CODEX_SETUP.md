@@ -24,6 +24,21 @@ The project now supports two Codex MCP paths:
 
 Codex should use the local wardrobe MCP server for live wardrobe state and actions instead of inferring from HTML or source files.
 
+## Choose the right operator path
+
+There are two different item-suggestion workflows in this repository, and they solve different operator problems:
+
+- Local Codex path:
+  Use this when you want the smoothest integrated backend workflow and the backend machine already has a working local `codex` CLI login.
+- Personal ChatGPT path:
+  Use this when you want to conserve backend-side Codex quota or keep the photo-analysis step in your own ChatGPT session, while still letting MyWardrobeHelper validate and normalize the returned fields.
+
+The key boundary:
+
+- Codex is the live operator/tooling path for wardrobe state and actions through MCP.
+- Personal ChatGPT is the manual suggestion-generation path for item-photo analysis only.
+- The Rust backend remains the source of truth in both cases.
+
 ## Project-local Codex config
 
 A repository-scoped example is committed at `.codex/config.toml.example`.
@@ -35,6 +50,13 @@ Typical setup:
 3. Let Codex attach with `cargo run --quiet --release -- mcp connect --data-dir .data`
 
 If your data directory is not `.data`, edit the `args` line in `.codex/config.toml`.
+
+What this config does:
+
+- assumes the backend is already running
+- attaches Codex to the shared MCP listener instead of starting a second wardrobe process
+- keeps the data-directory expectation explicit in the repository config
+- avoids hard-coded absolute paths or secrets
 
 The default no-argument runtime auto-initializes missing local state, binds the web/API stack for LAN access, and exposes the shared MCP listener on `127.0.0.1:<http-port + 1>`.
 
@@ -61,6 +83,28 @@ Current workflow:
 3. Upload one item photo there.
 4. Paste the returned `MWH_ITEM_SUGGESTION_V1` JSON back into the browser item form or the iOS create-item flow.
 5. Let the backend validate and normalize the pasted payload before you save the item.
+
+What the user actually chooses between:
+
+- Choose backend-side Codex when:
+  - you want the fewest manual steps
+  - you are already operating from the trusted backend machine
+  - local Codex quota/cost is acceptable
+- Choose personal ChatGPT when:
+  - you want to spend your own ChatGPT quota instead of backend-side Codex quota
+  - you are comfortable with a copy/paste handoff
+  - you still want MyWardrobeHelper to validate the structured result before it becomes wardrobe data
+
+Tradeoffs:
+
+- Convenience:
+  backend-side Codex is more direct; personal ChatGPT adds a manual handoff
+- Quota/cost:
+  personal ChatGPT can reduce backend-side Codex usage
+- Privacy boundary:
+  both paths send the image to an LLM, but the operator chooses whether that happens through the local backend's Codex login or through their own ChatGPT account
+- Validation:
+  both paths still converge through the backend's shared suggestion model before the item form is saved
 
 This keeps the backend as the source of truth for parsing and field normalization while reducing dependence on the backend-side local `codex` login for every item.
 

@@ -49,6 +49,11 @@ The manual personal-ChatGPT import path is now also in place:
 - the user can paste a ChatGPT `MWH_ITEM_SUGGESTION_V1` response into the app
 - the backend validates and normalizes that pasted suggestion before the form is prefilled
 
+How to choose between the two item-suggestion paths:
+
+- choose backend-side Codex analysis when you want the fewest taps and the backend machine already has a working local `codex` login
+- choose the manual personal-ChatGPT path when you want to spend your own ChatGPT quota instead of backend-side Codex quota
+
 Richer item editing remains the next section.
 
 ## What the app does now
@@ -137,6 +142,18 @@ Displayed information:
 - no Bonjour discovery yet
 - photo-based autocomplete depends on the backend machine having a working local `codex` CLI login
 - the manual ChatGPT import path still requires an intentional copy/paste handoff; there is no direct ChatGPT app integration
+
+## Manual ChatGPT flow
+
+The supported user flow is:
+
+1. open the create-item sheet
+2. tap `Copy Bootstrap Prompt`
+3. paste that prompt into a personal ChatGPT chat once
+4. upload one item photo there
+5. copy the returned `MWH_ITEM_SUGGESTION_V1` JSON
+6. paste it into the iOS create-item import box
+7. let the backend validate and prefill the item card
 
 ## Verification note
 

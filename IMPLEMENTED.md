@@ -399,3 +399,22 @@ Acceptance criteria met:
 Notes:
 - The migration keeps older rows valid and derives `season` from `usage_contexts` for compatibility instead of forcing a destructive reset.
 - Exact tracked use dates remain distinct from approximate remembered-use notes.
+
+## SEC-025 - Codex and direct-ChatGPT operator workflow cleanup
+Completed: 2026-05-26
+Summary:
+- Aligned the repository-scoped Codex config example, Codex setup guide, AGENTS guidance, README workflow notes, and user-facing docs with the current shared-backend MCP attach flow.
+- Clarified the operator decision boundary between backend-side Codex item-photo analysis and the personal ChatGPT bootstrap-and-paste path.
+- Tightened the manual ChatGPT instructions so the supported prompt-copy, upload, paste-back, and backend-validation flow is described consistently from browser, iOS, API, and repository-operator points of view.
+Acceptance criteria met:
+- `.codex/config.toml.example` reflects the current repository-local Codex attach flow and data-directory expectation.
+- `docs/CODEX_SETUP.md`, `AGENTS.md`, and `README.md` are aligned on the current Codex workflow.
+- Repository guidance now separates Codex runtime/configuration concerns from backend feature sections clearly enough for future backlog work.
+- The manual personal-ChatGPT path is documented from the user's point of view, including when to choose it instead of backend-side Codex analysis.
+- The direct-ChatGPT instructions include a reusable bootstrap flow, the expected structured response format, and the exact paste-back/import path.
+- The docs explain the tradeoffs between the local Codex path and the personal ChatGPT path, including convenience, quota, privacy boundary, and backend validation.
+- The manual ChatGPT workflow is described consistently across the browser, iOS, API, and Codex setup docs where relevant.
+- Documentation examples use the current command surface and avoid stale configuration assumptions.
+Notes:
+- This section stayed documentation- and workflow-focused and did not change runtime behavior.
+- `SEC-026` remains the next cleanup section for broader post-implementation drift across help text and examples.

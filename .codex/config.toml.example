@@ -1,4 +1,7 @@
 # Copy this file to `.codex/config.toml` in a trusted checkout.
+# Start the shared backend first with `cargo run --release`.
+# This MCP entry attaches Codex to the already-running backend via `mcp connect`.
+# Update the `--data-dir` argument if your runtime data is not stored in `.data`.
 
 [mcp_servers.mywardrobehelper]
 command = "cargo"

@@ -2,6 +2,13 @@
 
 MyWardrobeHelper is a local-first wardrobe management system for one user. The long-term product is a single Rust backend binary that owns persistence and business rules, serves a local browser UI, exposes a stable JSON API under `/api/v1`, embeds an MCP server for Codex, and supports a native iOS companion app over the local network.
 
+For item-photo suggestions, the project intentionally supports two operator paths:
+
+- backend-side Codex analysis for an integrated local workflow
+- personal ChatGPT bootstrap-and-paste import for quota-sensitive manual operation
+
+Both paths converge back through the Rust backend before the item is saved.
+
 ## Architecture direction
 
 Four first-class surfaces share the same backend service layer:
@@ -79,6 +86,20 @@ Run the backend binary with:
 - `cargo run -- export`
 - `cargo run -- mcp serve`
 - `cargo run -- mcp connect`
+
+## Operator workflow
+
+For live wardrobe state and actions:
+
+- start the backend with `cargo run --release`
+- let Codex attach through the local MCP path
+- use the backend as the source of truth for reads and writes
+
+For item-photo field suggestions:
+
+- choose backend-side Codex when you want the fewest manual steps
+- choose the personal ChatGPT path when you want to conserve backend-side Codex quota
+- in both cases, let MyWardrobeHelper validate and normalize the suggestion before saving the item
 
 Current command behavior:
 

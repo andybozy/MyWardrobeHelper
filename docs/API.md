@@ -553,6 +553,19 @@ Backend behavior for pasted suggestions:
 
 The manual ChatGPT import path does not require the backend machine to run the local `codex` CLI.
 
+User-facing import path:
+
+1. copy the reusable bootstrap prompt from the browser item form, iOS create-item flow, or `GET /api/v1/items/suggestion-bootstrap`
+2. paste it once into a personal ChatGPT chat
+3. upload one item photo there
+4. paste the returned `MWH_ITEM_SUGGESTION_V1` JSON into MyWardrobeHelper
+5. let the backend import and prefill the item form before saving
+
+When to choose which suggestion path:
+
+- choose `POST /api/v1/items/analyze-photo` when the backend machine has a working local `codex` CLI login and you want the most direct integrated flow
+- choose `GET /api/v1/items/suggestion-bootstrap` plus `POST /api/v1/items/import-suggestion` when you want to use a personal ChatGPT account instead of backend-side Codex quota
+
 ## Extended item metadata
 
 Item create, get, patch, list, web forms, MCP item payloads, exports, and the iOS client now share these additional item fields:

@@ -6,9 +6,15 @@ The repository contains a native SwiftUI companion app at:
 
 - `ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj`
 
-The current iOS app still uses ordinary local-network HTTP for backend requests. The planned stronger trusted-device pairing and persistent-session model is documented in [CONNECTIONS.md](CONNECTIONS.md).
+The current iOS app still talks to the backend over the ordinary local JSON API, but it now layers a stronger trusted-device pairing and keepalive session flow on top of that API. The broader connection architecture is documented in [CONNECTIONS.md](CONNECTIONS.md).
 
-The backend pairing and persistent-session primitives now exist, but the native iOS client pairing/reconnect flow is still the next dedicated section.
+`SEC-038` is now in place:
+
+- the connection screen can request a short-lived pairing code from the backend
+- the user can complete pairing from iOS with a backend-issued certificate bundle
+- the paired-device certificate, private key, and CA bundle are stored in Keychain
+- the app can open a trusted-device session, keep it alive with heartbeats, and reconnect on foreground return
+- the app can explicitly disconnect the current session or forget the paired device
 
 `SEC-011` is now in place:
 
@@ -67,8 +73,6 @@ How to choose between the two item-suggestion paths:
 - choose backend-side Codex analysis when you want the fewest taps and the backend machine already has a working local `codex` login
 - choose the manual personal-ChatGPT path when you want to spend your own ChatGPT quota instead of backend-side Codex quota
 
-Richer item editing remains the next section.
-
 ## What the app does now
 
 The current app focuses on local-network connection setup:
@@ -77,6 +81,10 @@ The current app focuses on local-network connection setup:
 - edit a stored backend base URL
 - save the profile in `UserDefaults`
 - test the connection against the backend JSON API
+- request a pairing approval from the backend
+- complete trusted-device pairing from iOS
+- store the paired-device bundle in Keychain
+- maintain a trusted-device keepalive session with reconnect behavior
 - show backend health counts and runtime details after a successful test
 - browse the backend item list
 - open item detail screens
@@ -139,7 +147,7 @@ The Xcode project now includes:
 - `NSLocalNetworkUsageDescription`
 - `NSAppTransportSecurity > NSAllowsLocalNetworking = YES`
 
-That keeps the MVP focused on trusted local-network HTTP connections without introducing a heavier auth or cloud setup yet.
+That keeps the MVP focused on trusted local-network connectivity without introducing a cloud auth stack.
 
 ## Connection test behavior
 
@@ -155,6 +163,13 @@ Displayed information:
 - backend version
 - bind URL, local URL, and optional LAN URL
 - backend data directory path
+
+The same screen also exposes:
+
+- pairing-code request and code-entry controls
+- paired-device status and certificate fingerprint
+- current trusted-session heartbeat and expiry details
+- explicit reconnect, disconnect, and forget-device actions
 
 ## Troubleshooting timeouts
 
@@ -173,6 +188,7 @@ If the app says the request timed out, check these first:
 - no Bonjour discovery yet
 - photo-based autocomplete depends on the backend machine having a working local `codex` CLI login
 - the manual ChatGPT import path still requires an intentional copy/paste handoff; there is no direct ChatGPT app integration
+- the trusted session currently rides on the normal local JSON API rather than full mutual TLS for every request
 
 ## Manual ChatGPT flow
 

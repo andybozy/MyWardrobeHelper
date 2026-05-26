@@ -57,6 +57,7 @@ The repository now has a working local-first stack:
 - A personal ChatGPT bootstrap-and-paste path now lets users prefill item fields through the same backend suggestion model without spending backend-side Codex quota
 - Items now support richer lifecycle, acquisition, care, condition, fit, and usage-context metadata with backend-derived wear metrics
 - The native iOS companion app now covers connection setup, item browsing, richer item detail, metadata-heavy item creation, media upload, and tag-resolution groundwork
+- The native iOS companion app can now pair as a trusted device, store its backend-issued certificate bundle in Keychain, and maintain a reconnecting keepalive session against the backend pairing/session APIs
 
 ## Repository layout
 

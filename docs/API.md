@@ -30,7 +30,7 @@ Item deletion and media deletion remain future sections.
 
 The current API is still request/response oriented. The planned stronger paired-device and persistent-session architecture is documented separately in [CONNECTIONS.md](CONNECTIONS.md).
 
-The current backend section now includes the pairing and session primitives needed for that architecture, but it does not yet replace the iOS app's ordinary HTTP request flow on its own.
+The iOS app now uses the pairing and session primitives below for trusted-device identity and keepalive behavior, but the overall transport is still the normal local JSON API rather than full mutual TLS.
 
 ## Implemented endpoints
 
@@ -88,18 +88,6 @@ Tags:
 - `POST /api/v1/tags/resolve`
 
 Trusted device pairing and session primitives:
-
-- `GET /api/v1/pairing-approvals`
-- `POST /api/v1/pairing-approvals`
-- `POST /api/v1/pairing/complete`
-- `GET /api/v1/trusted-devices`
-- `GET /api/v1/trusted-devices/:id`
-- `GET /api/v1/device-sessions`
-- `POST /api/v1/device-sessions/open`
-- `POST /api/v1/device-sessions/:id/heartbeat`
-- `POST /api/v1/device-sessions/:id/close`
-
-Trusted device pairing and sessions:
 
 - `GET /api/v1/pairing-approvals`
 - `POST /api/v1/pairing-approvals`

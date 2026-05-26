@@ -99,6 +99,127 @@ struct APIClient {
         try await sendRequest(pathSegments: ["api", "v1", "server-info"], baseURL: baseURL)
     }
 
+    func createPairingApproval(
+        requestedDeviceName: String?,
+        baseURL: URL
+    ) async throws -> PairingApprovalResponse {
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(
+                CreatePairingApprovalRequest(requestedDeviceName: requestedDeviceName)
+            )
+        } catch {
+            throw APIClientError.encoding(error)
+        }
+
+        let approval: PairingApprovalResponse = try await sendRequest(
+            pathSegments: ["api", "v1", "pairing-approvals"],
+            method: "POST",
+            bodyData: bodyData,
+            baseURL: baseURL
+        )
+        return approval
+    }
+
+    func completePairing(
+        pairingCode: String,
+        displayName: String,
+        baseURL: URL
+    ) async throws -> TrustedDeviceBundleResponse {
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(
+                CompletePairingRequest(
+                    pairingCode: pairingCode,
+                    displayName: displayName
+                )
+            )
+        } catch {
+            throw APIClientError.encoding(error)
+        }
+
+        let bundle: TrustedDeviceBundleResponse = try await sendRequest(
+            pathSegments: ["api", "v1", "pairing", "complete"],
+            method: "POST",
+            bodyData: bodyData,
+            baseURL: baseURL
+        )
+        return bundle
+    }
+
+    func openDeviceSession(
+        deviceID: String,
+        certificatePEM: String,
+        transportKind: String,
+        transportAddress: String?,
+        baseURL: URL
+    ) async throws -> DeviceSessionLeaseResponse {
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(
+                OpenDeviceSessionRequest(
+                    deviceID: deviceID,
+                    certificatePEM: certificatePEM,
+                    transportKind: transportKind,
+                    transportAddress: transportAddress
+                )
+            )
+        } catch {
+            throw APIClientError.encoding(error)
+        }
+
+        let lease: DeviceSessionLeaseResponse = try await sendRequest(
+            pathSegments: ["api", "v1", "device-sessions", "open"],
+            method: "POST",
+            bodyData: bodyData,
+            baseURL: baseURL
+        )
+        return lease
+    }
+
+    func refreshDeviceSession(
+        sessionID: String,
+        sessionToken: String,
+        baseURL: URL
+    ) async throws -> DeviceSessionRecord {
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(
+                RefreshDeviceSessionRequest(sessionToken: sessionToken)
+            )
+        } catch {
+            throw APIClientError.encoding(error)
+        }
+
+        let session: DeviceSessionRecord = try await sendRequest(
+            pathSegments: ["api", "v1", "device-sessions", sessionID, "heartbeat"],
+            method: "POST",
+            bodyData: bodyData,
+            baseURL: baseURL
+        )
+        return session
+    }
+
+    func closeDeviceSession(
+        sessionID: String,
+        reason: String,
+        baseURL: URL
+    ) async throws {
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(CloseDeviceSessionRequest(reason: reason))
+        } catch {
+            throw APIClientError.encoding(error)
+        }
+
+        try await sendRequestWithoutResponse(
+            pathSegments: ["api", "v1", "device-sessions", sessionID, "close"],
+            method: "POST",
+            bodyData: bodyData,
+            baseURL: baseURL
+        )
+    }
+
     func fetchItems(baseURL: URL) async throws -> [WardrobeItem] {
         let response: ItemsListResponse = try await sendRequest(
             pathSegments: ["api", "v1", "items"],
@@ -292,6 +413,46 @@ struct APIClient {
                 return try decoder.decode(Response.self, from: data)
             } catch {
                 throw APIClientError.decoding(error)
+            }
+        } catch let error as APIClientError {
+            throw error
+        } catch {
+            throw APIClientError.transport(error)
+        }
+    }
+
+    private func sendRequestWithoutResponse(
+        pathSegments: [String],
+        method: String,
+        bodyData: Data? = nil,
+        baseURL: URL
+    ) async throws {
+        var url = baseURL
+        pathSegments.forEach { segment in
+            url.appendPathComponent(segment)
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpMethod = method
+
+        if let bodyData {
+            request.httpBody = bodyData
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw APIClientError.invalidResponse
+            }
+
+            guard 200 ..< 300 ~= httpResponse.statusCode else {
+                if
+                    let serverError = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data)
+                {
+                    throw APIClientError.serverMessage(serverError.error.message)
+                }
+                throw APIClientError.badStatusCode(httpResponse.statusCode)
             }
         } catch let error as APIClientError {
             throw error

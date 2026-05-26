@@ -308,6 +308,144 @@ struct ImportItemSuggestionRequest: Encodable, Equatable {
     let content: String
 }
 
+struct PairingApprovalResponse: Decodable, Equatable {
+    let id: String
+    let pairingCode: String
+    let requestedDeviceName: String?
+    let status: String
+    let expiresAt: String
+    let consumedAt: String?
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case pairingCode = "pairing_code"
+        case requestedDeviceName = "requested_device_name"
+        case status
+        case expiresAt = "expires_at"
+        case consumedAt = "consumed_at"
+        case createdAt = "created_at"
+    }
+}
+
+struct CreatePairingApprovalRequest: Encodable, Equatable {
+    let requestedDeviceName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case requestedDeviceName = "requested_device_name"
+    }
+}
+
+struct CompletePairingRequest: Encodable, Equatable {
+    let pairingCode: String
+    let displayName: String
+
+    enum CodingKeys: String, CodingKey {
+        case pairingCode = "pairing_code"
+        case displayName = "display_name"
+    }
+}
+
+struct TrustedDeviceRecord: Codable, Equatable, Identifiable {
+    let id: String
+    let displayName: String
+    let certificatePEM: String
+    let certificateFingerprintSHA256: String
+    let status: String
+    let pairedAt: String
+    let lastSeenAt: String?
+    let revokedAt: String?
+    let notes: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case displayName = "display_name"
+        case certificatePEM = "certificate_pem"
+        case certificateFingerprintSHA256 = "certificate_fingerprint_sha256"
+        case status
+        case pairedAt = "paired_at"
+        case lastSeenAt = "last_seen_at"
+        case revokedAt = "revoked_at"
+        case notes
+    }
+}
+
+struct TrustedDeviceBundleResponse: Codable, Equatable {
+    let device: TrustedDeviceRecord
+    let certificatePEM: String
+    let privateKeyPEM: String
+    let caCertificatePEM: String
+
+    enum CodingKeys: String, CodingKey {
+        case device
+        case certificatePEM = "certificate_pem"
+        case privateKeyPEM = "private_key_pem"
+        case caCertificatePEM = "ca_certificate_pem"
+    }
+}
+
+struct OpenDeviceSessionRequest: Encodable, Equatable {
+    let deviceID: String
+    let certificatePEM: String
+    let transportKind: String
+    let transportAddress: String?
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case certificatePEM = "certificate_pem"
+        case transportKind = "transport_kind"
+        case transportAddress = "transport_address"
+    }
+}
+
+struct DeviceSessionRecord: Codable, Equatable, Identifiable {
+    let id: String
+    let deviceID: String
+    let status: String
+    let transportKind: String
+    let transportAddress: String?
+    let startedAt: String
+    let lastHeartbeatAt: String
+    let expiresAt: String
+    let endedAt: String?
+    let endReason: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case deviceID = "device_id"
+        case status
+        case transportKind = "transport_kind"
+        case transportAddress = "transport_address"
+        case startedAt = "started_at"
+        case lastHeartbeatAt = "last_heartbeat_at"
+        case expiresAt = "expires_at"
+        case endedAt = "ended_at"
+        case endReason = "end_reason"
+    }
+}
+
+struct DeviceSessionLeaseResponse: Decodable, Equatable {
+    let session: DeviceSessionRecord
+    let sessionToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case session
+        case sessionToken = "session_token"
+    }
+}
+
+struct RefreshDeviceSessionRequest: Encodable, Equatable {
+    let sessionToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case sessionToken = "session_token"
+    }
+}
+
+struct CloseDeviceSessionRequest: Encodable, Equatable {
+    let reason: String
+}
+
 struct PhysicalTagRecord: Codable, Equatable, Identifiable {
     let id: String
     let tagType: String

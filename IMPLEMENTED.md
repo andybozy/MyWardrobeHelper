@@ -603,3 +603,19 @@ Acceptance criteria met:
 - Tests cover backend pairing/session lifecycle behavior where practical.
 Notes:
 - This section focused on backend primitives and contracts only; the native iOS pairing and reconnect client remains the next dedicated section in `SEC-038`.
+
+## SEC-038 - iOS trusted-device pairing and persistent session client
+Completed: 2026-05-26
+Summary:
+- Added the native iOS pairing and reconnect flow on the existing connection screen using the backend pairing/session APIs from `SEC-037`.
+- Added Keychain-backed storage for the trusted-device certificate bundle so the paired device identity survives app restarts without moving mutable trust data into the app binary.
+- Added trusted-session open, heartbeat, reconnect, disconnect, and forget-device behavior in the shared iOS connection view model.
+- Updated the iOS and connection docs so the current certificate-backed flow is described honestly, including the fact that it still rides on the ordinary local JSON API rather than full mutual TLS.
+Acceptance criteria met:
+- The iOS app can complete trusted-device pairing against the backend.
+- The iOS app can store its paired-device identity securely enough for the chosen local trust model.
+- The iOS app can establish and maintain a persistent authenticated session with reconnect behavior.
+- The iOS docs describe the pairing and reconnect flow honestly.
+- The documented iOS build validation path still passes.
+Notes:
+- The current trust model uses a backend-issued device bundle stored in Keychain. Future hardening can still move private-key generation fully on-device or add stricter transport-level proof without rewriting the client UX.

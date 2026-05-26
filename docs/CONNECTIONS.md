@@ -2,11 +2,11 @@
 
 ## Current status
 
-Today the iOS companion app talks to the backend over ordinary local-network HTTP.
+The iOS companion app now talks to the backend over the ordinary local JSON API plus a certificate-backed trusted-device pairing and keepalive session flow.
 
-That is acceptable for the current MVP, but it is not the desired long-term trust and session model for MyWardrobeHelper.
+That is stronger than anonymous LAN access, but it is still not full mutual TLS for every request.
 
-This document defines the stronger local-first connection architecture the project intends to implement next.
+This document captures both the implemented model and the remaining future hardening direction.
 
 ## Goals
 
@@ -33,14 +33,13 @@ Mutual TLS may still be a later refinement, but the immediate design goal is cer
 
 ## Pairing model
 
-The pairing flow should work like this:
+The current pairing flow works like this:
 
 1. A trusted operator starts from the backend machine or local browser UI.
 2. The backend creates a short-lived pairing approval, such as a pairing code.
 3. The iOS app presents a pairing screen where the user enters that code.
-4. The iOS app generates a device keypair locally.
-5. The backend verifies the pairing approval and signs a device certificate for that keypair.
-6. The iOS app stores the private key and certificate locally.
+4. The backend verifies the pairing approval and issues a device certificate bundle.
+5. The iOS app stores the certificate, private key, and CA bundle locally in Keychain.
 7. Future persistent sessions use that certificate-backed identity instead of anonymous LAN requests.
 
 Important properties:
@@ -54,7 +53,7 @@ Important properties:
 
 After pairing, the iOS app should establish one long-lived authenticated session to the backend.
 
-The exact transport may be a dedicated socket or another long-lived stream, but the intended behavior is:
+The current implementation uses the normal JSON API for session open, heartbeat, and close. A dedicated socket or mutually authenticated transport may still be a later refinement, but the intended behavior is already:
 
 - one active session per paired device
 - explicit authenticated handshake
@@ -100,11 +99,6 @@ This design intentionally does not include:
 - push infrastructure
 - Android support
 
-## Follow-on implementation sections
-
-- `SEC-037 - Backend trusted-device pairing and persistent session primitives`
-- `SEC-038 - iOS trusted-device pairing and persistent session client`
-
 ## Backend status after SEC-037
 
 The backend now has the documented primitives for:
@@ -117,4 +111,18 @@ The backend now has the documented primitives for:
 - explicit session close
 - duplicate-session replacement for the same trusted device
 
-The remaining follow-on work is the native iOS pairing and reconnect client in `SEC-038`.
+## Current status after SEC-038
+
+The iOS client now has:
+
+- pairing-code request and code-entry controls
+- Keychain-backed storage for the trusted-device bundle
+- trusted-session open, heartbeat, and close behavior
+- reconnect on foreground return
+- explicit forget-device handling
+
+Remaining future hardening directions:
+
+- generate the private key on-device instead of receiving it from the backend
+- add full mutual TLS or another stronger transport-level proof path
+- tighten device revocation and rotation workflows in the user-facing UI

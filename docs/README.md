@@ -366,9 +366,9 @@ For more iOS-specific detail, see [IOS.md](IOS.md).
 
 ## Trusted Connections
 
-The current iOS app still uses ordinary local-network HTTP plus optional local MCP tooling on the backend side.
+The iOS app now supports trusted-device pairing, Keychain-backed certificate-bundle storage, and a keepalive session against the backend pairing/session APIs.
 
-The stronger planned connection model for trusted device pairing, backend-issued certificates, and persistent authenticated sessions is documented in [CONNECTIONS.md](CONNECTIONS.md).
+The broader connection model and remaining hardening direction are documented in [CONNECTIONS.md](CONNECTIONS.md).
 
 ## Data layout
 

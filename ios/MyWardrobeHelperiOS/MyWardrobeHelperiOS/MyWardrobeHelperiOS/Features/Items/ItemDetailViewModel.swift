@@ -6,6 +6,7 @@ final class ItemDetailViewModel: ObservableObject {
     @Published var item: WardrobeItem?
     @Published var media: [ItemMediaRecord] = []
     @Published var isLoading = false
+    @Published var isSaving = false
     @Published var isUploading = false
     @Published var uploadProgress: Double = 0
     @Published var message = "Item detail has not loaded yet."
@@ -51,6 +52,73 @@ final class ItemDetailViewModel: ObservableObject {
         }
     }
 
+    func updateItem(
+        itemID: String,
+        requestBody: CreateItemRequest,
+        baseURLString: String
+    ) async -> Bool {
+        let trimmedName = requestBody.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            message = "Item name is required."
+            return false
+        }
+
+        isSaving = true
+        defer { isSaving = false }
+
+        do {
+            let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
+            let updatedItem = try await apiClient.updateItem(
+                id: itemID,
+                requestBody: CreateItemRequest(
+                    name: trimmedName,
+                    category: emptyToNil(requestBody.category),
+                    subcategory: emptyToNil(requestBody.subcategory),
+                    brand: emptyToNil(requestBody.brand),
+                    size: emptyToNil(requestBody.size),
+                    colorPrimary: emptyToNil(requestBody.colorPrimary),
+                    colorSecondary: emptyToNil(requestBody.colorSecondary),
+                    material: emptyToNil(requestBody.material),
+                    season: emptyToNil(requestBody.season),
+                    usageContexts: requestBody.usageContexts
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty },
+                    formality: emptyToNil(requestBody.formality),
+                    status: emptyToNil(requestBody.status),
+                    lifecycleState: emptyToNil(requestBody.lifecycleState),
+                    currentLocationID: nil,
+                    rememberedLastUsed: emptyToNil(requestBody.rememberedLastUsed),
+                    recordedUseDates: requestBody.recordedUseDates
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty },
+                    productionDate: emptyToNil(requestBody.productionDate),
+                    acquiredOn: emptyToNil(requestBody.acquiredOn),
+                    purchasePrice: requestBody.purchasePrice,
+                    acquisitionSource: emptyToNil(requestBody.acquisitionSource),
+                    provenanceType: emptyToNil(requestBody.provenanceType),
+                    careInstructions: emptyToNil(requestBody.careInstructions),
+                    lastCleanedOn: emptyToNil(requestBody.lastCleanedOn),
+                    lastRepairedOn: emptyToNil(requestBody.lastRepairedOn),
+                    needsRepair: requestBody.needsRepair,
+                    conditionLevel: emptyToNil(requestBody.conditionLevel),
+                    conditionIssues: requestBody.conditionIssues
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty },
+                    fitNotes: emptyToNil(requestBody.fitNotes),
+                    alterationNotes: emptyToNil(requestBody.alterationNotes),
+                    notes: emptyToNil(requestBody.notes)
+                ),
+                baseURL: baseURL
+            )
+            item = updatedItem
+            message = "Updated \(updatedItem.name) through the backend API."
+            return true
+        } catch {
+            message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+    }
+
     func uploadMedia(
         itemID: String,
         baseURLString: String,
@@ -86,5 +154,14 @@ final class ItemDetailViewModel: ObservableObject {
         } catch {
             message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+    }
+
+    private func emptyToNil(_ value: String?) -> String? {
+        guard let value else {
+            return nil
+        }
+
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }

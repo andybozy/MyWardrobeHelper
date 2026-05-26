@@ -24,6 +24,12 @@ The repository contains a native SwiftUI companion app at:
 - the app can create item records with richer lifecycle, acquisition, care, condition, fit, and usage-context metadata
 - the item detail screen shows the backend-derived wear metrics and the richer lifecycle metadata fields
 
+`SEC-029` is now in place:
+
+- the item detail screen can open a native edit flow for an existing item
+- the edit flow submits updates through `PATCH /api/v1/items/:id`
+- richer lifecycle, care, condition, fit, and usage-context metadata can be updated from iOS
+
 `SEC-013` is now in place:
 
 - the app can select images and videos from the photo library
@@ -71,6 +77,7 @@ The current app focuses on local-network connection setup:
 - browse the backend item list
 - open item detail screens
 - create item records from iOS
+- edit existing item records from iOS
 - create a richer item record with lifecycle, condition, care, acquisition, and usage-context metadata
 - select one photo during item creation and let the backend prefill fields
 - copy the reusable manual ChatGPT bootstrap prompt during item creation
@@ -157,7 +164,6 @@ If the app says the request timed out, check these first:
 
 ## Current limitations
 
-- no edit-item flow on iOS yet
 - no tag-scanning integration yet
 - no Bonjour discovery yet
 - photo-based autocomplete depends on the backend machine having a working local `codex` CLI login
@@ -206,5 +212,4 @@ When full Xcode is genuinely unavailable, fall back to:
 
 ## Next steps
 
-- richer item editing on iOS beyond the current create-only metadata flow
 - real NFC and/or QR scanning integration behind the existing scanner abstraction

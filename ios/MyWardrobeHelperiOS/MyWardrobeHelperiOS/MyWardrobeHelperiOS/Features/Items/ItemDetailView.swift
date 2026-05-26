@@ -8,6 +8,7 @@ struct ItemDetailView: View {
 
     @StateObject private var viewModel = ItemDetailViewModel()
     @State private var selectedMediaItems: [PhotosPickerItem] = []
+    @State private var isPresentingEditSheet = false
 
     var body: some View {
         List {
@@ -111,8 +112,27 @@ struct ItemDetailView: View {
             }
         }
         .navigationTitle("Item Detail")
+        .toolbar {
+            if viewModel.item != nil {
+                ToolbarItem {
+                    Button("Edit") {
+                        isPresentingEditSheet = true
+                    }
+                }
+            }
+        }
         .task(id: itemID) {
             await viewModel.loadItem(id: itemID, baseURLString: baseURLString)
+        }
+        .sheet(isPresented: $isPresentingEditSheet) {
+            if let item = viewModel.item {
+                EditItemView(
+                    item: item,
+                    viewModel: viewModel,
+                    itemID: itemID,
+                    baseURLString: baseURLString
+                )
+            }
         }
         .onChange(of: selectedMediaItems) { _, newItems in
             guard !newItems.isEmpty else {

@@ -496,3 +496,18 @@ Acceptance criteria met:
 - Rust checks and the documented iOS build validation path pass.
 Notes:
 - This section focused on richer suggestion-prefill coverage, not the broader existing-item edit flow still tracked in `SEC-029`.
+
+## SEC-029 - iOS item editing and backend PATCH flow
+Completed: 2026-05-26
+Summary:
+- Added a native iOS edit-item sheet from the item detail screen that reuses the existing backend item model and submits updates through `PATCH /api/v1/items/:id`.
+- Extended the iOS item-detail view model so updates stay centralized in the networking layer and the edited item state refreshes in place after save.
+- Enabled iOS-side editing of the richer lifecycle, care, condition, fit, and usage-context metadata introduced earlier, without changing backend business rules.
+- Updated the iOS-facing docs and high-level README summaries so the app no longer reads as create-only.
+Acceptance criteria met:
+- The iOS app can open an edit flow for an existing item and submit changes through the backend JSON API.
+- The richer item metadata introduced in `SEC-024` can be updated from iOS.
+- The iOS docs describe the edit-item capability and remaining limitations honestly.
+- The documented iOS build validation path passes.
+Notes:
+- This section stayed focused on item editing and did not expand into offline sync or a broader UI redesign.

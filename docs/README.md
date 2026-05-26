@@ -313,6 +313,7 @@ It is a native SwiftUI application that talks to the backend API over the local 
 - list items
 - open item detail
 - create richer item records
+- edit existing item records
 - analyze a selected photo during item creation and prefill fields
 - upload images and videos
 - resolve physical tags manually

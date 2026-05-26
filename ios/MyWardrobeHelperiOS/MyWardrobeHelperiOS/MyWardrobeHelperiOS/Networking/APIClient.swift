@@ -128,6 +128,27 @@ struct APIClient {
         return item
     }
 
+    func updateItem(
+        id: String,
+        requestBody: CreateItemRequest,
+        baseURL: URL
+    ) async throws -> WardrobeItem {
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(requestBody)
+        } catch {
+            throw APIClientError.encoding(error)
+        }
+
+        let item: WardrobeItem = try await sendRequest(
+            pathSegments: ["api", "v1", "items", id],
+            method: "PATCH",
+            bodyData: bodyData,
+            baseURL: baseURL
+        )
+        return item
+    }
+
     func analyzeItemPhoto(
         _ upload: PendingMediaUpload,
         baseURL: URL

@@ -7,13 +7,9 @@ Backend groundwork is now implemented:
 - physical tags are stored in SQLite
 - a tag can bind to either an item or a location
 - the backend can register a tag and resolve it by `(tag_type, external_identifier)`
-- the JSON API exposes list/create/get/resolve tag routes
+- the JSON API supports listing, getting, registering, updating, deleting and resolving tags
 
-The iOS groundwork is now in place in `SEC-015`:
-
-- the app has a `TagScannerService` abstraction
-- a tag tools screen can resolve tags against the backend
-- live scanner implementations are still intentionally absent
+The iPhone, iPad and Mac clients resolve registered tags manually. In **Tags**, choose the tag type, enter its external identifier and select **Resolve from Backend**.
 
 The item or location must exist when the binding is saved. An unknown target returns HTTP 404. Binding to a record of the wrong kind or reusing an existing tag identity returns HTTP 409. MCP reports the same error codes.
 
@@ -24,7 +20,7 @@ Physical tags will allow quick resolution of either:
 - an item
 - a hierarchical storage location
 
-Planned tag types:
+Supported tag types:
 
 - `nfc`
 - `qr`
@@ -86,10 +82,8 @@ Example resolve response:
 
 ## Honest limitations
 
-- no live iOS scanner integration yet
-- no NFC write flow
-- no QR/barcode camera scanner yet
-- no iOS tag editing or deletion flow yet
+- Apple companions support manual lookup. Live NFC and QR/barcode camera scanning are deferred.
+- Register, update and delete tag bindings through the backend API or MCP.
 
 ## Current MCP surface
 

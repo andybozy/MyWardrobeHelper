@@ -1,6 +1,6 @@
 # MyWardrobeHelper
 
-MyWardrobeHelper is a local-first wardrobe management system for one user. The long-term product is a single Rust backend binary that owns persistence and business rules, serves a local browser UI, exposes a stable JSON API under `/api/v1`, embeds an MCP server for Codex, and supports a native iOS companion app over the local network.
+MyWardrobeHelper is a local-first wardrobe management system for one user. A single Rust backend binary owns persistence and business rules, serves a local browser UI, exposes a stable JSON API under `/api/v1`, embeds an MCP server for Codex, and supports native iPhone, iPad, and Mac companion apps over a trusted local connection. The Apple clients share one SwiftUI target. Their supported workflows and platform boundaries are documented in [iOS](docs/IOS.md) and [macOS](docs/MACOS.md).
 
 For item-photo suggestions, the project intentionally supports two operator paths:
 
@@ -11,13 +11,13 @@ Both paths converge back through the Rust backend before the item is saved.
 
 The default server listens on loopback. Sign in to the local browser using a single-use credential from `mywardrobehelper operator login`. Pairing and session behavior are documented in [docs/CONNECTIONS.md](docs/CONNECTIONS.md). See [private local storage](docs/STORAGE.md) for permissions, log retention and legacy CA upgrades.
 
-Start the server and open the local URL it prints. In a second terminal, issue the browser login credential using the same data directory:
+Start the server and open the local URL it prints. In a second terminal, set `wardrobe_data` to the backend data directory and issue the browser login credential.
 
 ```bash
 cargo run --locked --release -- --data-dir "$wardrobe_data" operator login
 ```
 
-Set `wardrobe_data` to the directory passed to the running server. The credential is valid for one login within ten minutes. Issuing another immediately invalidates the first.
+The credential is valid for one login within ten minutes. Issuing another immediately invalidates the first.
 
 For a physical iPhone or iPad, start the device HTTPS listener and obtain the CA fingerprint locally. Set `wardrobe_tls_name` to the LAN address or DNS name the device will use.
 
@@ -31,13 +31,12 @@ In a second terminal:
 cargo run --locked --release -- --data-dir "$wardrobe_data" operator trust
 ```
 
-Enter the printed CA fingerprint and `https://<server-name>:8789` in the app, save the profile, then enter the code issued from **Pair a device** in the local browser. By default the operator browser stays on `http://127.0.0.1:8787`, the local MCP bridge uses port 8788, and the HTTPS API uses port 8789. With a custom `--port`, these are the base port, base + 1 and base + 2. `operator ca` writes the public CA certificate in DER format to standard output. The private issuing key stays in the server's data directory.
+Enter the printed CA fingerprint and the backend's HTTPS URL in the app. For example, use `https://wardrobe.local:8789` when the certificate covers that name. Save the profile, then enter the code issued from **Pair a device** in the local browser. By default the operator browser stays on `http://127.0.0.1:8787`, the local MCP bridge on Unix uses port 8788, and the device HTTPS API uses port 8789. With a custom `--port`, these are the base port, base + 1 and base + 2. `operator ca` writes the public CA certificate in DER format to standard output. The private issuing key stays in the server's data directory.
 
-When upgrading an existing data directory, first verify its ownership and the saved CA files locally. The server requires the certificate directory and private key to be accessible only to their owner. For an existing directory and key that you own, these commands repair their Unix modes:
+When upgrading an existing data directory, review its ownership and saved CA files. On Unix, the managed permission repair handles both legacy CA files and active CA generations. [Storage permission repair](docs/STORAGE.md)
 
 ```bash
-chmod 700 "$wardrobe_data/certs"
-chmod 600 "$wardrobe_data/certs/ca-key.pem"
+cargo run --locked --release -- --data-dir "$wardrobe_data" doctor --fix-permissions
 ```
 
 The first successful upgrade records the SHA-256 fingerprint of the CA in SQLite. An interruption during the approval migration preserves the pre-upgrade rows. Old pairing codes expire on upgrade, including unused codes. A missing or replaced pinned CA requires the original matching certificate and key from the operator's backup.
@@ -62,74 +61,66 @@ Constraints for this repository:
 
 ## Current status
 
-The repository now has a working local-first stack:
+The 29 P0/P1 tasks are complete. The backlog records their verification evidence and the 11 deferred P2 enhancements. [Project status](TASKS.md)
 
-- Rust backend binary project exists and builds
-- Project guidance, backlog tracking, and core docs are initialized
-- CLI commands exist for `init`, `doctor`, `serve`, `backup`, `export`, and `mcp serve`
-- Data directory resolution and layout management are implemented
-- SQLite migrations create the initial schema for items, media, locations, movements, trips, trip items, and physical tags
-- Shared domain, repository, service, and app-context layers exist for health, item, location, and trip basics
+- The Rust backend manages the private data directory, SQLite migrations and wardrobe records for items, media, locations, movements, trips and physical tags.
 - The browser dashboard and status page show wardrobe counts. Failed forms show corrective guidance and a request ID that the operator can match to the local log.
 - A versioned JSON API foundation now ships under `/api/v1`
 - An embedded STDIO MCP server now ships for live wardrobe tool use
 - Item create/view/edit/delete flows and filesystem-backed media upload/deletion now work through the backend
 - Hierarchical locations and movement history now work through the backend, web UI, API, and MCP
-- Trip CRUD and packing-list status flows now work through the backend, web UI, API, and MCP
-- The native iOS app now stores a backend profile and can test `/api/v1/health` and `/api/v1/server-info`
-- The native iOS app can now list backend items, open item detail, create richer item records, and edit existing ones
-- The native iOS item forms now show inline red explanations for common validation mistakes before and after backend submission
-- The Apple clients upload one to eight verified photos or videos in a single batch. The browser streams saved videos and supports seeking. [Media formats and limits](docs/API.md#media-upload-and-download)
-- Physical tag registration and resolution groundwork now exists in the backend and API
-- The native iOS app now has a tag tools screen plus a scanner abstraction for future NFC/QR work
+- Trip creation and editing and packing-list status flows use the same backend across the web UI, API and MCP
+- The iOS/iPadOS and macOS companions share a SwiftUI target. iOS supports connection setup, trusted pairing, item browsing and editing, media, photo suggestions and manual tag lookup; the Mac provides the documented native subset. Locations and trips remain in the web UI, live scanning is not implemented, and there is no Bonjour discovery or offline wardrobe store. [Apple support matrix](docs/MACOS.md)
+- Apple clients upload one to eight verified photos or videos in a single batch. The browser streams saved videos and supports seeking. [Media formats and limits](docs/API.md#media-upload-and-download)
+- Physical tag registration and resolution groundwork exists in the backend and API; native clients support manual lookup only.
 - Shared item filtering and dashboard summaries now work across the backend, web UI, API, and MCP
-- Backup and structured JSON export now preserve real wardrobe data for recovery workflows
-- A single `cargo run --release` startup path now initializes missing local state, serves the browser and API on loopback, and exposes the authenticated local MCP listener
-- Codex-bin photo analysis can now suggest item fields through the backend, web item form, JSON API, iOS create flow, and MCP
+- SQLite backups support database recovery. JSON exports provide structured records and media metadata
+- A single `cargo run --locked --release` startup path now initializes missing local state, serves the browser and API on loopback, and exposes the authenticated local MCP listener on Unix
+- Codex-bin photo analysis can now suggest item fields through the backend, web item form, JSON API, Apple create flow, and MCP
 - A personal ChatGPT bootstrap-and-paste path now lets users prefill item fields through the same backend suggestion model without spending backend-side Codex quota
 - Items now support richer lifecycle, acquisition, care, condition, fit, and usage-context metadata with backend-derived wear metrics
-- The native iOS companion app now covers connection setup, item browsing, richer item detail, metadata-heavy item creation, media upload/deletion, item deletion, and tag-resolution groundwork
-- The native iOS companion app can now pair as a trusted device, store its backend-issued certificate bundle in Keychain, and maintain a reconnecting keepalive session against the backend pairing/session APIs
+- Apple companions can pair as trusted devices, store scoped certificate bundles in Keychain, and maintain reconnecting sessions. The Mac workflows and differences are documented in [docs/MACOS.md](docs/MACOS.md).
 - Structured operational logs and a separate audit trail now persist under `.data/logs/` with CLI- and env-configurable verbosity
 
 ## Repository layout
 
 ```text
-src/                  Rust backend binary and planned modules
-docs/                 API, MCP, Codex, iOS, and tag documentation
-ios/                  Native iOS companion app project
+src/                  Rust backend, CLI, services, repositories and transports
+docs/                 API, MCP, Codex, iOS, macOS, and release documentation
+ios/                  Shared native iOS/iPadOS and macOS companion app project
 assets/               Static assets for the server-rendered UI
 templates/            HTML templates
 migrations/           SQLite migrations
-openapi/              Generated or hand-authored API contract files
+openapi/              Versioned OpenAPI description for /api/v1
+scripts/              Local verification, CI and Apple release checks
 tests/                Backend integration and smoke tests
 ```
 
 ## Guide
 
-For the main GitHub-facing documentation hub that covers the backend, web app, iOS app, API, MCP, commands, storage, and verification workflow, start with [docs/](docs/).
+For the GitHub-facing documentation hub covering the backend, web app, iOS and macOS companions, API, MCP, commands, storage, and verification workflow, start with [docs/](docs/).
 
 ## Runtime commands
 
 Run the backend binary with:
 
-- `cargo run --release`
-- `cargo run -- help`
-- `cargo run -- init`
-- `cargo run -- doctor`
-- `cargo run -- serve`
-- `cargo run -- backup`
-- `cargo run -- export`
-- `cargo run -- logs recent`
-- `cargo run -- mcp serve`
-- `cargo run -- mcp connect`
+- `cargo run --locked --release`
+- `cargo run --locked -- help`
+- `cargo run --locked -- init`
+- `cargo run --locked -- doctor`
+- `cargo run --locked -- serve`
+- `cargo run --locked -- backup`
+- `cargo run --locked -- export`
+- `cargo run --locked -- logs recent`
+- `cargo run --locked -- mcp serve`
+- `cargo run --locked -- mcp connect`
 
 ## Operator workflow
 
 For live wardrobe state and actions:
 
 - start the backend with `cargo run --release`
-- let Codex attach through the local MCP path
+- configure [the appropriate MCP command](docs/MCP.md#recommended-local-workflow) for Codex
 - use the backend as the source of truth for reads and writes
 
 For item-photo field suggestions:
@@ -140,7 +131,7 @@ For item-photo field suggestions:
 
 Current command behavior:
 
-- running with no command starts the full local stack, auto-initializes the configured data directory if needed, binds HTTP to loopback by default, and starts a local MCP listener for Codex on `127.0.0.1:<http-port + 1>`
+- running with no command starts the full local stack, initializes the configured data directory if needed, binds browser/API HTTP to loopback, and starts the MCP listener on Unix at `127.0.0.1` on the HTTP base port plus one. `--lan` enables companion HTTPS on the base port plus two. Operator HTTP and MCP stay on loopback
 - `init` creates the external data directory layout, creates `wardrobe.sqlite3`, and runs SQLite migrations
 - `run`, `serve`, `mcp serve`, and export-backed flows automatically apply pending migrations on an existing initialized data directory
 - `doctor` checks the resolved config, filesystem layout, writability, and database schema health
@@ -148,7 +139,7 @@ Current command behavior:
 - `backup` writes an integrity-checked SQLite snapshot to `backups/`, including committed writes in the WAL
 - `export` writes a structured JSON snapshot of items, media metadata, locations, movements, trips, trip items, and physical tags
 - `mcp serve` starts the embedded MCP server over STDIO
-- `mcp connect` bridges STDIO to the local MCP listener started by the default `run` mode
+- `mcp connect` bridges STDIO to the local MCP listener on Unix
 - `logs recent` prints the latest warn/error or failed request/tool records from the local operations log
 - `--log-level error|warn|info|debug` changes the operational logging verbosity for any command
 
@@ -165,7 +156,7 @@ Overrides:
 - `--host HOST`
 - `--port PORT`
 - `--data-dir PATH`
-- `--lan` enables the optional device HTTPS listener. Use `--tls-name` or `MYWARDROBEHELPER_TLS_NAME` for the reachable certificate name or IP.
+- `--lan` enables the companion HTTPS listener on base port + 2 without exposing operator HTTP; provide `--tls-name NAME` or `MYWARDROBEHELPER_TLS_NAME` for the reachable certificate identity. A physical iPhone/iPad uses this verified HTTPS endpoint, not the loopback browser URL.
 - `--log-level LEVEL`
 - `MYWARDROBEHELPER_HOST`
 - `MYWARDROBEHELPER_PORT`
@@ -222,9 +213,9 @@ cargo test --locked --all-features
 cargo build --locked --release --all-features
 ```
 
-For Apple builds, discover the installed Xcode, Swift compiler and available destinations on the build Mac. Use unsigned generic destinations for compilation and a locally available simulator for tests. The [iOS guide](docs/IOS.md#verification-note) has the commands. Run CLI and HTTP checks with temporary data and a loopback listener as described in the [verification instructions](AGENTS.md#required-baseline-commands).
+For Apple builds and tests, use the discovered Xcode destinations and unsigned simulator/device builds. `scripts/verify_local.sh` runs the local Rust, throwaway-data, iOS, macOS, and iOS UI gates; see [verification instructions](docs/VERIFY_LOCAL.md) and the [iOS](docs/IOS.md) and [macOS](docs/MACOS.md) support guides.
 
-On a Mac with Xcode, run `scripts/verify_apple_release.sh` to validate the installed app identity, icons, privacy manifest, local networking and sandbox entitlements in the iOS and macOS build products. [Apple build and release checks](docs/APPLE_RELEASE.md)
+On a Mac with Xcode, `scripts/verify_apple_release.sh` checks app identity, icons, privacy manifest, local networking and sandbox entitlements in temporary iOS and macOS products. It does not distribute or upload them. [Apple build and release checks](docs/APPLE_RELEASE.md)
 
 ## Workflow
 

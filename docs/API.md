@@ -14,14 +14,14 @@ The JSON API foundation is available under `/api/v1`. It currently covers:
 - location list/create/get
 - trip list/create/get/update
 - trip item list/create/update/delete
-- physical tag list/create/get/resolve
+- physical tag list/create/get/update/delete/resolve
 - trusted device pairing and backend session primitives
 - shared item filtering via query parameters
 - a stable JSON error envelope
 
 ## Versioning
 
-- The [shared v1 contract](V1_CONTRACT.md) defines route roles, nullable PATCH fields, error codes, media limits and the device enrollment upgrade. OpenAPI operations with `x-runtime-task` reserve a method for its named implementation task. Check the [task ledger](../TASKS.md) for runtime enforcement status.
+- The [shared v1 contract](V1_CONTRACT.md) defines route roles, nullable PATCH fields, error codes, media limits and the device enrollment upgrade. The [OpenAPI document](../openapi/openapi.json) describes the implemented operations.
 - Run `cargo test --locked --all-features contract_` for the HTTP route, Rust serialization, OpenAPI and MCP declaration checks. Apple tests use the same examples in `tests/fixtures/contracts/`.
 - Base path: `/api/v1`
 - Content type: `application/json`
@@ -135,6 +135,8 @@ Trips use the same calendar. A trip can begin and end on the same day. When both
 - State-changing API calls also emit audit records under `.data/logs/audit.log`.
 
 `GET /api/v1/server-info`
+
+The item, location and trip counts require an active device session. An anonymous request returns HTTP 401 with `SESSION_REQUIRED`. Use `GET /api/v1/health` for an anonymous readiness check.
 
 ```json
 {
@@ -586,7 +588,7 @@ With the local operator cookie, `DELETE /api/v1/trusted-devices/:id` revokes the
 
 ## Error contract
 
-Every API error uses the same top-level envelope:
+API handler errors use a shared envelope. Match `error.request_id` to the `X-Request-ID` response header.
 
 ```json
 {
@@ -595,7 +597,8 @@ Every API error uses the same top-level envelope:
     "message": "Item not found",
     "details": {
       "item_id": "does-not-exist"
-    }
+    },
+    "request_id": "http-1764172000990-9"
   }
 }
 ```
@@ -609,11 +612,15 @@ Current error codes include:
 - `MEDIA_TOO_LARGE`
 - `UNSUPPORTED_MEDIA_TYPE`
 - `ITEM_NOT_FOUND`
+- `ITEM_MEDIA_NOT_FOUND`
 - `LOCATION_NOT_FOUND`
 - `TRIP_NOT_FOUND`
+- `TRIP_ITEM_NOT_FOUND`
 - `TAG_NOT_FOUND`
-- `SERVICE_NOT_READY`
+- `CONFLICT`
 - `INTERNAL_ERROR`
+
+See the [session contract](V1_CONTRACT.md#trust-and-sessions) for authentication errors and the [media section](#media-upload-and-download) for analysis errors. `SERVICE_NOT_READY` is the initialization-error mapping. CLI startup and `doctor` diagnose initialization failures before the listener can start.
 
 ## Referenced records
 
@@ -683,7 +690,7 @@ The manual ChatGPT import path does not require the backend machine to run the l
 
 User-facing import path:
 
-1. copy the reusable bootstrap prompt from the browser item form, iOS create-item flow, or `GET /api/v1/items/suggestion-bootstrap`
+1. copy the reusable bootstrap prompt from the browser item form, Apple create-item flow, or `GET /api/v1/items/suggestion-bootstrap`
 2. paste it once into a personal ChatGPT chat
 3. upload one item photo there
 4. paste the returned `MWH_ITEM_SUGGESTION_V1` JSON into MyWardrobeHelper

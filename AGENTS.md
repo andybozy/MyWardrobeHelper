@@ -6,7 +6,7 @@
 - Keep one stable-Rust backend binary, SQLite structured storage, and filesystem media under the configured data directory.
 - Keep the browser UI server-rendered. Do not add a Node frontend, React, Tailwind, HTMX, Electron, or a second business-rule implementation.
 - Apple apps are clients only. Do not add a client-side authoritative wardrobe database.
-- The repository currently has one SwiftUI target that builds for iOS but fails for native macOS. Treat macOS work as shared-target work until an explicit platform split is approved.
+- iOS/iPadOS and native macOS share one SwiftUI app target. Support is limited to the workflows and OS versions documented in `docs/IOS.md` and `docs/MACOS.md`; do not infer full feature parity or split targets without an approved task.
 - Preserve both documented item-suggestion paths: backend-side Codex analysis and manual personal-ChatGPT paste/import. Both must pass through backend validation.
 
 Read `PROJECT_AUDIT.md`, `EXECUTION_PLAN.md`, and `TASKS.md` before implementation work. `TASKS.md` is the granular backlog; `EXECUTION_PLAN.md` owns ordering and path ownership; `PLANS.md` defines the required living-plan format.
@@ -17,7 +17,7 @@ Read `PROJECT_AUDIT.md`, `EXECUTION_PLAN.md`, and `TASKS.md` before implementati
 - Do not expand Apple feature parity, add live NFC/QR behavior, redefine backup/export as full restore, or choose mutual TLS/on-device key generation without the decision required by `TASKS.md`.
 - Never use or print production credentials, signing identities, Keychain contents, private keys, pairing codes, session tokens, or real wardrobe data.
 - Do not run destructive migrations, delete `.data`, or use the repository's real data directory for tests. Create a temporary data directory.
-- Until the P0 LAN authorization tasks are complete, bind audit/smoke servers explicitly to `127.0.0.1`; the no-argument `run` command currently exposes HTTP on the LAN.
+- Bind audit/smoke servers explicitly to `127.0.0.1`. `run` defaults to loopback; `--lan` enables the companion HTTPS listener on base port + 2 while operator HTTP and MCP stay on loopback.
 - Do not deploy, notarize, archive for distribution, contact production services, or make unrelated dependency upgrades.
 - Adding dependencies, changing public wire contracts, editing migrations already shipped, or touching many files requires an explicit task and a rollback note.
 
@@ -76,8 +76,9 @@ For a local HTTP smoke, use loopback and throwaway data. This exact baseline use
     sleep 1
   done
   test "$smoke_ready" -eq 0
-  curl --fail --silent http://127.0.0.1:18787/ >/dev/null
-  curl --fail --silent http://127.0.0.1:18787/api/v1/server-info >/dev/null
+  curl --fail --silent --location http://127.0.0.1:18787/ >/dev/null
+  test "$(curl --silent --show-error --output "$smoke_root/anonymous-info.json" --write-out '%{http_code}' http://127.0.0.1:18787/api/v1/server-info)" = 401
+  jq -e '.error.code == "SESSION_REQUIRED"' "$smoke_root/anonymous-info.json" >/dev/null
 )
 ```
 
@@ -131,7 +132,7 @@ find ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS \
     -sdk "$sdk_path" -target "arm64-apple-ios${sdk_version}-simulator"
 ```
 
-Do not use placeholder paths such as `ios/...` or an undiscovered `<device-id>` in verification evidence.
+Do not use placeholder paths such as `ios/...` or an undiscovered `<device-id>` in verification evidence. The app and UI-test schemes are `MyWardrobeHelperiOS` and `MyWardrobeHelperUITests`; `scripts/verify_local.sh` runs the configured non-deploying local gates. See `docs/VERIFY_LOCAL.md`, `docs/MACOS.md`, and `docs/APPLE_RELEASE.md` for the current test, platform, and release-artifact boundaries.
 
 ## Coding conventions
 

@@ -809,3 +809,7 @@ Notes:
 ## SEC-066 — Automate repository quality and security checks
 
 - CI-001. Verify Rust, OpenAPI, migrations, dependency advisories and licenses, full Git history, coverage and Apple products using pinned tools on appropriate runners. Record hosted evidence before closing the unit.
+
+## SEC-067 — Reconcile operator and developer documentation
+
+- DOC-001. Reconcile the operator, API, MCP, Apple and developer guides with the shipped implementation. Verify paths, command examples, route and tool inventories and the final completion checklist against disposable local state.

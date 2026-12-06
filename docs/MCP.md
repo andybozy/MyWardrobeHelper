@@ -8,18 +8,7 @@ This avoids browser scraping and keeps the Rust backend as the source of truth.
 
 ## Transport
 
-Command:
-
-- `cargo run --release`
-- `cargo run -- mcp serve`
-- `cargo run -- mcp connect`
-
-Current transport:
-
-- shared local TCP listener on `127.0.0.1:<http-port + 1>` when the default full-stack runtime is active
-- STDIO for the standalone `mcp serve` command
-- newline-delimited JSON-RPC messages
-- no HTTP MCP transport yet
+On Unix, `run` starts the authenticated MCP bridge on IPv4 loopback at the HTTP base port plus one. The default bridge address is `127.0.0.1:8788`. All platforms support standalone STDIO through `mcp serve`. Both transports use newline-delimited JSON-RPC.
 
 The server supports initialization, `tools/list`, `tools/call`, and `ping`.
 
@@ -32,11 +21,27 @@ Operational note:
 
 ## Recommended local workflow
 
-1. Run `cargo run --release`.
-2. Configure Codex to run `cargo run --quiet --release -- mcp connect --data-dir .data`.
-3. Pass the server's `--port` to `mcp connect` if you changed it from the default.
+Set `wardrobe_data` to the backend data directory and `wardrobe_http_port` to the HTTP base port. With the default configuration from the repository root, use `.data` and `8787`. On Unix, start the backend in one terminal.
 
-`mcp connect` uses STDIO with Codex and authenticates to the running backend on loopback before forwarding JSON-RPC. Run both commands as the local operator and point them at the same data directory. On Unix, `run` creates `mcp-bridge/` with mode `0700` and an owner-only credential with mode `0600`. Keep that directory private. A missing credential means the corresponding backend has yet to initialize its bridge. On other platforms, `run` starts the HTTP server and prints a message directing the operator to `mywardrobehelper mcp serve` over STDIO. Use the same data directory with this command.
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" --port "$wardrobe_http_port" run
+```
+
+With the backend running, use the same directory and base port in a second terminal or configure Codex to launch the bridge. [Codex configuration](CODEX_SETUP.md#project-local-codex-config)
+
+```bash
+cargo run --locked --quiet --release -- --data-dir "$wardrobe_data" --port "$wardrobe_http_port" mcp connect
+```
+
+`mcp connect` uses STDIO with Codex and authenticates to the backend before forwarding requests. Run both processes as the local operator. The backend creates `mcp-bridge/` under the data directory with mode `0700` and its `mcp-bridge/credential` with mode `0600`. Both paths must belong to the operator. If the credential is missing, verify that `run` started successfully and that both processes use the same directory. [Storage diagnostics](STORAGE.md)
+
+When the client closes its input, the connector forwards any pending server replies before it exits. Stopping the backend also closes the connector, even if the client keeps its input open.
+
+On other platforms, use `run` for the HTTP server and configure Codex to launch the standalone command with the same data directory.
+
+```bash
+cargo run --locked --quiet --release -- --data-dir "$wardrobe_data" mcp serve
+```
 
 ## Current tool surface
 

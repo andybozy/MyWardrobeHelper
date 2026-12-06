@@ -4,13 +4,13 @@ The [v1 trust and session contract](V1_CONTRACT.md#trust-and-sessions) defines t
 
 ## Local operator sign-in
 
-Start the backend and use the exact loopback URL printed at startup. In a separate local terminal, run the following command using the same data directory as the backend.
+Start the backend and use the exact loopback URL printed at startup. In a separate local terminal, set `wardrobe_data` to the backend data directory and run the following command.
 
 ```bash
 cargo run --locked --release -- --data-dir "$wardrobe_data" operator login
 ```
 
-Set `wardrobe_data` to the operator's data directory. Enter the returned credential on the sign-in page. It expires after ten minutes and can be used once. Issuing another replaces the previous credential. The browser session uses a host-only, HttpOnly, SameSite=Strict cookie. It expires after 30 minutes idle or eight hours total.
+Enter the returned credential on the sign-in page. It expires after ten minutes and can be used once. Issuing another replaces the previous credential. The browser session uses a host-only, HttpOnly, SameSite=Strict cookie. It expires after 30 minutes idle or eight hours total.
 
 The browser gets a separate, ten-minute sign-in cookie and matching form token. Successful verification consumes the sign-in token and authenticated sign-in rotates the session cookie. Forms, including sign-out and file upload, use a token tied to that session. If a form token expires, reload the page and try again. A cookie stays on the configured loopback host and uses `HttpOnly` and `SameSite=Strict`. The operator listener uses loopback HTTP. The HTTPS device listener uses bearer authentication.
 
@@ -24,7 +24,7 @@ Invalid, expired and consumed codes return `PAIRING_INVALID`. Enrollment limits 
 
 ## Enable HTTPS for a device on your network
 
-Set `wardrobe_tls_name` to the LAN DNS name or IP address that the device will use for the server URL. Start the server and run the trust commands locally with the same data directory.
+Set `wardrobe_tls_name` to the LAN DNS name or IP address that the device will use for the server URL. Start the server. Run the trust commands in a second local terminal with the same data directory.
 
 ```bash
 cargo run --locked --release -- --data-dir "$wardrobe_data" --lan --tls-name "$wardrobe_tls_name" run
@@ -35,7 +35,7 @@ cargo run --locked --release -- --data-dir "$wardrobe_data" operator trust
 cargo run --locked --release -- --data-dir "$wardrobe_data" operator ca > wardrobe-ca.der
 ```
 
-By default, the browser and local device API use HTTP on loopback port 8787, MCP uses loopback port 8788, and the external device API uses HTTPS on port 8789. A custom base port shifts the operator, MCP and external HTTPS ports together. The `operator trust` command prints the SHA-256 fingerprint of the public CA certificate. The optional `operator ca` command writes the public certificate in DER form. Verify the fingerprint through the separate local terminal channel before entering a pairing code. The app verifies the CA, server name and chain before sending your approval or device credentials.
+By default, the browser and local device API use HTTP on loopback port 8787. With `run` on Unix, the MCP bridge uses port 8788. When enabled, the device HTTPS listener uses port 8789. A custom HTTP base port shifts the enabled listeners together. The `operator trust` command prints the SHA-256 fingerprint of the public CA certificate. The optional `operator ca` command writes the public certificate in DER form. Verify the fingerprint through the separate local terminal channel before entering a pairing code. The app verifies the CA, server name and chain before sending your approval or device credentials.
 
 Fresh CA certificates declare certificate-signing and revocation-list-signing Key Usage. A strict TLS client can reject a legacy CA that lacks those extensions. The server preserves an existing pinned certificate. If a replacement CA is explicitly chosen, verify its new fingerprint locally and enroll the companion again. For the offline repair procedure, the required fingerprint checks and rollback commands, see [local storage and recovery](STORAGE.md).
 

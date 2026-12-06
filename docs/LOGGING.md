@@ -25,7 +25,7 @@ Rotated files are kept beside the current files as:
 - `audit.log.2`
 - `audit.log.3`
 
-The first implementation rotates when a current log file reaches roughly 5 MB.
+Each log rotates at a threshold of 5 MiB.
 
 ## Operational vs audit logs
 
@@ -78,14 +78,14 @@ Representative audit record:
 
 ## Verbosity control
 
-Use either the CLI flag or the environment variable:
+Set `wardrobe_data` to the backend data directory. From the repository root, use `.data` for the default configuration. Set the log level with a CLI flag or an environment variable.
 
 ```bash
-cargo run -- --log-level debug doctor
+cargo run --locked -- --data-dir "$wardrobe_data" --log-level debug doctor
 ```
 
 ```bash
-MYWARDROBEHELPER_LOG_LEVEL=warn cargo run --release
+MYWARDROBEHELPER_LOG_LEVEL=warn cargo run --locked --release -- --data-dir "$wardrobe_data" run
 ```
 
 Supported levels:
@@ -124,31 +124,31 @@ MCP request logs include a request identifier derived from the incoming JSON-RPC
 Common local workflows:
 
 ```bash
-tail -n 50 .data/logs/operations.log
+tail -n 50 "$wardrobe_data/logs/operations.log"
 ```
 
 ```bash
-tail -n 50 .data/logs/audit.log
+tail -n 50 "$wardrobe_data/logs/audit.log"
 ```
 
 ```bash
-rg "mcp.tool|http.request|db.migrate" .data/logs/operations.log
+rg "mcp.tool|http.request|db.migrate" "$wardrobe_data/logs/operations.log"
 ```
 
 ```bash
-rg "item.move|pairing.complete|session.open" .data/logs/audit.log
+rg "item.move|pairing.complete|session.open" "$wardrobe_data/logs/audit.log"
 ```
 
 ```bash
-cargo run -- logs recent
+cargo run --locked -- --data-dir "$wardrobe_data" logs recent
 ```
 
 ```bash
-rg 'http-1764172000990-9' .data/logs/operations.log
+rg 'http-1764172000990-9' "$wardrobe_data/logs/operations.log"
 ```
 
 ```bash
-rg 'mcp.tool|wardrobe.delete_item' .data/logs/operations.log
+rg 'mcp.tool|wardrobe.delete_item' "$wardrobe_data/logs/operations.log"
 ```
 
 Common local problems to inspect this way:
@@ -161,13 +161,6 @@ Common local problems to inspect this way:
 
 ## Doctor and status surfaces
 
-`cargo run -- doctor` now reports:
+`doctor` reports the two log paths, active level, storage-permission checks and the latest recent issue. Use the local `logs recent` command to view the recent issue summary.
 
-- the operations log path
-- the audit log path
-- the active log level
-- whether the logs directory is writable
-
-The browser `System Status` page surfaces the same doctor output.
-
-It now also shows a recent-issues table sourced from the same local operations log summary used by `cargo run -- logs recent`.
+The signed-in browser’s **System Status** page shows database availability and aggregate wardrobe counts. Use the commands on the backend computer for operational details.

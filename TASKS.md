@@ -52,7 +52,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | DONE | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
 | CI-001 | P1 | Tooling deficiency | DONE | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
-| DOC-001 | P1 | Documentation defect | READY | Documentation | CI-001 | Accurate commands/contracts/status without local links |
+| DOC-001 | P1 | Documentation defect | DONE | Documentation | CI-001 | Accurate commands/contracts/status without local links |
 | DEP-001 | P2 | Technical debt | DEFERRED | Server/dependencies | CI-001 | Deliberate dependency and package-metadata maintenance |
 | DISC-001 | P2 | Optional improvement | DEFERRED | Apple/networking | REL-001 | Bonjour discovery |
 | SCAN-001 | P2 | Optional improvement | DEFERRED | Apple/tags | REL-001 | Live NFC/QR scanner implementation |
@@ -185,7 +185,7 @@ Absolute paths recorded as command working-directory evidence in `PROJECT_AUDIT.
 
 ### V-DOC-DIFF
 
-This is the future DOC-001 zero-match gate. It intentionally fails at the audit baseline on the legacy documentation findings mapped to DOC-001; it is not AUD-001's checkpoint gate.
+This gate rejects machine-local Markdown links and placeholder device paths in the published guides. AUD-001 records the original documentation baseline.
 
 ```bash
 if rg -n '\]\((file://)?/Users/[^)]*\)' README.md docs; then
@@ -226,7 +226,7 @@ bash -n scripts/verify_local.sh
 scripts/verify_local.sh
 ```
 
-These exact commands are unavailable at baseline because `scripts/verify_local.sh` does not exist. QA-001 creates the command and its failure-propagation/cleanup self-test without editing production or centrally owned paths.
+QA-001 added the local verification command and its failure-propagation and cleanup self-test. Both operate on disposable state.
 
 ## Verification profile and parallelization matrix
 
@@ -642,13 +642,14 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### DOC-001 — Reconcile user/operator/developer documentation
 
-- Status: `READY`
+- Status: `DONE` in SEC-067
 - Owner: documentation integrator
 - Affected paths: README, `docs/API.md`, `docs/MCP.md`, `docs/CODEX_SETUP.md`, `docs/IOS.md`, Mac docs, `docs/TAGS.md`, scoped AGENTS files
 - Dependencies: CI-001
 - Acceptance criteria: commands contain no ellipses or machine-specific paths; API/tag/session/suggestion/auth/media semantics match tests; current iOS/macOS scope is explicit; future work is labeled; setup guidance is consistent.
 - Verification: link/path scan, command smoke on a clean throwaway root, contract-doc comparison, `git diff --check`.
 - Baseline evidence: stale/malformed API sections, local links, placeholder commands, and no Mac docs.
+- Completion evidence: 2026-12-06. V-DOC-DIFF and the staged-tree guide checks exited 0 for 19 documents, 117 local links, 51 anchors, 51 Bash blocks, 33 JSON blocks, one TOML block and four shell scripts. The Release binary matched all 43 documented HTTP operations across 29 path patterns and all 26 MCP tools. The exact operator and combined HTTP/MCP smoke blocks passed on port 18787. A fresh data directory passed enrollment, CLI diagnostics, backup, export and SQLite snapshot recovery. Final `scripts/verify_local.sh` exited 0 with 246 ordinary Rust tests and 48 native macOS, 43 iOS contract and three UI tests. The three pre-existing working edits were preserved.
 
 ## P2 tasks requiring a product or maintenance decision
 

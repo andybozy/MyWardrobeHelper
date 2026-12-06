@@ -2,9 +2,9 @@
 
 These instructions apply under `ios/` and supplement the repository root `AGENTS.md`.
 
-- There is currently one shared SwiftUI app target named `MyWardrobeHelperiOS`. iOS builds; native macOS is declared but currently fails. Do not assume separate targets or schemes.
+- The shared SwiftUI app target `MyWardrobeHelperiOS` builds for iOS, iPadOS and native Apple silicon macOS. Use its shared app and contract scheme. The iOS UI tests have the separate `MyWardrobeHelperUITests` scheme.
 - Keep backend data canonical. `UserDefaults` may store connection preferences and Keychain may store scoped credentials; neither may become a wardrobe source of truth.
-- Keep one authenticated transport/session state shared by feature view models once the contract milestone defines it. Do not create feature-local authentication rules.
+- Keep one authenticated transport and session state shared by the feature view models. Do not create feature-local authentication rules.
 - Contract changes to `Models/APIModels.swift` and `Networking/APIClient.swift` require the single API-contract owner and matching Rust/OpenAPI changes.
 - Isolate platform differences such as device name, clipboard, loopback validation, transport labels, photo handling, sandbox entitlements, and lifecycle events behind minimal shared boundaries.
 - Bind stored credentials to a normalized backend identity. Never log or display private keys, full session tokens, or pairing secrets.
@@ -46,7 +46,7 @@ xcodebuild \
   build
 ```
 
-Native macOS validation, required only after the macOS support task is active:
+Native macOS validation:
 
 ```bash
 xcodebuild \
@@ -59,4 +59,4 @@ xcodebuild \
   build
 ```
 
-The scheme has no test action at the audit baseline. Once test targets are added, run `xcodebuild test` on a discovered iOS simulator and on macOS for every claimed shared behavior. Record the exact destination, Xcode version, exit status, and first failure.
+Run the [shared contract tests](../TASKS.md#v-contract) on a discovered iOS simulator and native macOS. The [local verification guide](../docs/VERIFY_LOCAL.md) documents the iOS UI scheme and the unsigned app build matrix. Record the destination, Xcode version, exit status, and first failure.

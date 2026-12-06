@@ -120,13 +120,13 @@ The project targets iPhone and iPad from version 26.5 and uses the same SwiftUI 
 2. Choose an iPhone simulator or a physical iPhone/iPad.
 3. Build and run the app.
 
-Backend setup and operator access are described in [Connections](CONNECTIONS.md). Use the operator listener or CLI locally to issue a short-lived pairing approval.
+Backend setup and operator access are described in [Connections](CONNECTIONS.md). Sign in to the local browser with a credential from `operator login`, then open **Pair a device** to issue the short-lived approval. The [operator API](API.md#implemented-endpoints) also supports issuing approvals.
 
 ## Base URL configuration
 
 Enter only the scheme, host and optional port in Connection. For example, enter `https://wardrobe.local:8789` when the Mac's server certificate covers that name, or use its LAN IP when the certificate covers that address. A physical iPhone or iPad requires HTTPS and a reachable LAN address. The simulator and native Mac may also use a configured same-Mac loopback API.
 
-For HTTPS, ask the operator for the server CA's SHA-256 fingerprint and enter it before saving. Save verifies trust for a changed origin or fingerprint. The app compares the public CA in the presented chain against the fingerprint and verifies the server name, expiry and chain. It sends secrets only after that verification. If the certificate changes, confirm the new fingerprint with the operator and pair again.
+For HTTPS, ask the operator for the server CA's SHA-256 fingerprint and enter it before saving. Save verifies trust for a changed origin or fingerprint. The app compares the public CA in the presented chain against the fingerprint and verifies the server name, expiry and chain. It sends secrets only after that verification. If the issuing CA changes, confirm the new fingerprint with the operator and pair again.
 
 Saving a new profile selects that origin and fingerprint. The app can reuse an existing credential when you reselect its original profile. Older unscoped credentials require a fresh pairing code. The app keeps the legacy record until the replacement has been saved and read back for its selected profile. Keychain stores device credentials. The app keeps session tokens in memory.
 

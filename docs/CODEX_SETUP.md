@@ -23,8 +23,8 @@ Codex work should follow the section workflow:
 
 The project now supports two Codex MCP paths:
 
-- shared full-stack runtime: `cargo run --release`
-- standalone STDIO runtime: `mywardrobehelper mcp serve`
+- authenticated bridge to the running backend on Unix
+- standalone STDIO through `mcp serve`
 
 Codex should use the local wardrobe MCP server for live wardrobe state and actions instead of inferring from HTML or source files.
 
@@ -59,10 +59,10 @@ A repository-scoped example is committed at `.codex/config.toml.example`.
 Typical setup:
 
 1. Copy `.codex/config.toml.example` to `.codex/config.toml`
-2. Run `cargo run --release`
+2. Run `cargo run --locked --release -- run`
 3. Let Codex attach with `cargo run --quiet --release -- mcp connect --data-dir .data`
 
-Point the `args` line in `.codex/config.toml` at the same data directory and HTTP port as `run`. Run Codex as the same local operator as the backend.
+Set the `--data-dir` argument in `.codex/config.toml` to the backend data directory. For a custom HTTP base port, add `--port` and that port to `args`. Run Codex as the same local operator as the backend.
 
 What this config does:
 
@@ -71,7 +71,13 @@ What this config does:
 - keeps the data-directory expectation explicit in the repository config
 - avoids hard-coded absolute paths or secrets
 
-The default runtime auto-initializes missing local state and binds to loopback. On Unix, the MCP listener uses the port immediately after the HTTP port. The bridge and backend authenticate each other with an owner-only credential in the data directory before they forward JSON-RPC. On other platforms, start the HTTP server with `run` and configure Codex to use `mywardrobehelper mcp serve` with the same data directory.
+The default runtime auto-initializes missing local state and binds to loopback. On Unix, the MCP listener uses the port immediately after the HTTP base port. The bridge and backend authenticate each other with the owner-only credential at `mcp-bridge/credential` under the data directory. [Bridge setup and permissions](MCP.md#recommended-local-workflow)
+
+On other platforms, start the HTTP server with `run` and configure Codex for standalone STDIO by using the following `args` line with `command = "cargo"`. Replace `.data` with the actual backend data directory when using a custom location.
+
+```toml
+args = ["run", "--locked", "--quiet", "--release", "--", "--data-dir", ".data", "mcp", "serve"]
+```
 
 ## Local codex binary integration
 
@@ -88,7 +94,7 @@ Current workflow:
 1. Copy the reusable bootstrap prompt from the browser item form or from `GET /api/v1/items/suggestion-bootstrap`.
 2. Paste that prompt into your own ChatGPT chat once.
 3. Upload one item photo there.
-4. Paste the returned `MWH_ITEM_SUGGESTION_V1` JSON back into the browser item form or the iOS create-item flow.
+4. Paste the returned `MWH_ITEM_SUGGESTION_V1` JSON back into the browser item form or the Apple create-item flow.
 5. Let the backend validate and normalize the pasted payload before you save the item.
 
 What the user actually chooses between:
@@ -135,14 +141,14 @@ If upgrading Codex makes analysis unavailable, use manual import while restoring
 
 ## Manual development workflow
 
-- Run backend checks with `cargo fmt --all`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-features`.
+- Run backend checks with `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, and `cargo test --locked --all-features`.
 - Start the full local stack with `cargo run --release`.
 - Initialize local runtime state explicitly with `cargo run -- init` when you want migrations without starting the server.
 - Validate the local runtime state with `cargo run -- doctor`.
 - Inspect the local browser UI with `cargo run -- serve`.
 - Smoke the standalone MCP transport with `cargo run -- mcp serve`.
 - Attach a client to the shared MCP listener with `cargo run -- mcp connect`.
-- Create a structured durability snapshot with `cargo run -- export`.
+- Create a structured JSON export with `cargo run -- export`. [SQLite backup and export](BACKUP.md)
 - Create a SQLite backup with `cargo run -- backup`.
 - Summarize recent backend problems with `cargo run -- logs recent`.
 - Inspect the current command surface with `cargo run -- help`.

@@ -78,6 +78,73 @@ fn serve_guides_clearly_when_data_dir_is_missing() {
     );
 }
 
+#[tokio::test]
+async fn v3_operator_upgrade_retires_old_approval_secrets_and_rolls_back_on_failure() {
+    let sandbox = TestSandbox::new();
+    let earlier = sandbox.root.join("v3-migrations");
+    fs::create_dir_all(&earlier).unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    for name in [
+        "0001_initial_schema.sql",
+        "0002_item_lifecycle_metadata.sql",
+        "0003_trusted_device_pairing.sql",
+    ] {
+        fs::copy(source.join(name), earlier.join(name)).unwrap();
+    }
+    let opts = SqliteConnectOptions::new()
+        .filename(sandbox.root.join("fixture.sqlite3"))
+        .create_if_missing(true);
+    let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
+    sqlx::migrate::Migrator::new(earlier)
+        .await
+        .unwrap()
+        .run(&mut conn)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO items (id, name) VALUES ('sample', 'Example');
+         INSERT INTO pairing_approvals (id, pairing_code, status, expires_at) VALUES
+            ('open', 'fixture-one', 'pending', datetime('now', '+1 day')),
+            ('used', 'fixture-two', 'consumed', CURRENT_TIMESTAMP);
+         CREATE TRIGGER reject_fixture_upgrade BEFORE UPDATE ON pairing_approvals
+            BEGIN SELECT RAISE(ABORT, 'fixture interruption'); END;",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let migrator = sqlx::migrate!();
+    assert!(migrator.run(&mut conn).await.is_err());
+    let partial: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='operator_login'")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(partial, 0);
+    sqlx::query("DROP TRIGGER reject_fixture_upgrade")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    migrator.run(&mut conn).await.unwrap();
+    let approvals: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id, status, pairing_code FROM pairing_approvals ORDER BY id")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(
+        approvals,
+        vec![
+            ("open".into(), "expired".into(), "retired:open".into()),
+            ("used".into(), "consumed".into(), "retired:used".into()),
+        ]
+    );
+    let preserved: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE id='sample' AND name='Example'")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(preserved, 1);
+}
+
 struct TestSandbox {
     root: PathBuf,
     data_dir: PathBuf,

@@ -1,130 +1,27 @@
 # Trusted Device Connections
 
-The [v1 trust and session contract](V1_CONTRACT.md#trust-and-sessions) defines the security upgrade for the LAN API, browser and MCP bridge. AUTH-001 through AUTH-003 track runtime enforcement. The historical pairing primitives described below still permit anonymous wardrobe requests until enforcement lands. For local testing, use a throwaway data directory and bind to `127.0.0.1`.
+The [v1 trust and session contract](V1_CONTRACT.md#trust-and-sessions) defines the operator, Apple device and MCP trust boundaries. Follow [the task ledger](../TASKS.md) for runtime availability.
 
-## Current status
+## Local operator sign-in
 
-The iOS companion app now talks to the backend over the ordinary local JSON API plus a certificate-backed trusted-device pairing and keepalive session flow.
+Start the backend and use the exact loopback URL printed at startup. In a separate local terminal, run the following command using the same data directory as the backend.
 
-That is stronger than anonymous LAN access, but it is still not full mutual TLS for every request.
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" operator login
+```
 
-This document captures both the implemented model and the remaining future hardening direction.
+Set `wardrobe_data` to the operator's data directory. Enter the returned credential on the sign-in page. It expires after ten minutes and can be used once. Issuing another replaces the previous credential. The browser session uses a host-only, HttpOnly, SameSite=Strict cookie. It expires after 30 minutes idle or eight hours total.
 
-## Goals
+## Create and redeem an approval
 
-- keep the Rust backend as the source of truth
-- stay local-first and single-binary
-- support one user with a small number of trusted personal devices
-- distinguish approved devices from random machines on the LAN
-- support long-lived device presence instead of only one-off stateless requests
-- keep the design inspectable and understandable for future Codex sessions
+1. From the signed-in browser, open **Pair a device** to issue an approval. A local operator can also submit `POST /api/v1/pairing-approvals` with that session and the loopback origin.
+2. Transfer the displayed 12-character code to the Apple device. The backend displays it once, stores its digest and omits the code from later approval listings.
+3. Enter the code in the companion app. An approval lasts ten minutes. Completing enrollment consumes the approval and creates one trusted device in the same database transaction. The encrypted device connection delivers the certificate and private key once. The Mac and simulator can use the loopback server on the same host when the companion transport is available.
 
-## Chosen direction
+Invalid, expired and consumed codes return `PAIRING_INVALID`. Enrollment limits failures to five per actual peer and 30 globally in a ten-minute window. When a limit is reached, wait the number of seconds in `Retry-After`. The operator can inspect trusted device and session inventory through the local authenticated API.
 
-The project direction is:
+## Session availability and upgrade
 
-1. operator-approved pairing
-2. backend-issued device certificates
-3. one persistent authenticated session per paired device
-4. explicit heartbeat / keepalive
-5. reconnect and duplicate-session handling
+Health remains public. Device API operations require an active lease. The transitional certificate-only open endpoint returns `REPAIR_REQUIRED`. AUTH-002 adds challenge proof, usable leases, revocation and the opt-in LAN HTTPS listener. AUTH-003 adds session-bound CSRF proof to browser mutations. Browser and local MCP workflows work through the loopback stack.
 
-The certificate here is intended as a backend-issued device identity artifact, not as a cloud PKI product.
-
-Mutual TLS may still be a later refinement, but the immediate design goal is certificate-backed device identity plus a persistent authenticated local session.
-
-## Pairing model
-
-The current pairing flow works like this:
-
-1. A trusted operator starts from the backend machine or local browser UI.
-2. The backend creates a short-lived pairing approval, such as a pairing code.
-3. The iOS app presents a pairing screen where the user enters that code.
-4. The backend verifies the pairing approval and issues a device certificate bundle.
-5. The iOS app stores the certificate, private key, and CA bundle locally in Keychain.
-7. Future persistent sessions use that certificate-backed identity instead of anonymous LAN requests.
-
-Important properties:
-
-- pairing approvals must expire
-- approvals should be one-time use
-- devices must be revocable later
-- re-pairing should be possible after revocation or device reset
-
-## Persistent session model
-
-After pairing, the iOS app should establish one long-lived authenticated session to the backend.
-
-The current implementation uses the normal JSON API for session open, heartbeat, and close. A dedicated socket or mutually authenticated transport may still be a later refinement, but the intended behavior is already:
-
-- one active session per paired device
-- explicit authenticated handshake
-- periodic heartbeat or keepalive
-- backend-side stale-session timeout
-- reconnect after network drop or app foreground return
-- duplicate-session handling when the same paired device reconnects
-
-## Backend-tracked metadata
-
-The backend should track at least:
-
-- paired device id
-- device display name
-- certificate fingerprint
-- created / paired time
-- revoked time if applicable
-- last seen time
-- current connection status
-- current session start time
-- transport address when useful
-- last disconnect reason when practical
-
-## iOS client expectations
-
-The iOS app should eventually provide:
-
-- a pairing screen with code entry
-- a clear paired / unpaired status
-- a visible reconnect state
-- honest session error messages
-- secure-enough local storage for the paired-device private key and certificate
-
-The app should not grow a second source of truth. It remains a client of the backend.
-
-## Non-goals
-
-This design intentionally does not include:
-
-- cloud identity providers
-- multi-user SaaS auth
-- remote internet sync
-- push infrastructure
-- Android support
-
-## Backend status after SEC-037
-
-The backend now has the documented primitives for:
-
-- short-lived pairing approval issuance
-- pairing completion with backend-issued device certificates
-- trusted device persistence
-- backend-tracked device sessions
-- session heartbeat refresh
-- explicit session close
-- duplicate-session replacement for the same trusted device
-
-## Current status after SEC-038
-
-The iOS client now has:
-
-- pairing-code request and code-entry controls
-- Keychain-backed storage for the trusted-device bundle
-- trusted-session open, heartbeat, and close behavior
-- reconnect on foreground return
-- explicit forget-device handling
-
-Remaining future hardening directions:
-
-- generate the private key on-device instead of receiving it from the backend
-- add full mutual TLS or another stronger transport-level proof path
-- tighten device revocation and rotation workflows in the user-facing UI
+The operator-login migration retires previously issued approvals and retains their history. Issue a new code after upgrading. Device-key recovery follows the existing CA identity and the [v1 migration policy](V1_CONTRACT.md#trust-and-sessions).

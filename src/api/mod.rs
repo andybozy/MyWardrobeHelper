@@ -1,5 +1,12 @@
-use axum::extract::{FromRequest, Multipart, Path, Query, Request, State};
-use axum::http::StatusCode;
+mod pairing_limit;
+
+use std::net::SocketAddr;
+
+use axum::extract::{
+    ConnectInfo, DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State,
+};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -11,20 +18,30 @@ use crate::domain::patch::{
     PatchItemRequest, PatchPhysicalTagRequest, PatchTripItemRequest, PatchTripRequest,
 };
 use crate::domain::{
-    AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, DeviceSessionLease, Item,
-    ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location, MoveItemInput, Movement, NewItem,
-    NewItemMediaInput, NewLocation, NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem,
-    OpenDeviceSessionInput, PairingApproval, PhysicalTag, RefreshDeviceSessionInput,
-    ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, TrustedDevice,
+    AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, Item, ItemFilter, ItemMedia,
+    ItemPhotoAnalysisSuggestion, Location, MoveItemInput, Movement, NewItem, NewItemMediaInput,
+    NewLocation, NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem, PairingApproval,
+    PhysicalTag, ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, TrustedDevice,
     TrustedDeviceBundle, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
     UpdateTripItemInput,
 };
 use crate::error::AppError;
 use crate::infra::ResponseLogContext;
 
+pub use pairing_limit::PairingRateLimit;
+
+/// Assigned by the local web listener after validating the peer, host and operator cookie.
+#[derive(Clone, Copy)]
+pub(crate) struct OperatorPrincipal;
+
+/// Assigned by device authentication after validating an active lease.
+#[derive(Clone, Copy)]
+pub(crate) struct DevicePrincipal;
+
 #[derive(Clone)]
 struct ApiState {
     context: AppContext,
+    pairing: PairingRateLimit,
 }
 
 #[derive(Debug, Serialize)]
@@ -153,12 +170,6 @@ struct DeviceSessionResponse {
     expires_at: String,
     ended_at: Option<String>,
     end_reason: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct DeviceSessionLeaseResponse {
-    session: DeviceSessionResponse,
-    session_token: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -397,24 +408,6 @@ struct CompletePairingRequest {
     display_name: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct LegacyOpenDeviceSessionRequest {
-    device_id: String,
-    certificate_pem: String,
-    transport_kind: String,
-    transport_address: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct LegacyRefreshDeviceSessionRequest {
-    session_token: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct CloseDeviceSessionRequest {
-    reason: String,
-}
-
 #[derive(Debug, Serialize)]
 struct ErrorEnvelope {
     error: ErrorBody,
@@ -478,11 +471,49 @@ where
     }
 }
 
-pub fn router(context: AppContext) -> Router {
+pub fn device_router(context: AppContext, pairing: PairingRateLimit) -> Router {
+    public_routes()
+        .merge(device_routes().route_layer(middleware::from_fn(require_device)))
+        .merge(suggestion_routes().route_layer(middleware::from_fn(require_device)))
+        .merge(session_routes())
+        .fallback(api_not_found)
+        .with_state(ApiState { context, pairing })
+}
+
+pub(crate) fn loopback_router(context: AppContext, pairing: PairingRateLimit) -> Router {
+    public_routes()
+        .merge(operator_routes().route_layer(middleware::from_fn(require_operator)))
+        .merge(suggestion_routes().route_layer(middleware::from_fn(require_operator_or_device)))
+        .merge(device_routes().route_layer(middleware::from_fn(require_device)))
+        .merge(session_routes())
+        .fallback(api_not_found)
+        .with_state(ApiState { context, pairing })
+}
+
+fn public_routes() -> Router<ApiState> {
+    Router::new().route("/health", get(health_handler)).route(
+        "/pairing/complete",
+        post(complete_pairing_handler)
+            .layer(DefaultBodyLimit::max(2048))
+            .layer(middleware::from_fn(no_store)),
+    )
+}
+
+fn operator_routes() -> Router<ApiState> {
     Router::new()
-        .route("/health", get(health_handler))
-        .route("/server-info", get(server_info_handler))
-        .route("/items", get(list_items_handler).post(create_item_handler))
+        .route(
+            "/pairing-approvals",
+            get(list_pairing_approvals_handler)
+                .post(create_pairing_approval_handler)
+                .layer(middleware::from_fn(no_store)),
+        )
+        .route("/trusted-devices", get(list_trusted_devices_handler))
+        .route("/trusted-devices/{id}", get(get_trusted_device_handler))
+        .route("/device-sessions", get(list_device_sessions_handler))
+}
+
+fn suggestion_routes() -> Router<ApiState> {
+    Router::new()
         .route("/items/analyze-photo", post(analyze_item_photo_handler))
         .route(
             "/items/suggestion-bootstrap",
@@ -492,6 +523,12 @@ pub fn router(context: AppContext) -> Router {
             "/items/import-suggestion",
             post(import_item_suggestion_handler),
         )
+}
+
+fn device_routes() -> Router<ApiState> {
+    Router::new()
+        .route("/server-info", get(server_info_handler))
+        .route("/items", get(list_items_handler).post(create_item_handler))
         .route(
             "/items/{id}",
             get(get_item_handler)
@@ -529,29 +566,106 @@ pub fn router(context: AppContext) -> Router {
         .route("/tags", get(list_tags_handler).post(create_tag_handler))
         .route("/tags/resolve", post(resolve_tag_handler))
         .route(
-            "/pairing-approvals",
-            get(list_pairing_approvals_handler).post(create_pairing_approval_handler),
-        )
-        .route("/pairing/complete", post(complete_pairing_handler))
-        .route("/trusted-devices", get(list_trusted_devices_handler))
-        .route("/trusted-devices/{id}", get(get_trusted_device_handler))
-        .route("/device-sessions", get(list_device_sessions_handler))
-        .route("/device-sessions/open", post(open_device_session_handler))
-        .route(
-            "/device-sessions/{id}/heartbeat",
-            post(refresh_device_session_handler),
-        )
-        .route(
-            "/device-sessions/{id}/close",
-            post(close_device_session_handler),
-        )
-        .route(
             "/tags/{id}",
             get(get_tag_handler)
                 .patch(update_tag_handler)
                 .delete(delete_tag_handler),
         )
-        .with_state(ApiState { context })
+}
+
+fn session_routes() -> Router<ApiState> {
+    Router::new()
+        .route("/device-sessions/open", post(repair_required))
+        .route("/device-sessions/{id}/heartbeat", post(session_required))
+        .route("/device-sessions/{id}/close", post(session_required))
+}
+
+async fn require_operator(request: Request, next: Next) -> Response {
+    if request.extensions().get::<OperatorPrincipal>().is_some() {
+        return next.run(request).await;
+    }
+    let failure = if request.extensions().get::<DevicePrincipal>().is_some() {
+        ApiError::new(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            "A local operator session is required.",
+        )
+    } else {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "SESSION_REQUIRED",
+            "Sign in to the local operator interface.",
+        )
+    };
+    failure.into_response()
+}
+
+pub(crate) async fn require_device(request: Request, next: Next) -> Response {
+    if request.extensions().get::<DevicePrincipal>().is_some() {
+        return next.run(request).await;
+    }
+    if request.extensions().get::<OperatorPrincipal>().is_some() {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            "A trusted device session is required.",
+        )
+        .into_response();
+    }
+    session_required().await.into_response()
+}
+
+async fn require_operator_or_device(request: Request, next: Next) -> Response {
+    if request.extensions().get::<OperatorPrincipal>().is_some() {
+        return next.run(request).await;
+    }
+    require_device(request, next).await
+}
+
+async fn repair_required() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "REPAIR_REQUIRED",
+        "Upgrade the client and enroll the device again.",
+    )
+}
+
+async fn session_required() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "SESSION_REQUIRED",
+        "A trusted device session is required.",
+    )
+}
+
+pub(crate) fn forbidden_response(code: &'static str, message: &'static str) -> Response {
+    ApiError::new(StatusCode::FORBIDDEN, code, message).into_response()
+}
+
+async fn api_not_found() -> ApiError {
+    ApiError::not_found("ROUTE_NOT_FOUND", "API route not found", None)
+}
+
+async fn no_store(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[cfg(test)]
+fn router(context: AppContext) -> Router {
+    // Existing request/response coverage exercises handlers independently of authentication.
+    public_routes()
+        .merge(operator_routes())
+        .merge(suggestion_routes())
+        .merge(device_routes())
+        .merge(session_routes())
+        .with_state(ApiState {
+            context,
+            pairing: PairingRateLimit::default(),
+        })
 }
 
 async fn health_handler() -> Json<HealthResponse> {
@@ -1355,8 +1469,37 @@ async fn create_pairing_approval_handler(
 
 async fn complete_pairing_handler(
     State(state): State<ApiState>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     ApiJson(request): ApiJson<CompletePairingRequest>,
-) -> Result<(StatusCode, Json<TrustedDeviceBundleResponse>), ApiError> {
+) -> Response {
+    let Some(axum::Extension(ConnectInfo(peer))) = peer else {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            "The connection peer is unavailable.",
+        )
+        .into_response();
+    };
+    let attempt = match state.pairing.reserve(peer.ip()) {
+        Ok(attempt) => attempt,
+        Err(wait) => {
+            let mut response = ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "RATE_LIMITED",
+                "Too many failed pairing attempts. Try again later.",
+            )
+            .into_response();
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from(
+                    wait.as_secs()
+                        .saturating_add(u64::from(wait.subsec_nanos() > 0))
+                        .max(1),
+                ),
+            );
+            return response;
+        }
+    };
     let bundle = state
         .context
         .service
@@ -1364,13 +1507,21 @@ async fn complete_pairing_handler(
             pairing_code: request.pairing_code,
             display_name: request.display_name,
         })
-        .await
-        .map_err(ApiError::from)?;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(TrustedDeviceBundleResponse::from(bundle)),
-    ))
+        .await;
+    if matches!(
+        &bundle,
+        Err(AppError::PairingInvalid | AppError::InvalidField { .. })
+    ) {
+        attempt.record_failure();
+    }
+    match bundle {
+        Ok(bundle) => (
+            StatusCode::CREATED,
+            Json(TrustedDeviceBundleResponse::from(bundle)),
+        )
+            .into_response(),
+        Err(error) => ApiError::from(error).into_response(),
+    }
 }
 
 async fn list_trusted_devices_handler(
@@ -1428,63 +1579,6 @@ async fn list_device_sessions_handler(
             .map(DeviceSessionResponse::from)
             .collect(),
     }))
-}
-
-async fn open_device_session_handler(
-    State(state): State<ApiState>,
-    ApiJson(request): ApiJson<LegacyOpenDeviceSessionRequest>,
-) -> Result<(StatusCode, Json<DeviceSessionLeaseResponse>), ApiError> {
-    let lease = state
-        .context
-        .service
-        .open_device_session(OpenDeviceSessionInput {
-            device_id: request.device_id,
-            certificate_pem: request.certificate_pem,
-            transport_kind: request.transport_kind,
-            transport_address: request.transport_address,
-        })
-        .await
-        .map_err(ApiError::from)?;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(DeviceSessionLeaseResponse::from(lease)),
-    ))
-}
-
-async fn refresh_device_session_handler(
-    State(state): State<ApiState>,
-    Path(id): Path<String>,
-    ApiJson(request): ApiJson<LegacyRefreshDeviceSessionRequest>,
-) -> Result<Json<DeviceSessionResponse>, ApiError> {
-    let session = state
-        .context
-        .service
-        .refresh_device_session(
-            &id,
-            RefreshDeviceSessionInput {
-                session_token: request.session_token,
-            },
-        )
-        .await
-        .map_err(ApiError::from)?;
-
-    Ok(Json(DeviceSessionResponse::from(session)))
-}
-
-async fn close_device_session_handler(
-    State(state): State<ApiState>,
-    Path(id): Path<String>,
-    ApiJson(request): ApiJson<CloseDeviceSessionRequest>,
-) -> Result<StatusCode, ApiError> {
-    state
-        .context
-        .service
-        .close_device_session(&id, &request.reason)
-        .await
-        .map_err(ApiError::from)?;
-
-    Ok(StatusCode::NO_CONTENT)
 }
 
 impl ItemResponse {
@@ -1683,15 +1777,6 @@ impl From<DeviceSession> for DeviceSessionResponse {
     }
 }
 
-impl From<DeviceSessionLease> for DeviceSessionLeaseResponse {
-    fn from(value: DeviceSessionLease) -> Self {
-        Self {
-            session: DeviceSessionResponse::from(value.session),
-            session_token: value.session_token,
-        }
-    }
-}
-
 impl From<Location> for LocationResponse {
     fn from(value: Location) -> Self {
         Self {
@@ -1825,10 +1910,22 @@ fn trip_related_error(trip_id: &str) -> impl Fn(AppError) -> ApiError + '_ {
     }
 }
 
+impl ApiError {
+    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+            details: None,
+        }
+    }
+}
+
 impl From<AppError> for ApiError {
     fn from(value: AppError) -> Self {
         let status = match &value {
             AppError::InvalidArgument(_) | AppError::InvalidField { .. } => StatusCode::BAD_REQUEST,
+            AppError::PairingInvalid => StatusCode::UNAUTHORIZED,
             AppError::NotInitialized { .. } => StatusCode::SERVICE_UNAVAILABLE,
             AppError::Config(_) | AppError::Io { .. } | AppError::Database { .. } => {
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -2979,117 +3076,299 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pairing_and_device_session_routes_work() {
+    async fn classified_api_routes_require_the_right_principal() {
         let sandbox = ApiSandbox::new();
-        let app = router(sandbox.context().await);
+        let context = sandbox.context().await;
+        let pairing = PairingRateLimit::default();
+        let local = loopback_router(context.clone(), pairing.clone());
+        let device = device_router(context, pairing);
 
-        let created_approval = app
+        for (path, status, code) in [
+            ("/server-info", StatusCode::UNAUTHORIZED, "SESSION_REQUIRED"),
+            ("/items", StatusCode::UNAUTHORIZED, "SESSION_REQUIRED"),
+            (
+                "/pairing-approvals",
+                StatusCode::UNAUTHORIZED,
+                "SESSION_REQUIRED",
+            ),
+            (
+                "/trusted-devices",
+                StatusCode::UNAUTHORIZED,
+                "SESSION_REQUIRED",
+            ),
+            (
+                "/device-sessions",
+                StatusCode::UNAUTHORIZED,
+                "SESSION_REQUIRED",
+            ),
+            ("/unclassified", StatusCode::NOT_FOUND, "ROUTE_NOT_FOUND"),
+        ] {
+            let response = local
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_api_error(response, status, code).await;
+        }
+        let response = local
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/pairing-approvals")
+                    .extension(DevicePrincipal)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_api_error(response, StatusCode::FORBIDDEN, "FORBIDDEN").await;
+        let response = local
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/items")
+                    .extension(OperatorPrincipal)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_api_error(response, StatusCode::FORBIDDEN, "FORBIDDEN").await;
+
+        for (app, path) in [
+            (local.clone(), "/items/suggestion-bootstrap"),
+            (local, "/trusted-devices"),
+        ] {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .extension(OperatorPrincipal)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let response = device
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/server-info")
+                    .extension(DevicePrincipal)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = device
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/trusted-devices")
+                    .extension(OperatorPrincipal)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_api_error(response, StatusCode::NOT_FOUND, "ROUTE_NOT_FOUND").await;
+        let response = device
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        for (path, code) in [
+            ("/device-sessions/open", "REPAIR_REQUIRED"),
+            ("/device-sessions/synthetic/heartbeat", "SESSION_REQUIRED"),
+            ("/device-sessions/synthetic/close", "SESSION_REQUIRED"),
+        ] {
+            let response = device
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(path)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_api_error(response, StatusCode::UNAUTHORIZED, code).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn pairing_approval_can_be_read_once_and_consumed_once_under_concurrency() {
+        let sandbox = ApiSandbox::new();
+        let context = sandbox.context().await;
+        let pairing = PairingRateLimit::default();
+        let local = loopback_router(context.clone(), pairing.clone());
+        let device = device_router(context.clone(), pairing);
+        let approval = local
             .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/pairing-approvals")
+                    .extension(OperatorPrincipal)
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        json!({ "requested_device_name": "iPhone" }).to_string(),
+                        r#"{"requested_device_name":"Synthetic device"}"#,
                     ))
                     .unwrap(),
             )
             .await
-            .expect("create pairing approval response");
-        assert_eq!(created_approval.status(), StatusCode::CREATED);
-        let approval_body = to_json(created_approval.into_body()).await;
-        let pairing_code = approval_body["pairing_code"].as_str().unwrap().to_string();
+            .unwrap();
+        assert_eq!(approval.status(), StatusCode::CREATED);
+        assert_eq!(approval.headers()["cache-control"], "no-store");
+        let body = to_json(approval.into_body()).await;
+        let code = body["pairing_code"].as_str().unwrap();
+        assert_eq!(code.len(), 12);
+        let approval_id = body["id"].as_str().unwrap();
 
-        let completed = app
+        let listed = local
             .clone()
             .oneshot(
                 Request::builder()
-                    .method("POST")
-                    .uri("/pairing/complete")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        json!({
-                            "pairing_code": pairing_code,
-                            "display_name": "Andrea iPhone"
-                        })
-                        .to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .expect("complete pairing response");
-        assert_eq!(completed.status(), StatusCode::CREATED);
-        let bundle_body = to_json(completed.into_body()).await;
-        let device_id = bundle_body["device"]["id"].as_str().unwrap().to_string();
-        let certificate_pem = bundle_body["certificate_pem"].as_str().unwrap().to_string();
-
-        let listed_devices = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/trusted-devices")
+                    .uri("/pairing-approvals")
+                    .extension(OperatorPrincipal)
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
-            .expect("list trusted devices response");
-        assert_eq!(listed_devices.status(), StatusCode::OK);
+            .unwrap();
+        let approvals = to_json(listed.into_body()).await;
+        assert_eq!(approvals["approvals"][0]["id"], approval_id);
+        assert!(approvals["approvals"][0].get("pairing_code").is_none());
+        assert!(!approvals.to_string().contains(code));
 
-        let opened_session = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/device-sessions/open")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        json!({
-                            "device_id": device_id,
-                            "certificate_pem": certificate_pem,
-                            "transport_kind": "tcp",
-                            "transport_address": "127.0.0.1:9000"
-                        })
-                        .to_string(),
-                    ))
-                    .unwrap(),
-            )
+        let mut requests = tokio::task::JoinSet::new();
+        for host in 1..=16 {
+            let app = device.clone();
+            let request = pairing_request(code, ([192, 0, 2, host], 12345).into());
+            requests.spawn(async move { app.oneshot(request).await.unwrap() });
+        }
+        let mut enrolled = 0;
+        while let Some(response) = requests.join_next().await {
+            let response = response.unwrap();
+            if response.status() == StatusCode::CREATED {
+                enrolled += 1;
+                assert_eq!(response.headers()["cache-control"], "no-store");
+                let bundle = to_json(response.into_body()).await;
+                assert_eq!(bundle["device"]["display_name"], "Synthetic device");
+            } else {
+                assert_api_error(response, StatusCode::UNAUTHORIZED, "PAIRING_INVALID").await;
+            }
+        }
+        assert_eq!(enrolled, 1);
+        assert_eq!(
+            context.service.list_trusted_devices().await.unwrap().len(),
+            1
+        );
+        let response = local
+            .oneshot(pairing_request(code, ([127, 0, 0, 1], 12345).into()))
             .await
-            .expect("open device session response");
-        assert_eq!(opened_session.status(), StatusCode::CREATED);
-        let session_body = to_json(opened_session.into_body()).await;
-        let session_id = session_body["session"]["id"].as_str().unwrap().to_string();
-        let session_token = session_body["session_token"].as_str().unwrap().to_string();
+            .unwrap();
+        assert_api_error(response, StatusCode::UNAUTHORIZED, "PAIRING_INVALID").await;
+    }
 
-        let refreshed = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(format!("/device-sessions/{session_id}/heartbeat"))
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        json!({ "session_token": session_token }).to_string(),
-                    ))
-                    .unwrap(),
-            )
+    #[tokio::test]
+    async fn pairing_rejects_expired_approvals_and_limits_failures_per_peer() {
+        let sandbox = ApiSandbox::new();
+        let context = sandbox.context().await;
+        let approval = context
+            .service
+            .create_pairing_approval(NewPairingApproval {
+                requested_device_name: None,
+            })
             .await
-            .expect("heartbeat response");
-        assert_eq!(refreshed.status(), StatusCode::OK);
+            .unwrap();
+        let mut conn = crate::db::open_connection(&context.layout.database_file)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE pairing_approvals SET expires_at = '2000-01-01 00:00:00' WHERE id = ?")
+            .bind(approval.id)
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        let app = device_router(context.clone(), PairingRateLimit::default());
+        let peer = ([192, 0, 2, 1], 12345).into();
+        for _ in 0..5 {
+            let response = app
+                .clone()
+                .oneshot(pairing_request(&approval.pairing_code, peer))
+                .await
+                .unwrap();
+            assert_api_error(response, StatusCode::UNAUTHORIZED, "PAIRING_INVALID").await;
+        }
+        let response = app
+            .clone()
+            .oneshot(pairing_request(&approval.pairing_code, peer))
+            .await
+            .unwrap();
+        let delay: u64 = response.headers()["retry-after"]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((1..=600).contains(&delay));
+        assert_api_error(response, StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED").await;
+        let valid = context
+            .service
+            .create_pairing_approval(NewPairingApproval {
+                requested_device_name: None,
+            })
+            .await
+            .unwrap();
+        let mut request = pairing_request(&valid.pairing_code, ([192, 0, 2, 2], 12345).into());
+        request.extensions_mut().remove::<ConnectInfo<SocketAddr>>();
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", HeaderValue::from_static("127.0.0.1"));
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_api_error(response, StatusCode::FORBIDDEN, "FORBIDDEN").await;
+        let response = app
+            .oneshot(pairing_request(
+                &valid.pairing_code,
+                ([192, 0, 2, 2], 12345).into(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
 
-        let closed = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(format!("/device-sessions/{session_id}/close"))
-                    .header("content-type", "application/json")
-                    .body(Body::from(json!({ "reason": "manual-close" }).to_string()))
-                    .unwrap(),
-            )
-            .await
-            .expect("close session response");
-        assert_eq!(closed.status(), StatusCode::NO_CONTENT);
+    fn pairing_request(code: &str, peer: SocketAddr) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/pairing/complete")
+            .extension(ConnectInfo(peer))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"pairing_code": code, "display_name": "Synthetic device"}).to_string(),
+            ))
+            .unwrap()
+    }
+
+    async fn assert_api_error(response: Response, status: StatusCode, code: &str) {
+        assert_eq!(response.status(), status);
+        let request_id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let body = to_json(response.into_body()).await;
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["request_id"], request_id);
     }
 
     #[tokio::test]

@@ -60,7 +60,7 @@ Typical setup:
 2. Run `cargo run --release`
 3. Let Codex attach with `cargo run --quiet --release -- mcp connect --data-dir .data`
 
-If your data directory is not `.data`, edit the `args` line in `.codex/config.toml`.
+Point the `args` line in `.codex/config.toml` at the same data directory and HTTP port as `run`. Run Codex as the same local operator as the backend.
 
 What this config does:
 
@@ -69,7 +69,7 @@ What this config does:
 - keeps the data-directory expectation explicit in the repository config
 - avoids hard-coded absolute paths or secrets
 
-The default no-argument runtime auto-initializes missing local state, binds the web/API stack for LAN access, and exposes the shared MCP listener on `127.0.0.1:<http-port + 1>`.
+The default runtime auto-initializes missing local state and binds to loopback. On Unix, the MCP listener uses the port immediately after the HTTP port. The bridge and backend authenticate each other with an owner-only credential in the data directory before they forward JSON-RPC. On other platforms, start the HTTP server with `run` and configure Codex to use `mywardrobehelper mcp serve` with the same data directory.
 
 ## Local codex binary integration
 

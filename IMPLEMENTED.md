@@ -737,3 +737,7 @@ Notes:
 ## SEC-050 — Secure Apple connection profiles and sessions
 
 - IOS-002. Validate server profiles, pin trust for LAN, authorize requests and bound session recovery.
+
+## SEC-046 — Restrict pairing to the local operator
+
+- AUTH-001. Authorize enrollment approvals, classify every route and enforce expiring single-use codes.

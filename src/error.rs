@@ -10,6 +10,7 @@ pub type AppResult<T> = Result<T, AppError>;
 #[derive(Debug)]
 pub enum AppError {
     InvalidArgument(String),
+    PairingInvalid,
     InvalidField { field: String, message: String },
     Config(String),
     Io { context: String, source: io::Error },
@@ -31,6 +32,11 @@ impl AppError {
                 ("INVALID_REQUEST", message, Some(json!({ "field": field })))
             }
             Self::InvalidArgument(message) => ("INVALID_REQUEST", message, None),
+            Self::PairingInvalid => (
+                "PAIRING_INVALID",
+                "The pairing code is invalid, expired or already used.".into(),
+                None,
+            ),
             Self::NotInitialized { .. } => (
                 "SERVICE_NOT_READY",
                 "The local wardrobe backend is not initialized yet.".into(),
@@ -87,6 +93,7 @@ impl Display for AppError {
             Self::InvalidArgument(message) | Self::InvalidField { message, .. } => {
                 write!(f, "invalid argument: {message}")
             }
+            Self::PairingInvalid => write!(f, "invalid, expired or used pairing code"),
             Self::Config(message) => write!(f, "configuration error: {message}"),
             Self::Io { context, source } => write!(f, "{context}: {source}"),
             Self::Database { context, source } => write!(f, "{context}: {source}"),

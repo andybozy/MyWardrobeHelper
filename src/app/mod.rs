@@ -1,3 +1,5 @@
+mod authority;
+
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -132,10 +134,7 @@ impl AppLayout {
         ))?;
         fs::create_dir_all(&self.logs_root)
             .map_err(io_error_path("create logs directory", &self.logs_root))?;
-        fs::create_dir_all(&self.certs_root).map_err(io_error_path(
-            "create certificates directory",
-            &self.certs_root,
-        ))?;
+        TrustedDeviceAuthority::ensure_directory(&self.root)?;
 
         let created_database_file = !self.database_file.exists();
         let migration_report = db::migrate_database(&self.database_file).await?;
@@ -223,7 +222,6 @@ async fn open_context_with_options(
     let layout = AppLayout::from_data_dir(config.data_dir.clone());
     layout.require_initialized()?;
     let _ = fs::create_dir_all(&layout.logs_root);
-    let _ = fs::create_dir_all(&layout.certs_root);
     if apply_pending_migrations {
         db::migrate_database(&layout.database_file).await?;
     }
@@ -234,7 +232,7 @@ async fn open_context_with_options(
         repository,
         MediaStorage::new(layout.root.clone()),
         CodexItemAnalyzer::new(layout.root.join("codex")),
-        TrustedDeviceAuthority::new(&layout.root),
+        authority::load(&layout).await?,
     );
 
     Ok(AppContext {
@@ -890,6 +888,70 @@ mod tests {
         assert!(payload.contains("export-tag-001"));
     }
 
+    #[test]
+    fn concurrent_enrollment_uses_one_ca_and_never_rotates_an_incomplete_pair() {
+        let sandbox = TestSandbox::new();
+        std::fs::create_dir_all(&sandbox.data_dir).unwrap();
+        let authority = TrustedDeviceAuthority::new(&sandbox.data_dir);
+        let anchors: Vec<_> = std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| authority.issue_device_certificate("Synthetic device")))
+                .collect();
+            callers
+                .into_iter()
+                .map(|caller| caller.join().unwrap().unwrap().ca_certificate_pem)
+                .collect()
+        });
+        assert!(anchors.iter().all(|anchor| anchor == &anchors[0]));
+        let layout = AppLayout::from_data_dir(sandbox.data_dir.clone());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&layout.ca_key_file)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        std::fs::remove_file(&layout.ca_key_file).unwrap();
+        assert!(
+            authority
+                .issue_device_certificate("Another fixture")
+                .is_err()
+        );
+        assert!(!layout.ca_key_file.exists());
+        assert!(std::fs::read_to_string(&layout.ca_cert_file).unwrap() == anchors[0]);
+    }
+
+    #[tokio::test]
+    async fn operator_bootstrap_rotates_expires_and_is_single_use() {
+        use crate::services::operator_login::{consume, issue};
+        let sandbox = TestSandbox::new();
+        let db_path = init_app(&sandbox.config())
+            .await
+            .unwrap()
+            .layout
+            .database_file;
+        let old = issue(&db_path).await.unwrap();
+        let current = issue(&db_path).await.unwrap();
+        assert!(!consume(&db_path, &old).await.unwrap());
+        assert!(!consume(&db_path, "").await.unwrap());
+        let (first, second) =
+            tokio::join!(consume(&db_path, &current), consume(&db_path, &current));
+        assert_ne!(first.unwrap(), second.unwrap());
+        assert!(!consume(&db_path, &current).await.unwrap());
+        let expired = issue(&db_path).await.unwrap();
+        let mut connection = db::open_connection(&db_path).await.unwrap();
+        sqlx::query("UPDATE operator_login SET expires_at = unixepoch() - 1")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        assert!(!consume(&db_path, &expired).await.unwrap());
+    }
+
     #[tokio::test]
     async fn open_context_applies_pending_migrations_for_existing_data_dir() {
         let sandbox = TestSandbox::new();
@@ -899,7 +961,7 @@ mod tests {
         std::fs::create_dir_all(&layout.item_media_root).expect("create item media dir");
         std::fs::create_dir_all(&layout.backups_root).expect("create backups dir");
         std::fs::create_dir_all(&layout.exports_root).expect("create exports dir");
-        std::fs::create_dir_all(&layout.certs_root).expect("create certs dir");
+        TrustedDeviceAuthority::ensure_directory(&layout.root).expect("create certs dir");
 
         let options = SqliteConnectOptions::new()
             .filename(&layout.database_file)
@@ -947,7 +1009,10 @@ mod tests {
             .await
             .expect("read migrated schema status");
 
-        assert_eq!(status.applied_migration_count, 3);
+        assert_eq!(
+            status.applied_migration_count,
+            sqlx::migrate!().iter().count()
+        );
         assert!(
             context
                 .service

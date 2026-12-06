@@ -810,7 +810,7 @@ impl SqliteWardrobeRepository {
     pub async fn create_pairing_approval(
         &self,
         approval_id: &str,
-        pairing_code: &str,
+        pairing_code_sha256: &[u8],
         requested_device_name: Option<&str>,
     ) -> AppResult<PairingApproval> {
         let mut connection = self.connect().await?;
@@ -820,7 +820,7 @@ impl SqliteWardrobeRepository {
              ) VALUES (?, ?, ?, 'pending', datetime('now', '+10 minutes'))",
         )
         .bind(approval_id)
-        .bind(pairing_code)
+        .bind(pairing_code_sha256)
         .bind(requested_device_name)
         .execute(&mut connection)
         .await
@@ -842,7 +842,7 @@ impl SqliteWardrobeRepository {
     ) -> AppResult<Option<PairingApproval>> {
         let mut connection = self.connect().await?;
         let row = sqlx::query(
-            "SELECT id, pairing_code, requested_device_name, status, expires_at, consumed_at, created_at
+            "SELECT id, '' AS pairing_code, requested_device_name, status, expires_at, consumed_at, created_at
              FROM pairing_approvals
              WHERE id = ?",
         )
@@ -857,7 +857,7 @@ impl SqliteWardrobeRepository {
     pub async fn list_pairing_approvals(&self) -> AppResult<Vec<PairingApproval>> {
         let mut connection = self.connect().await?;
         let rows = sqlx::query(
-            "SELECT id, pairing_code, requested_device_name, status, expires_at, consumed_at, created_at
+            "SELECT id, '' AS pairing_code, requested_device_name, status, expires_at, consumed_at, created_at
              FROM pairing_approvals
              ORDER BY created_at DESC, id DESC",
         )
@@ -870,36 +870,81 @@ impl SqliteWardrobeRepository {
             .collect::<AppResult<Vec<_>>>()
     }
 
-    pub async fn get_pairing_approval_by_code(
+    pub async fn consume_pairing_approval_and_create_device(
         &self,
-        pairing_code: &str,
-    ) -> AppResult<Option<PairingApproval>> {
+        pairing_code_sha256: &[u8],
+        device_id: &str,
+        display_name: &str,
+        certificate_pem: &str,
+        certificate_fingerprint_sha256: &str,
+    ) -> AppResult<Option<(PairingApproval, TrustedDevice)>> {
         let mut connection = self.connect().await?;
-        let row = sqlx::query(
-            "SELECT id, pairing_code, requested_device_name, status, expires_at, consumed_at, created_at
-             FROM pairing_approvals
-             WHERE pairing_code = ? AND status = 'pending' AND expires_at > CURRENT_TIMESTAMP",
-        )
-        .bind(pairing_code)
-        .fetch_optional(&mut connection)
-        .await
-        .map_err(|error| AppError::database("get pairing approval by code", error))?;
-
-        row.map(map_pairing_approval_row).transpose()
-    }
-
-    pub async fn consume_pairing_approval(&self, approval_id: &str) -> AppResult<()> {
-        let mut connection = self.connect().await?;
-        sqlx::query(
+        let mut transaction = connection
+            .begin()
+            .await
+            .map_err(|error| AppError::database("begin atomic device enrollment", error))?;
+        let approval_row = sqlx::query(
             "UPDATE pairing_approvals
              SET status = 'consumed', consumed_at = CURRENT_TIMESTAMP
-             WHERE id = ?",
+             WHERE pairing_code = ? AND status = 'pending'
+                   AND expires_at > CURRENT_TIMESTAMP
+             RETURNING id, '' AS pairing_code, requested_device_name, status,
+                       expires_at, consumed_at, created_at",
         )
-        .bind(approval_id)
-        .execute(&mut connection)
+        .bind(pairing_code_sha256)
+        .fetch_optional(&mut *transaction)
         .await
-        .map_err(|error| AppError::database("consume pairing approval", error))?;
-        Ok(())
+        .map_err(|error| AppError::database("consume single-use pairing approval", error))?;
+
+        let Some(approval_row) = approval_row else {
+            transaction.rollback().await.map_err(|error| {
+                AppError::database("roll back invalid device enrollment", error)
+            })?;
+            return Ok(None);
+        };
+        let approval = map_pairing_approval_row(approval_row)?;
+
+        sqlx::query(
+            "INSERT INTO trusted_devices (
+                id, display_name, certificate_pem, certificate_fingerprint_sha256, status
+             ) VALUES (?, ?, ?, ?, 'active')",
+        )
+        .bind(device_id)
+        .bind(display_name)
+        .bind(certificate_pem)
+        .bind(certificate_fingerprint_sha256)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| AppError::database("insert trusted device during enrollment", error))?;
+
+        let device_row = sqlx::query(
+            "SELECT id, display_name, certificate_pem, certificate_fingerprint_sha256,
+                    status, paired_at, last_seen_at, revoked_at, notes
+             FROM trusted_devices WHERE id = ?",
+        )
+        .bind(device_id)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(|error| AppError::database("read trusted device after enrollment", error))?;
+        let device = map_trusted_device_row(device_row)?;
+
+        transaction
+            .commit()
+            .await
+            .map_err(|error| AppError::database("commit atomic device enrollment", error))?;
+        Ok(Some((approval, device)))
+    }
+
+    pub async fn is_pairing_approval_pending(&self, pairing_code_sha256: &[u8]) -> AppResult<bool> {
+        let mut connection = self.connect().await?;
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pairing_approvals
+             WHERE pairing_code = ? AND status = 'pending' AND expires_at > CURRENT_TIMESTAMP)",
+        )
+        .bind(pairing_code_sha256)
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| AppError::database("check pending pairing approval", error))
     }
 
     pub async fn create_trusted_device(

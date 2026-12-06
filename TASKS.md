@@ -31,8 +31,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | CON-001 | P0 | Architecture blocker | DONE | Shared contract | PLAT-001 | Frozen v1 auth, PATCH, media, error, and compatibility semantics |
 | TEST-APPLE-001 | P0 | Tooling deficiency | DONE | Apple/shared | CON-001 | Cross-platform contract/model test harness |
 | CON-002 | P0 | Contract deficiency | DONE | Shared contract | CON-001, TEST-APPLE-001 | Canonical cross-transport contract and fixtures |
-| AUTH-001 | P0 | Security blocker | IN PROGRESS | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
-| AUTH-002 | P0 | Security blocker | BLOCKED | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
+| AUTH-001 | P0 | Security blocker | DONE | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
+| AUTH-002 | P0 | Security blocker | READY | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
 | AUTH-003 | P0 | Security blocker | BLOCKED | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
 | SAFE-001 | P0 | Security blocker | BLOCKED | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
 | PATCH-001 | P0 | Reproduced defect | BLOCKED | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
@@ -205,7 +205,7 @@ git diff --cached --stat
 
 ### V-SECURITY-REPRO
 
-Use the exact loopback-only PATCH/upload, pairing-race, and active-media scripts in `PROJECT_AUDIT.md` under “Exact defect reproductions,” followed by V-RUST and V-CONTRACT. Never substitute real data, credentials, or a LAN bind.
+The historical probes in `PROJECT_AUDIT.md` exercised anonymous baseline routes. On the authenticated backend, run the focused integration regressions through the production router with disposable identities and storage, then V-RUST and V-CONTRACT. For AUTH-001 use `cargo test --locked --all-features pairing`, `cargo test --locked --all-features operator_`, `cargo test --locked --all-features authority_anchor` and `cargo test --locked --all-features bridge_`. These verify named status codes, the concurrent single-consumption outcome, file modes, and rollbacks. Each following task records its equivalent focused command and keeps the original security assertion.
 
 ### V-CI
 
@@ -353,7 +353,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### AUTH-001 — Restrict pairing and declare protected routes
 
-- Status: `IN PROGRESS` in SEC-046
+- Status: `DONE` in SEC-046
 - Owner: server security owner
 - Affected paths: `src/api/mod.rs`, `src/web/mod.rs`, `src/services/mod.rs`, authentication middleware/extractors, focused API/web tests, docs
 - Dependencies: CON-002
@@ -365,10 +365,11 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
   - Health remains minimal and deliberately public only if the decision record says so.
 - Verification: negative requests without credentials, wrong-scope requests, expired/reused/brute-force attempts, a 16-way single-code completion race, approved bootstrap, and normal protected requests; all return stable documented outcomes and at most one trusted device is created.
 - Baseline evidence: `src/api/mod.rs::router` exposes all listed routes with no auth layer.
+- Completion evidence: 2026-12-06, V-RUST passed 112 tests. Focused pairing, operator, anchor and MCP bridge tests exercise route scope, one successful enrollment from 16 concurrent consumers, bounded attempts, upgrades, rotation and private storage. A fresh loopback server and MCP bridge passed login, health, protected-item denial and local operator pairing.
 
 ### AUTH-002 — Require credential possession and use sessions
 
-- Status: `BLOCKED` by AUTH-001 and CON-002
+- Status: `READY` after SEC-046
 - Owner: server security owner
 - Affected paths: trusted-device authority/service/repository and migrations if required, API middleware/routes, server contract docs/tests; no Apple source
 - Dependencies: AUTH-001, CON-002

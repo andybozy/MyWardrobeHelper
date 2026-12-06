@@ -1,7 +1,8 @@
 use std::io::{self, BufRead, BufReader as StdBufReader, BufWriter as StdBufWriter, Write};
-use std::net::{Shutdown, TcpStream as StdTcpStream};
+use std::net::Shutdown;
+use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -10,6 +11,8 @@ use tokio::io::{
     AsyncBufReadExt, AsyncWriteExt, BufReader as AsyncBufReader, BufWriter as AsyncBufWriter,
 };
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
 
 use crate::app::AppContext;
 use crate::config::AppConfig;
@@ -24,11 +27,14 @@ use crate::domain::{
 use crate::error::{AppError, AppResult};
 use crate::infra::{LogLevel, log_operation, next_request_id, with_transport_surface};
 
+mod bridge;
+
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
     &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_NAME: &str = "mywardrobehelper";
 const SERVER_TITLE: &str = "MyWardrobeHelper MCP";
 const MCP_TCP_HOST: &str = "127.0.0.1";
+const MAX_PENDING_MCP_HANDSHAKES: usize = 16;
 
 #[derive(Debug, Deserialize)]
 struct InitializeParams {
@@ -211,7 +217,20 @@ pub async fn serve(context: AppContext) -> AppResult<()> {
 }
 
 pub async fn serve_tcp(context: AppContext) -> AppResult<()> {
+    serve_tcp_if_supported(context, cfg!(unix)).await
+}
+
+async fn serve_tcp_if_supported(context: AppContext, supported: bool) -> AppResult<()> {
+    if !supported {
+        eprintln!(
+            "MCP TCP bridge is unavailable on this platform. Use `mywardrobehelper mcp serve` over STDIO."
+        );
+        return Ok(());
+    }
+
     let port = tcp_port(&context.config)?;
+    let key = Arc::new(bridge::load_key(&context.config.data_dir, true)?);
+    let pending_handshakes = Arc::new(Semaphore::new(MAX_PENDING_MCP_HANDSHAKES));
     let bind_target = format!("{MCP_TCP_HOST}:{port}");
     let listener = TcpListener::bind((MCP_TCP_HOST, port))
         .await
@@ -237,10 +256,19 @@ pub async fn serve_tcp(context: AppContext) -> AppResult<()> {
         tokio::select! {
             _ = &mut shutdown => return Ok(()),
             accepted = listener.accept() => {
-                let (stream, _) = accepted
+                let (mut stream, _) = accepted
                     .map_err(|error| AppError::io(format!("accept MCP TCP connection on {bind_target}"), error))?;
+                let Ok(pending) = pending_handshakes.clone().try_acquire_owned() else {
+                    continue;
+                };
                 let session_context = context.clone();
+                let key = key.clone();
                 tokio::spawn(async move {
+                    let authenticated = bridge::authenticate_client(&mut stream, &key, port).await.is_ok();
+                    drop(pending);
+                    if !authenticated {
+                        return;
+                    }
                     if let Err(error) = serve_tcp_session(stream, session_context).await {
                         eprintln!("warning: {error}");
                     }
@@ -253,9 +281,20 @@ pub async fn serve_tcp(context: AppContext) -> AppResult<()> {
 pub async fn connect(config: &AppConfig) -> AppResult<()> {
     let port = tcp_port(config)?;
     let address = format!("{MCP_TCP_HOST}:{port}");
-    let mut stream = StdTcpStream::connect(&address).map_err(|error| {
-        AppError::io(format!("connect to MCP TCP listener at {address}"), error)
-    })?;
+    let key = bridge::load_key(&config.data_dir, false)?;
+    let mut stream = timeout(Duration::from_secs(5), TcpStream::connect(&address))
+        .await
+        .map_err(|_| AppError::config("MCP bridge connection timed out"))?
+        .map_err(|error| {
+            AppError::io(format!("connect to MCP TCP listener at {address}"), error)
+        })?;
+    bridge::authenticate_server(&mut stream, &key, port).await?;
+    let mut stream = stream
+        .into_std()
+        .map_err(|error| AppError::io("take MCP TCP stream", error))?;
+    stream
+        .set_nonblocking(false)
+        .map_err(|error| AppError::io("configure MCP TCP stream for STDIO forwarding", error))?;
     let mut read_stream = stream
         .try_clone()
         .map_err(|error| AppError::io(format!("clone MCP TCP stream for {address}"), error))?;
@@ -1597,6 +1636,17 @@ mod tests {
         let error = &body["structuredContent"]["error"];
         assert_eq!(error["code"], "INVALID_REQUEST");
         assert_eq!(error["details"]["field"], "name");
+    }
+
+    #[tokio::test]
+    async fn bridge_unsupported_platform_skips_listener_and_credential_creation() {
+        let sandbox = McpSandbox::new();
+        let mut context = sandbox.context().await;
+        context.config.port = u16::MAX;
+        let credential_directory = context.config.data_dir.join("mcp-bridge");
+
+        assert!(serve_tcp_if_supported(context, false).await.is_ok());
+        assert!(!credential_directory.exists());
     }
 
     fn blank_new_item(name: &str) -> NewItem {

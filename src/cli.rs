@@ -16,9 +16,10 @@ Usage:
   mywardrobehelper [--data-dir PATH] [--host HOST] [--port PORT] [--lan] [--log-level LEVEL] [command]
 
 Commands:
-  run          Start the full local stack: browser UI, LAN-ready API, and embedded MCP listener.
+  run          Start the loopback browser UI, API, and authenticated local MCP listener.
   init         Create the external data directory layout and run SQLite migrations.
   doctor       Check config resolution, filesystem readiness, and database schema health.
+  operator login  Issue a one-time credential for the local browser login (10 minutes).
   logs recent  Show the latest warn/error or failed request/tool records from operations.log.
   serve        Start the local HTTP server for the browser UI and JSON API.
   backup       Copy the current database file into the backups directory.
@@ -29,9 +30,9 @@ Commands:
 
 Flags:
   --data-dir PATH  Override the external data directory.
-  --host HOST      Override the bind host for `run`, `serve`, and `mcp connect`.
+  --host HOST      Select the loopback HTTP bind address for `run` and `serve`.
   --port PORT      Override the HTTP bind port; the shared MCP TCP listener uses the next port.
-  --lan            With `run` and no explicit host, default to 0.0.0.0 for LAN access.
+  --lan            Request an external device listener. An unsecured external bind is refused.
   --log-level LVL  Set the operational log verbosity: error, warn, info, or debug.
 ";
 
@@ -42,6 +43,7 @@ pub enum Command {
     Init,
     Doctor,
     LogsRecent,
+    OperatorLogin,
     Serve,
     Backup,
     Export,
@@ -119,7 +121,6 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
     let mut overrides = ConfigOverrides::default();
     let mut position = 0usize;
     let mut command = None;
-    let has_env_host = env_config.host.is_some();
 
     while position < args.len() {
         match args[position].as_str() {
@@ -168,6 +169,13 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
             "doctor" => {
                 set_command(&mut command, Command::Doctor)?;
                 position += 1;
+            }
+            "operator" => {
+                if args.get(position + 1).map(String::as_str) != Some("login") {
+                    return Err(AppError::invalid_argument("expected `operator login`"));
+                }
+                set_command(&mut command, Command::OperatorLogin)?;
+                position += 2;
             }
             "logs" => {
                 if position + 1 >= args.len() {
@@ -237,10 +245,15 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
     }
 
     let command = command.unwrap_or(Command::Run);
-    if command == Command::Run && overrides.host.is_none() && !has_env_host {
-        overrides.lan = true;
-    }
     let config = AppConfig::from_sources(overrides, env_config, cwd)?;
+
+    if matches!(command, Command::Run | Command::Serve)
+        && !crate::config::is_loopback_host(&config.host)
+    {
+        return Err(AppError::config(
+            "the HTTP listener requires a loopback address; external access requires HTTPS",
+        ));
+    }
 
     Ok(Cli { command, config })
 }
@@ -304,6 +317,13 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
                 "Applied SQLite migrations: {}",
                 report.applied_migration_count
             );
+            Ok(())
+        }
+        Command::OperatorLogin => {
+            let context = app::open_context(cli.config).await?;
+            let credential =
+                crate::services::operator_login::issue(&context.layout.database_file).await?;
+            println!("{credential}");
             Ok(())
         }
         Command::Doctor => {
@@ -428,6 +448,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Init => "init",
         Command::Doctor => "doctor",
         Command::LogsRecent => "logs-recent",
+        Command::OperatorLogin => "operator-login",
         Command::Serve => "serve",
         Command::Backup => "backup",
         Command::Export => "export",
@@ -459,14 +480,33 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_run_and_lan_when_no_command_is_given() {
+    fn defaults_to_loopback_when_no_command_is_given() {
         let args = Vec::new();
         let cwd = Path::new("/tmp/mywardrobehelper-tests");
         let cli = parse_args(&args, cwd, EnvConfig::default()).expect("cli parses");
 
         assert_eq!(cli.command, Command::Run);
-        assert_eq!(cli.config.host, crate::config::DEFAULT_LAN_HOST);
+        assert_eq!(cli.config.host, DEFAULT_HOST);
         assert_eq!(cli.config.port, DEFAULT_PORT);
+    }
+
+    #[test]
+    fn operator_login_preserves_local_data_selection() {
+        let cwd = Path::new("/tmp/local-operator-cli-fixture");
+        let args = ["operator", "login", "--data-dir", "wardrobe"].map(String::from);
+        let cli = parse_args(&args, cwd, EnvConfig::default()).unwrap();
+        assert_eq!(cli.command, Command::OperatorLogin);
+        assert_eq!(cli.config.data_dir, cwd.join("wardrobe"));
+        assert!(parse_args(&[String::from("operator")], cwd, EnvConfig::default()).is_err());
+    }
+
+    #[test]
+    fn unsecured_servers_require_a_loopback_bind() {
+        let cwd = Path::new("/tmp/local-operator-cli-fixture");
+        for command in ["run", "serve"] {
+            let args = [command, "--host", "192.0.2.1"].map(String::from);
+            assert!(parse_args(&args, cwd, EnvConfig::default()).is_err());
+        }
     }
 
     #[test]

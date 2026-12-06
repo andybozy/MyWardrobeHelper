@@ -28,9 +28,7 @@ The JSON API foundation is available under `/api/v1`. It currently covers:
 - Multipart uploads: `multipart/form-data`
 - Versioning strategy: additive changes within `v1`, new base path for breaking changes later
 
-The current API is still request/response oriented. The planned stronger paired-device and persistent-session architecture is documented separately in [CONNECTIONS.md](CONNECTIONS.md).
-
-The iOS app now uses the pairing and session primitives below for trusted-device identity and keepalive behavior, but the overall transport is still the normal local JSON API rather than full mutual TLS.
+The local listener requires an operator session for pairing approval and device/session inventory. A signed-in browser can call the three suggestion endpoints. Wardrobe API operations require an active trusted-device session. The legacy certificate-only session endpoint returns `401 REPAIR_REQUIRED`. Device challenge proof and the external HTTPS listener are tracked in AUTH-002. The local browser and local MCP interfaces remain usable during this step. [Connection guide](CONNECTIONS.md)
 
 Operational note:
 
@@ -519,7 +517,7 @@ Response: `201 Created`
 ```json
 {
   "id": "pairing-1779800000000-0",
-  "pairing_code": "A1B2C3",
+  "pairing_code": "A1B2C3D4E5F6",
   "requested_device_name": "iPhone",
   "status": "pending",
   "expires_at": "2026-05-26 15:10:00",
@@ -534,7 +532,7 @@ Request:
 
 ```json
 {
-  "pairing_code": "A1B2C3",
+  "pairing_code": "A1B2C3D4E5F6",
   "display_name": "Andrea iPhone"
 }
 ```
@@ -560,38 +558,9 @@ Response: `201 Created`
 }
 ```
 
-`POST /api/v1/device-sessions/open`
+Pairing approvals expire after ten minutes. The operator receives the 12-character code at issuance. Listing approvals omits it. The enrollment response contains the device private key once and carries `Cache-Control: no-store`. Invalid, expired and used codes return `401 PAIRING_INVALID`. A peer can make up to five failed attempts in ten minutes. The global limit is 30 failures in the same interval. A response of `429 RATE_LIMITED` includes the remaining delay in seconds in `Retry-After`.
 
-Request:
-
-```json
-{
-  "device_id": "device-1779800005000-1",
-  "certificate_pem": "-----BEGIN CERTIFICATE-----\n...",
-  "transport_kind": "tcp",
-  "transport_address": "127.0.0.1:9000"
-}
-```
-
-Response: `201 Created`
-
-```json
-{
-  "session": {
-    "id": "session-1779800010000-2",
-    "device_id": "device-1779800005000-1",
-    "status": "active",
-    "transport_kind": "tcp",
-    "transport_address": "127.0.0.1:9000",
-    "started_at": "2026-05-26 15:00:10",
-    "last_heartbeat_at": "2026-05-26 15:00:10",
-    "expires_at": "2026-05-26 15:01:40",
-    "ended_at": null,
-    "end_reason": null
-  },
-  "session_token": "opaque-session-token"
-}
-```
+`POST /api/v1/device-sessions/open` returns `401 REPAIR_REQUIRED` for the retired request contract. Heartbeat and close require an authenticated lease. See the [v1 session contract](V1_CONTRACT.md#trust-and-sessions) for request and response shapes.
 
 Response: `201 Created`
 

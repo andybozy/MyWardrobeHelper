@@ -1,7 +1,10 @@
+pub mod operator_login;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rand::distr::{Alphanumeric, SampleString};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -26,6 +29,8 @@ pub struct WardrobeService {
     codex_item_analyzer: CodexItemAnalyzer,
     trusted_device_authority: TrustedDeviceAuthority,
 }
+
+const CROCKFORD_BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 const EXTERNAL_ITEM_SUGGESTION_BOOTSTRAP_PROMPT: &str = r#"You are helping me catalog one wardrobe item in MyWardrobeHelper.
 
@@ -787,18 +792,24 @@ impl WardrobeService {
         &self,
         input: NewPairingApproval,
     ) -> AppResult<PairingApproval> {
-        let pairing_code = {
-            let mut rng = rand::rng();
-            Alphanumeric.sample_string(&mut rng, 6).to_uppercase()
-        };
-        let approval = self
+        let mut random = [0u8; 12];
+        SystemRandom::new()
+            .fill(&mut random)
+            .map_err(|_| AppError::config("operating system randomness is unavailable"))?;
+        let pairing_code: String = random
+            .iter()
+            .map(|byte| CROCKFORD_BASE32[usize::from(byte & 0x1f)] as char)
+            .collect();
+        let pairing_code_sha256 = Sha256::digest(pairing_code.as_bytes());
+        let mut approval = self
             .repository
             .create_pairing_approval(
                 &generate_id("pairing"),
-                &pairing_code,
+                pairing_code_sha256.as_slice(),
                 input.requested_device_name.as_deref(),
             )
             .await?;
+        approval.pairing_code = pairing_code;
         audit(
             "pairing.approval.create",
             serde_json::json!({
@@ -819,33 +830,39 @@ impl WardrobeService {
         &self,
         input: CompletePairingInput,
     ) -> AppResult<TrustedDeviceBundle> {
-        let pairing_code =
-            require_name("pairing_code", "pairing code", input.pairing_code)?.to_uppercase();
+        let pairing_code = input.pairing_code.trim().to_ascii_uppercase();
+        if pairing_code.len() != 12
+            || !pairing_code
+                .bytes()
+                .all(|byte| CROCKFORD_BASE32.contains(&byte))
+        {
+            return Err(AppError::PairingInvalid);
+        }
         let display_name = require_name("display_name", "device display name", input.display_name)?;
 
-        let approval = self
+        let pairing_code_sha256 = Sha256::digest(pairing_code.as_bytes());
+        if !self
             .repository
-            .get_pairing_approval_by_code(&pairing_code)
+            .is_pairing_approval_pending(pairing_code_sha256.as_slice())
             .await?
-            .ok_or_else(|| {
-                AppError::invalid_argument("pairing approval does not exist or has expired")
-            })?;
-
+        {
+            return Err(AppError::PairingInvalid);
+        }
+        let device_id = generate_id("device");
         let issued = self
             .trusted_device_authority
             .issue_device_certificate(&display_name)?;
-        let device = self
+        let (approval, device) = self
             .repository
-            .create_trusted_device(
-                &generate_id("device"),
+            .consume_pairing_approval_and_create_device(
+                pairing_code_sha256.as_slice(),
+                &device_id,
                 &display_name,
                 &issued.certificate_pem,
                 &issued.certificate_fingerprint_sha256,
             )
-            .await?;
-        self.repository
-            .consume_pairing_approval(&approval.id)
-            .await?;
+            .await?
+            .ok_or(AppError::PairingInvalid)?;
 
         let bundle = TrustedDeviceBundle {
             device,

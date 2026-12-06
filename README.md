@@ -9,7 +9,24 @@ For item-photo suggestions, the project intentionally supports two operator path
 
 Both paths converge back through the Rust backend before the item is saved.
 
-For device trust and long-lived companion sessions, the current HTTP-only model is intentionally transitional. The planned stronger connection architecture is documented in [docs/CONNECTIONS.md](docs/CONNECTIONS.md).
+The default server listens on loopback. Sign in to the local browser using a single-use credential from `mywardrobehelper operator login`. Pairing and session behavior are documented in [docs/CONNECTIONS.md](docs/CONNECTIONS.md).
+
+Start the server and open the local URL it prints. In a second terminal, issue the browser login credential using the same data directory:
+
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" operator login
+```
+
+Set `wardrobe_data` to the directory passed to the running server. The credential is valid for one login within ten minutes. Issuing another immediately invalidates the first.
+
+When upgrading an existing data directory, first verify its ownership and the saved CA files locally. The server requires the certificate directory and private key to be accessible only to their owner. For an existing directory and key that you own, these commands repair their Unix modes:
+
+```bash
+chmod 700 "$wardrobe_data/certs"
+chmod 600 "$wardrobe_data/certs/ca-key.pem"
+```
+
+The first successful upgrade records the SHA-256 fingerprint of the CA in SQLite. An interruption during the approval migration preserves the pre-upgrade rows. Old pairing codes expire on upgrade, including unused codes. A missing or replaced pinned CA requires the original matching certificate and key from the operator's backup.
 
 ## Architecture direction
 
@@ -53,7 +70,7 @@ The repository now has a working local-first stack:
 - The native iOS app now has a tag tools screen plus a scanner abstraction for future NFC/QR work
 - Shared item filtering and dashboard summaries now work across the backend, web UI, API, and MCP
 - Backup and structured JSON export now preserve real wardrobe data for recovery workflows
-- A single `cargo run --release` startup path now auto-initializes missing local state, serves the web/API stack, enables LAN access for iOS, and exposes a local MCP listener for Codex
+- A single `cargo run --release` startup path now initializes missing local state, serves the browser and API on loopback, and exposes the authenticated local MCP listener
 - Codex-bin photo analysis can now suggest item fields through the backend, web item form, JSON API, iOS create flow, and MCP
 - A personal ChatGPT bootstrap-and-paste path now lets users prefill item fields through the same backend suggestion model without spending backend-side Codex quota
 - Items now support richer lifecycle, acquisition, care, condition, fit, and usage-context metadata with backend-derived wear metrics
@@ -109,11 +126,11 @@ For item-photo field suggestions:
 
 Current command behavior:
 
-- running with no command starts the full local stack, auto-initializes the configured data directory if needed, binds HTTP for LAN access by default, and starts a local MCP listener for Codex on `127.0.0.1:<http-port + 1>`
+- running with no command starts the full local stack, auto-initializes the configured data directory if needed, binds HTTP to loopback by default, and starts a local MCP listener for Codex on `127.0.0.1:<http-port + 1>`
 - `init` creates the external data directory layout, creates `wardrobe.sqlite3`, and runs SQLite migrations
 - `run`, `serve`, `mcp serve`, and export-backed flows automatically apply pending migrations on an existing initialized data directory
 - `doctor` checks the resolved config, filesystem layout, writability, and database schema health
-- `serve` starts the local HTTP server, serves the browser UI and `/api/v1`, and prints the local and LAN URLs when relevant
+- `serve` starts the local HTTP server, serves the browser UI and `/api/v1`, and prints the operator URL
 - `backup` copies the current SQLite database into `backups/`
 - `export` writes a structured JSON snapshot of items, media metadata, locations, movements, trips, trip items, and physical tags
 - `mcp serve` starts the embedded MCP server over STDIO
@@ -134,7 +151,7 @@ Overrides:
 - `--host HOST`
 - `--port PORT`
 - `--data-dir PATH`
-- `--lan` to use `0.0.0.0` as the default bind host when no explicit host is provided
+- External device access requires verified HTTPS. The HTTP listener accepts a loopback address.
 - `--log-level LEVEL`
 - `MYWARDROBEHELPER_HOST`
 - `MYWARDROBEHELPER_PORT`

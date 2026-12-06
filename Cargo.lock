@@ -962,9 +962,11 @@ version = "0.1.0"
 dependencies = [
  "askama",
  "axum",
+ "libc",
  "mime_guess",
  "rand 0.9.4",
  "rcgen",
+ "ring",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -972,6 +974,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tower",
+ "x509-parser",
 ]
 
 [[package]]

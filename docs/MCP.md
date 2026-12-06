@@ -32,14 +32,11 @@ Operational note:
 
 ## Recommended local workflow
 
-For one-command local use across the browser UI, iOS, and Codex:
+1. Run `cargo run --release`.
+2. Configure Codex to run `cargo run --quiet --release -- mcp connect --data-dir .data`.
+3. Pass the server's `--port` to `mcp connect` if you changed it from the default.
 
-1. Run `cargo run --release`
-2. Open the browser UI on the printed HTTP URL
-3. Point the iOS app at the printed LAN URL
-4. Configure Codex to run `cargo run --quiet --release -- mcp connect --data-dir .data`
-
-`mcp connect` is a thin STDIO bridge to the local TCP listener started by the full-stack runtime, so Codex attaches to the already-running backend instead of starting a second one.
+`mcp connect` uses STDIO with Codex and authenticates to the running backend on loopback before forwarding JSON-RPC. Run both commands as the local operator and point them at the same data directory. On Unix, `run` creates `mcp-bridge/` with mode `0700` and an owner-only credential with mode `0600`. Keep that directory private. A missing credential means the corresponding backend has yet to initialize its bridge. On other platforms, `run` starts the HTTP server and prints a message directing the operator to `mywardrobehelper mcp serve` over STDIO. Use the same data directory with this command.
 
 ## Current tool surface
 

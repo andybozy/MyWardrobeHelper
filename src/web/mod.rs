@@ -1,15 +1,18 @@
 use askama::Template;
 use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::Router;
 use axum::extract::Request;
-use axum::extract::{Form, Multipart, Path, Query, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::{ConnectInfo, Form, Multipart, OriginalUri, Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Redirect};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use mime_guess::MimeGuess;
+use ring::rand::SecureRandom;
 use serde::Deserialize;
 use tokio::net::TcpListener;
 
@@ -17,7 +20,8 @@ use crate::api;
 use crate::app::{self, AppContext};
 use crate::domain::{
     HealthSnapshot, Item, ItemFilter, ItemMedia, Location, Movement, NewItem, NewItemMediaInput,
-    NewLocation, NewTrip, NewTripItem, Trip, UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
+    NewLocation, NewPairingApproval, NewTrip, NewTripItem, Trip, UpdateItemInput, UpdateTripInput,
+    UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
 use crate::infra::{
@@ -28,6 +32,96 @@ use crate::infra::{
 #[derive(Clone)]
 struct WebState {
     context: AppContext,
+    operator_sessions: OperatorSessions,
+}
+
+const OPERATOR_COOKIE: &str = "mwh_operator";
+
+#[derive(Clone, Default)]
+struct OperatorSessions {
+    sessions: Arc<Mutex<HashMap<String, OperatorSession>>>,
+}
+
+#[derive(Clone, Copy)]
+struct OperatorSession {
+    created_at: Instant,
+    last_seen_at: Instant,
+}
+
+impl OperatorSessions {
+    fn create(&self, replace: Option<&str>) -> AppResult<String> {
+        let mut token_bytes = [0u8; 32];
+        ring::rand::SystemRandom::new()
+            .fill(&mut token_bytes)
+            .map_err(|_| AppError::config("operating system randomness is unavailable"))?;
+        let token = token_bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let digest = hex_sha256(token.as_bytes());
+        let mut sessions = self.sessions.lock().expect("operator session lock");
+        let now = Instant::now();
+        sessions.retain(|_, session| session.is_live(now));
+        if let Some(token) = replace {
+            sessions.remove(&hex_sha256(token.as_bytes()));
+        }
+        if sessions.len() >= 256 {
+            return Err(AppError::config("too many active local operator sessions"));
+        }
+        sessions.insert(
+            digest,
+            OperatorSession {
+                created_at: now,
+                last_seen_at: now,
+            },
+        );
+        Ok(token)
+    }
+
+    fn revoke(&self, token: &str) {
+        self.sessions
+            .lock()
+            .expect("operator session lock")
+            .remove(&hex_sha256(token.as_bytes()));
+    }
+
+    fn authorize(&self, token: &str) -> bool {
+        let mut sessions = self.sessions.lock().expect("operator session lock");
+        let now = Instant::now();
+        sessions.retain(|_, session| session.is_live(now));
+        let Some(session) = sessions.get_mut(&hex_sha256(token.as_bytes())) else {
+            return false;
+        };
+        session.last_seen_at = now;
+        true
+    }
+}
+
+impl OperatorSession {
+    fn is_live(&self, now: Instant) -> bool {
+        now.duration_since(self.last_seen_at).as_secs() < 30 * 60
+            && now.duration_since(self.created_at).as_secs() < 8 * 60 * 60
+    }
+}
+
+fn hex_sha256(value: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+
+    Sha256::digest(value)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[derive(Template)]
+#[template(path = "login.html")]
+struct OperatorLoginTemplate {
+    error_message: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OperatorLoginForm {
+    credential: String,
 }
 
 #[derive(Debug, Clone)]
@@ -421,37 +515,97 @@ struct TripDetailTemplate {
     trip_items: Vec<TripItemView>,
 }
 
-pub async fn serve(context: AppContext) -> AppResult<()> {
-    let bind_host = context.config.host.clone();
-    let port = context.config.port;
-    let bind_url = context.config.bind_url();
-    let local_url = context.config.local_url();
-    let lan_url = context.config.lan_url();
-    let data_dir = context.layout.root.display().to_string();
-
-    let router = router(context);
-    let listener = TcpListener::bind((bind_host.as_str(), port))
-        .await
-        .map_err(|error| AppError::io(format!("bind HTTP listener at {bind_url}"), error))?;
-
-    println!("Serving MyWardrobeHelper");
-    println!("Bind URL: {bind_url}");
-    println!("Local UI: {local_url}");
-    match &lan_url {
-        Some(url) => println!("LAN UI: {url}"),
-        None => println!("LAN UI: disabled (bind host is loopback only)"),
-    }
-    println!("Data directory: {data_dir}");
-    println!("Press Ctrl-C to stop the local server.");
-
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|error| AppError::io("run HTTP server", error))
+#[derive(Clone)]
+struct LoopbackBoundary {
+    authority: String,
+    origin: String,
+    sessions: OperatorSessions,
 }
 
-fn router(context: AppContext) -> Router {
+fn loopback_address(host: &str, port: u16) -> AppResult<(SocketAddr, String)> {
+    let (ip, host) = if host.eq_ignore_ascii_case("localhost") {
+        (IpAddr::V4(Ipv4Addr::LOCALHOST), "localhost".to_owned())
+    } else {
+        let host = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        let ip = host
+            .parse::<IpAddr>()
+            .ok()
+            .filter(IpAddr::is_loopback)
+            .ok_or_else(|| AppError::config("The browser listener requires a loopback address."))?;
+        let host = match ip {
+            IpAddr::V4(ip) => ip.to_string(),
+            IpAddr::V6(ip) => format!("[{ip}]"),
+        };
+        (ip, host)
+    };
+    let authority = if port == 80 {
+        host
+    } else {
+        format!("{host}:{port}")
+    };
+    Ok((SocketAddr::new(ip, port), authority))
+}
+
+pub async fn serve(context: AppContext) -> AppResult<()> {
+    let (bind, authority) = loopback_address(&context.config.host, context.config.port)?;
+    let router = loopback_router(context, api::PairingRateLimit::default());
+    let listener = TcpListener::bind(bind)
+        .await
+        .map_err(|error| AppError::io("bind local browser listener", error))?;
+
+    println!("Local UI: http://{authority}");
+    println!("Press Ctrl-C to stop the local server.");
+
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .map_err(|error| AppError::io("run local browser server", error))
+}
+
+pub fn loopback_router(context: AppContext, pairing: api::PairingRateLimit) -> Router {
+    let Ok((_, authority)) = loopback_address(&context.config.host, context.config.port) else {
+        return Router::new().fallback(|| async { StatusCode::FORBIDDEN });
+    };
+    let boundary = LoopbackBoundary {
+        origin: format!("http://{authority}"),
+        authority,
+        sessions: OperatorSessions::default(),
+    };
+
+    let browser = public_browser_routes()
+        .merge(operator_browser_routes().route_layer(middleware::from_fn(require_operator)));
+    browser
+        .with_state(WebState {
+            context: context.clone(),
+            operator_sessions: boundary.sessions.clone(),
+        })
+        .nest("/api/v1", api::loopback_router(context, pairing))
+        .layer(middleware::from_fn_with_state(boundary, loopback_boundary))
+        .layer(middleware::from_fn(request_logging_middleware))
+}
+
+fn public_browser_routes() -> Router<WebState> {
     Router::new()
+        .route(
+            "/login",
+            get(operator_login_page).post(operator_login_handler),
+        )
+        .route("/assets/app.css", get(stylesheet_handler))
+        .route(
+            "/assets/item-analysis.js",
+            get(item_analysis_script_handler),
+        )
+}
+
+fn operator_browser_routes() -> Router<WebState> {
+    Router::new()
+        .route("/logout", post(operator_logout_handler))
         .route("/", get(home_handler))
         .route("/items", get(items_list_handler).post(item_create_handler))
         .route("/items/new", get(item_new_handler))
@@ -484,17 +638,237 @@ fn router(context: AppContext) -> Router {
             post(trip_item_delete_handler),
         )
         .route("/status", get(status_handler))
-        .route("/assets/app.css", get(stylesheet_handler))
-        .route(
-            "/assets/item-analysis.js",
-            get(item_analysis_script_handler),
-        )
         .route("/media/{*path}", get(media_file_handler))
+        .route(
+            "/devices/pairing",
+            get(operator_pairing_page).post(operator_pairing_handler),
+        )
+}
+
+async fn require_operator(request: Request, next: Next) -> Response {
+    let response = if request
+        .extensions()
+        .get::<api::OperatorPrincipal>()
+        .is_some()
+    {
+        next.run(request).await
+    } else {
+        Redirect::to("/login").into_response()
+    };
+    no_store(response)
+}
+
+async fn loopback_boundary(
+    State(boundary): State<LoopbackBoundary>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let loopback = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|ConnectInfo(peer)| peer.ip().is_loopback());
+    let original_uri = request
+        .extensions()
+        .get::<OriginalUri>()
+        .map_or(request.uri(), |value| &value.0);
+    let valid_host = has_exact_header(request.headers(), header::HOST, &boundary.authority)
+        && original_uri
+            .authority()
+            .is_none_or(|value| value.as_str() == boundary.authority);
+    if !loopback || !valid_host {
+        return boundary_denial(
+            &request,
+            "FORBIDDEN",
+            "Use the configured local browser address.",
+        );
+    }
+
+    let operator =
+        operator_cookie(request.headers()).is_some_and(|token| boundary.sessions.authorize(token));
+    let safe = matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    if !safe
+        && (operator || original_uri.path() == "/login")
+        && !has_exact_header(request.headers(), header::ORIGIN, &boundary.origin)
+    {
+        return boundary_denial(
+            &request,
+            "CSRF_INVALID",
+            "The request origin does not match the local browser.",
+        );
+    }
+
+    if operator {
+        request.extensions_mut().insert(api::OperatorPrincipal);
+    } else {
+        request.extensions_mut().remove::<api::OperatorPrincipal>();
+    }
+    next.run(request).await
+}
+
+fn has_exact_header(headers: &HeaderMap, name: header::HeaderName, expected: &str) -> bool {
+    let values = headers.get_all(name);
+    let mut values = values.iter();
+    values
+        .next()
+        .is_some_and(|value| value.as_bytes() == expected.as_bytes())
+        && values.next().is_none()
+}
+
+fn boundary_denial(request: &Request, code: &'static str, message: &'static str) -> Response {
+    let uri = request
+        .extensions()
+        .get::<OriginalUri>()
+        .map_or(request.uri(), |value| &value.0);
+    if uri.path().starts_with("/api/v1/") {
+        api::forbidden_response(code, message)
+    } else {
+        (StatusCode::FORBIDDEN, message).into_response()
+    }
+}
+
+fn operator_cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| cookie_value(value, OPERATOR_COOKIE))
+}
+
+#[cfg(test)]
+fn router(context: AppContext) -> Router {
+    public_browser_routes()
+        .merge(operator_browser_routes())
         .with_state(WebState {
-            context: context.clone(),
+            context,
+            operator_sessions: OperatorSessions::default(),
         })
-        .nest("/api/v1", api::router(context))
-        .layer(middleware::from_fn(request_logging_middleware))
+}
+
+fn cookie_value<'a>(cookie_header: &'a str, key: &str) -> Option<&'a str> {
+    cookie_header.split(';').find_map(|cookie| {
+        let (name, value) = cookie.trim().split_once('=')?;
+        (name == key).then_some(value)
+    })
+}
+
+fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn operator_login_page() -> Response {
+    no_store(
+        Html(
+            OperatorLoginTemplate {
+                error_message: None,
+            }
+            .render()
+            .expect("render operator login template"),
+        )
+        .into_response(),
+    )
+}
+
+async fn operator_login_handler(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Form(form): Form<OperatorLoginForm>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let valid = crate::services::operator_login::consume(
+        &state.context.layout.database_file,
+        &form.credential,
+    )
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !valid {
+        return Ok(no_store(
+            (
+                StatusCode::UNAUTHORIZED,
+                Html(
+                    OperatorLoginTemplate {
+                        error_message: Some(
+                            "The one-time local credential is invalid or expired.".to_string(),
+                        ),
+                    }
+                    .render()
+                    .expect("render operator login template"),
+                ),
+            )
+                .into_response(),
+        ));
+    }
+
+    let token = state
+        .operator_sessions
+        .create(operator_cookie(&headers))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut response = Redirect::to("/").into_response();
+    let cookie = HeaderValue::from_str(&format!(
+        "{OPERATOR_COOKIE}={token}; Path=/; Max-Age=28800; HttpOnly; SameSite=Strict"
+    ))
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    response.headers_mut().insert(header::SET_COOKIE, cookie);
+    Ok(no_store(response))
+}
+
+async fn operator_logout_handler(
+    State(state): State<WebState>,
+    request: Request,
+) -> impl IntoResponse {
+    if let Some(token) = operator_cookie(request.headers()) {
+        state.operator_sessions.revoke(token);
+    }
+    let mut response = Redirect::to("/login").into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_static("mwh_operator=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"),
+    );
+    no_store(response)
+}
+
+#[derive(Template)]
+#[template(path = "pairing.html")]
+struct OperatorPairingTemplate {
+    code: Option<String>,
+    expires_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OperatorPairingForm {
+    requested_device_name: Option<String>,
+}
+
+async fn operator_pairing_page() -> Response {
+    render_pairing(None, None)
+}
+
+async fn operator_pairing_handler(
+    State(state): State<WebState>,
+    Form(form): Form<OperatorPairingForm>,
+) -> Result<Response, StatusCode> {
+    let approval = state
+        .context
+        .service
+        .create_pairing_approval(NewPairingApproval {
+            requested_device_name: form.requested_device_name,
+        })
+        .await
+        .map_err(invalid_form_status)?;
+    Ok(render_pairing(
+        Some(approval.pairing_code),
+        Some(approval.expires_at),
+    ))
+}
+
+fn render_pairing(code: Option<String>, expires_at: Option<String>) -> Response {
+    let html = OperatorPairingTemplate { code, expires_at }
+        .render()
+        .expect("render operator pairing template");
+    ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
 }
 
 async fn request_logging_middleware(request: Request, next: Next) -> impl IntoResponse {
@@ -1755,6 +2129,7 @@ fn join_string_list(values: &[String]) -> String {
 fn invalid_form_status(error: AppError) -> StatusCode {
     match error {
         AppError::InvalidArgument(_) | AppError::InvalidField { .. } => StatusCode::BAD_REQUEST,
+        AppError::PairingInvalid => StatusCode::UNAUTHORIZED,
         _ => internal_error_status(error),
     }
 }
@@ -1822,6 +2197,284 @@ mod tests {
     use crate::domain::{NewItem, NewItemMediaInput, NewLocation, NewTrip, NewTripItem};
 
     use super::*;
+
+    const TEST_HOST: &str = "127.0.0.1:8787";
+    const TEST_ORIGIN: &str = "http://127.0.0.1:8787";
+
+    fn local_request(method: Method, path: &str) -> axum::http::request::Builder {
+        axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, TEST_HOST)
+            .extension(ConnectInfo(
+                "127.0.0.1:43210".parse::<SocketAddr>().unwrap(),
+            ))
+    }
+
+    async fn test_login(
+        app: &Router,
+        layout: &app::AppLayout,
+        prior_cookie: Option<&str>,
+    ) -> String {
+        let credential = crate::services::operator_login::issue(&layout.database_file)
+            .await
+            .expect("issue a throwaway login credential");
+        let mut request = local_request(Method::POST, "/login")
+            .header(header::ORIGIN, TEST_ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(cookie) = prior_cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        let response = app
+            .clone()
+            .oneshot(
+                request
+                    .body(Body::from(format!("credential={credential}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/");
+        let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie.contains("; HttpOnly"));
+        assert!(cookie.contains("; SameSite=Strict"));
+        assert!(!cookie.contains("Domain="));
+        cookie.split_once(';').unwrap().0.to_owned()
+    }
+
+    #[tokio::test]
+    async fn loopback_browser_requires_configured_host_and_socket_peer() {
+        let sandbox = WebSandbox::new();
+        let app = loopback_router(sandbox.context().await, api::PairingRateLimit::default());
+
+        let health = app
+            .clone()
+            .oneshot(
+                local_request(Method::GET, "/api/v1/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(health.status(), StatusCode::OK);
+        let body = to_bytes(health.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"status": "ok"})
+        );
+
+        for request in [
+            local_request(Method::GET, "/api/v1/health").header(header::HOST, "other.test"),
+            axum::http::Request::builder()
+                .uri("/api/v1/health")
+                .header(header::HOST, TEST_HOST),
+            axum::http::Request::builder()
+                .uri("/api/v1/health")
+                .header(header::HOST, TEST_HOST)
+                .header("forwarded", "for=127.0.0.1")
+                .header("x-forwarded-for", "127.0.0.1")
+                .extension(ConnectInfo(
+                    "192.0.2.10:43210".parse::<SocketAddr>().unwrap(),
+                )),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            let request_id = response.headers()["x-request-id"].clone();
+            let body = to_bytes(response.into_body(), 2048).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(value["error"]["code"], "FORBIDDEN");
+            assert_eq!(value["error"]["request_id"], request_id.to_str().unwrap());
+        }
+
+        for path in [
+            "/",
+            "/items",
+            "/status",
+            "/media/items/fixture.jpg",
+            "/devices/pairing",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    local_request(Method::GET, path)
+                        .header(header::COOKIE, "mwh_operator=invalid-fixture")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert_eq!(response.headers()[header::LOCATION], "/login");
+        }
+        let unknown = app
+            .oneshot(
+                local_request(Method::GET, "/unclassified")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn loopback_operator_login_pairing_rotation_and_logout() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let layout = context.layout.clone();
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+
+        let credential = crate::services::operator_login::issue(&layout.database_file)
+            .await
+            .unwrap();
+        let denied_login = app
+            .clone()
+            .oneshot(
+                local_request(Method::POST, "/login")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("credential={credential}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied_login.status(), StatusCode::FORBIDDEN);
+        assert!(
+            crate::services::operator_login::consume(&layout.database_file, &credential)
+                .await
+                .unwrap()
+        );
+
+        let first = test_login(&app, &layout, None).await;
+        let cookie = test_login(&app, &layout, Some(&first)).await;
+        let stale = app
+            .clone()
+            .oneshot(
+                local_request(Method::GET, "/devices/pairing")
+                    .header(header::COOKIE, first)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale.status(), StatusCode::SEE_OTHER);
+
+        for origin in [None, Some("http://127.0.0.1:9999")] {
+            let mut request = local_request(Method::POST, "/devices/pairing")
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            if let Some(origin) = origin {
+                request = request.header(header::ORIGIN, origin);
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+        assert!(
+            context
+                .service
+                .list_pairing_approvals()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let pair = app
+            .clone()
+            .oneshot(
+                local_request(Method::POST, "/devices/pairing")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::ORIGIN, TEST_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("requested_device_name=Fixture"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pair.status(), StatusCode::OK);
+        assert_eq!(pair.headers()[header::CACHE_CONTROL], "no-store");
+        let html = to_bytes(pair.into_body(), 16_384).await.unwrap();
+        let html = std::str::from_utf8(&html).unwrap();
+        let code = html
+            .split_once("<output id=\"pairing-code\"><code>")
+            .unwrap()
+            .1
+            .split_once("</code>")
+            .unwrap()
+            .0;
+        assert_eq!(code.len(), 12);
+        assert!(
+            code.bytes()
+                .all(|byte| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&byte))
+        );
+
+        let revisit = app
+            .clone()
+            .oneshot(
+                local_request(Method::GET, "/devices/pairing")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(revisit.status(), StatusCode::OK);
+        let html = to_bytes(revisit.into_body(), 16_384).await.unwrap();
+        assert!(!std::str::from_utf8(&html).unwrap().contains(code));
+
+        let list = app
+            .clone()
+            .oneshot(
+                local_request(Method::GET, "/api/v1/pairing-approvals")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list.status(), StatusCode::OK);
+        let body = to_bytes(list.into_body(), 16_384).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let approval = &value["approvals"][0];
+        assert_eq!(approval["requested_device_name"], "Fixture");
+        assert!(approval.get("pairing_code").is_none());
+
+        let logout = app
+            .clone()
+            .oneshot(
+                local_request(Method::POST, "/logout")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::ORIGIN, TEST_ORIGIN)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(logout.status(), StatusCode::SEE_OTHER);
+        assert!(
+            logout.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .contains("Max-Age=0")
+        );
+        let after = app
+            .oneshot(
+                local_request(Method::GET, "/devices/pairing")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(after.status(), StatusCode::SEE_OTHER);
+    }
 
     fn blank_new_item(name: &str) -> NewItem {
         NewItem {

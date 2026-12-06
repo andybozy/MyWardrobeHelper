@@ -21,6 +21,8 @@ const EXPECTED_TABLES: &[&str] = &[
     "pairing_approvals",
     "trusted_devices",
     "device_sessions",
+    "operator_login",
+    "authority_anchor",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

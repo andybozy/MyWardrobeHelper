@@ -1,23 +1,22 @@
 import Combine
 import Foundation
-import UIKit
 
 @MainActor
 final class ConnectionViewModel: ObservableObject {
-    @Published var profile: ServerProfile
+    @Published private(set) var profile: ServerProfile
+    @Published var draftDisplayName: String
+    @Published var draftURL: String
     @Published var healthResponse: HealthResponse?
     @Published var serverInfoResponse: ServerInfoResponse?
     @Published var connectionMessage = "Connection test has not run yet."
     @Published var saveMessage = "The backend remains the source of truth."
     @Published var pairingDisplayName: String
     @Published var pairingCode = ""
-    @Published var latestApproval: PairingApprovalResponse?
     @Published var pairedDevice: TrustedDeviceRecord?
     @Published var activeSession: DeviceSessionRecord?
     @Published var pairingMessage = "No trusted device is paired yet."
     @Published var sessionMessage = "No trusted session is active."
     @Published var isTesting = false
-    @Published var isRequestingPairingApproval = false
     @Published var isCompletingPairing = false
     @Published var isManagingTrustedSession = false
     @Published var lastCheckedAt: Date?
@@ -30,7 +29,6 @@ final class ConnectionViewModel: ObservableObject {
     private var heartbeatTask: Task<Void, Never>?
 
     private static let heartbeatIntervalNanoseconds: UInt64 = 45_000_000_000
-    private static let sessionTransportKind = "ios-swiftui"
 
     init(
         profileStore: ServerProfileStore,
@@ -40,8 +38,11 @@ final class ConnectionViewModel: ObservableObject {
         self.profileStore = profileStore
         self.apiClient = apiClient
         self.bundleStore = bundleStore
-        self.profile = profileStore.load()
-        self.pairingDisplayName = UIDevice.current.name
+        let savedProfile = profileStore.load()
+        self.profile = savedProfile
+        self.draftDisplayName = savedProfile.displayName
+        self.draftURL = savedProfile.baseURLString
+        self.pairingDisplayName = ApplePlatform.deviceName
 
         restoreStoredTrustedDevice()
     }
@@ -69,8 +70,32 @@ final class ConnectionViewModel: ObservableObject {
     }
 
     func saveProfile() {
-        profileStore.save(profile)
-        saveMessage = "Saved \(profile.displayName) at \(profile.baseURLString)."
+        do {
+            let baseURL = try apiClient.normalizedBaseURL(from: draftURL)
+            try validateConnectionTarget(baseURL)
+            let newURL = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if profile.baseURLString != newURL {
+                suspendTrustedSessionHeartbeat()
+                activeSession = nil
+                activeSessionToken = nil
+                trustedDeviceBundle = nil
+                pairedDevice = nil
+                pairingCode = ""
+                healthResponse = nil
+                serverInfoResponse = nil
+                lastCheckedAt = nil
+                connectionMessage = "Test the saved profile to check the connection."
+                pairingMessage = "Enter the code issued by the server operator."
+                sessionMessage = "No trusted session is active."
+            }
+            profile = ServerProfile(displayName: normalizedOptional(draftDisplayName) ?? "Wardrobe", baseURLString: newURL)
+            draftDisplayName = profile.displayName
+            draftURL = profile.baseURLString
+            profileStore.save(profile)
+            saveMessage = "Saved \(profile.displayName) at \(profile.baseURLString)."
+        } catch {
+            saveMessage = userVisibleMessage(for: error)
+        }
     }
 
     func testConnection() async {
@@ -84,15 +109,13 @@ final class ConnectionViewModel: ObservableObject {
 
         do {
             let baseURL = try apiClient.normalizedBaseURL(from: profile.baseURLString)
-            try apiClient.validateConnectionTarget(baseURL: baseURL)
+            try validateConnectionTarget(baseURL)
             let health = try await apiClient.fetchHealth(baseURL: baseURL)
             let serverInfo = try await apiClient.fetchServerInfo(baseURL: baseURL)
 
             healthResponse = health
             serverInfoResponse = serverInfo
             lastCheckedAt = Date()
-            profile.baseURLString = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            profileStore.save(profile)
             connectionMessage = "Connected to \(serverInfo.application) \(serverInfo.version)."
 
             if trustedDeviceBundle != nil {
@@ -106,30 +129,6 @@ final class ConnectionViewModel: ObservableObject {
             } else {
                 connectionMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
-        }
-    }
-
-    func requestPairingApproval() async {
-        guard canTestConnection else {
-            pairingMessage = "Enter a backend URL first."
-            return
-        }
-
-        isRequestingPairingApproval = true
-        defer { isRequestingPairingApproval = false }
-
-        do {
-            let baseURL = try preparedBaseURL()
-            let approval = try await apiClient.createPairingApproval(
-                requestedDeviceName: normalizedOptional(pairingDisplayName),
-                baseURL: baseURL
-            )
-
-            latestApproval = approval
-            pairingCode = approval.pairingCode
-            pairingMessage = "Pairing code \(approval.pairingCode) is ready until \(approval.expiresAt)."
-        } catch {
-            pairingMessage = userVisibleMessage(for: error)
         }
     }
 
@@ -153,7 +152,6 @@ final class ConnectionViewModel: ObservableObject {
             try bundleStore.save(bundle)
             trustedDeviceBundle = bundle
             pairedDevice = bundle.device
-            latestApproval = nil
             pairingMessage = "Paired \(bundle.device.displayName). The device certificate is stored in Keychain."
             await resumeTrustedSessionIfPossible(userInitiated: true)
         } catch {
@@ -209,8 +207,8 @@ final class ConnectionViewModel: ObservableObject {
             let lease = try await apiClient.openDeviceSession(
                 deviceID: bundle.device.id,
                 certificatePEM: bundle.certificatePEM,
-                transportKind: Self.sessionTransportKind,
-                transportAddress: transportAddress(),
+                transportKind: baseURL.scheme ?? "http",
+                transportAddress: nil,
                 baseURL: baseURL
             )
 
@@ -244,7 +242,7 @@ final class ConnectionViewModel: ObservableObject {
             if previousToken != nil {
                 try await apiClient.closeDeviceSession(
                     sessionID: previousSession.id,
-                    reason: "ios-manual-disconnect",
+                    reason: "manual-disconnect",
                     baseURL: baseURL
                 )
             }
@@ -261,7 +259,6 @@ final class ConnectionViewModel: ObservableObject {
             try bundleStore.clear()
             trustedDeviceBundle = nil
             pairedDevice = nil
-            latestApproval = nil
             pairingCode = ""
             pairingMessage = "No trusted device is paired yet."
             sessionMessage = "No trusted session is active."
@@ -297,7 +294,7 @@ final class ConnectionViewModel: ObservableObject {
 
     private func preparedBaseURL() throws -> URL {
         let baseURL = try apiClient.normalizedBaseURL(from: profile.baseURLString)
-        try apiClient.validateConnectionTarget(baseURL: baseURL)
+        try validateConnectionTarget(baseURL)
         return baseURL
     }
 
@@ -306,8 +303,10 @@ final class ConnectionViewModel: ObservableObject {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func transportAddress() -> String? {
-        normalizedOptional(pairingDisplayName) ?? normalizedOptional(profile.displayName)
+    private func validateConnectionTarget(_ baseURL: URL) throws {
+        if !ApplePlatform.allowsLoopback {
+            try apiClient.validateConnectionTarget(baseURL: baseURL)
+        }
     }
 
     private func startHeartbeatLoop(baseURL: URL) {

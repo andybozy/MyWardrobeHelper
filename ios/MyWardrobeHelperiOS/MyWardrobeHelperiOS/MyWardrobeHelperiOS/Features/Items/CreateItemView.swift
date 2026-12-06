@@ -1,6 +1,5 @@
 import SwiftUI
 import PhotosUI
-import UIKit
 
 struct CreateItemView: View {
     private enum FocusField: Hashable {
@@ -42,6 +41,9 @@ struct CreateItemView: View {
     @State private var alterationNotes = ""
     @State private var notes = ""
     @State private var selectedAnalysisImage: PhotosPickerItem?
+    #if os(macOS)
+    @State private var showsAnalysisFilePicker = false
+    #endif
     @State private var analysisMessage = "Select a photo to let Codex suggest item fields."
     @State private var analysisWarnings: [String] = []
     @State private var isAnalyzing = false
@@ -74,6 +76,16 @@ struct CreateItemView: View {
                     ) {
                         Label("Select Photo", systemImage: "photo")
                     }
+                    .disabled(isAnalyzing)
+
+                    #if os(macOS)
+                    Button {
+                        showsAnalysisFilePicker = true
+                    } label: {
+                        Label("Choose Image File", systemImage: "folder")
+                    }
+                    .disabled(isAnalyzing)
+                    #endif
 
                     if isAnalyzing {
                         ProgressView("Analyzing photo")
@@ -236,6 +248,19 @@ struct CreateItemView: View {
                     .disabled(itemsViewModel.isCreating)
                 }
             }
+            #if os(macOS)
+            .fileImporter(isPresented: $showsAnalysisFilePicker, allowedContentTypes: ApplePlatform.analysisPhotoTypes) { result in
+                switch result {
+                case let .success(url):
+                    Task {
+                        await analyzePhoto(at: url)
+                    }
+                case let .failure(error):
+                    analysisMessage = error.localizedDescription
+                    analysisWarnings = []
+                }
+            }
+            #endif
             .onChange(of: selectedAnalysisImage) { _, newValue in
                 guard let newValue else {
                     return
@@ -249,13 +274,19 @@ struct CreateItemView: View {
         }
     }
 
-    private func analyzePhoto(_ pickerItem: PhotosPickerItem) async {
-        guard !baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            analysisMessage = "Save a backend URL in the Connection tab first."
+    #if os(macOS)
+    private func analyzePhoto(at url: URL) async {
+        do {
+            let upload = try ApplePlatform.analysisPhoto(at: url)
+            await analyzePhoto(upload)
+        } catch {
+            analysisMessage = error.localizedDescription
             analysisWarnings = []
-            return
         }
+    }
+    #endif
 
+    private func analyzePhoto(_ pickerItem: PhotosPickerItem) async {
         guard let data = try? await pickerItem.loadTransferable(type: Data.self) else {
             analysisMessage = "The selected photo could not be loaded."
             analysisWarnings = []
@@ -272,6 +303,17 @@ struct CreateItemView: View {
             caption: nil
         )
 
+        await analyzePhoto(upload)
+    }
+
+    private func analyzePhoto(_ upload: PendingMediaUpload) async {
+        guard !baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            analysisMessage = "Save a backend URL in the Connection tab first."
+            analysisWarnings = []
+            return
+        }
+
+        guard !isAnalyzing else { return }
         isAnalyzing = true
         defer { isAnalyzing = false }
 
@@ -300,7 +342,7 @@ struct CreateItemView: View {
                 baseURLString: baseURLString
             )
             bootstrapPrompt = bootstrap.prompt
-            UIPasteboard.general.string = bootstrap.prompt
+            ApplePlatform.copyToClipboard(bootstrap.prompt)
             manualImportMessage = "Copied the reusable \(bootstrap.format) prompt to the clipboard."
         } catch {
             manualImportMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

@@ -37,7 +37,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | SAFE-001 | P0 | Security blocker | BLOCKED | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
 | PATCH-001 | P0 | Reproduced defect | BLOCKED | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
 | MEDIA-001 | P0 | Reproduced defect | BLOCKED | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
-| MAC-001 | P0 | Reproduced defect | IN PROGRESS | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
+| MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
 | DATA-001 | P1 | Correctness defect | BLOCKED | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | BLOCKED | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | BLOCKED | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
@@ -455,7 +455,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### MAC-001 — Establish the native macOS baseline
 
-- Status: `IN PROGRESS` in SEC-051
+- Status: `DONE` in SEC-051
 - Owner: macOS owner; Xcode project changes coordinated by Apple integrator
 - Affected paths: `Features/Connection/ConnectionViewModel.swift`, `Features/Items/CreateItemView.swift`, new platform adapters, macOS tests/docs; project/settings changes are requested and applied only by the coordinator
 - Dependencies: CON-002
@@ -468,6 +468,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 - Baseline evidence: build exits 65 on UIKit imports; loopback is rejected for any non-simulator; outgoing networking is disabled.
 
 ## P1 tasks
+- Completion evidence: 2026-12-06, V-RUST, all four V-APPLE-BUILD commands and V-CONTRACT exited 0 on integration. Native macOS passed ten tests, and iOS passed nine. Component Swift type checks passed on both SDKs; the platform-specific test exercises the bounded JPEG/PNG file fallback.
 
 ### DATA-001 — Normalize foreign-key and missing-resource errors
 

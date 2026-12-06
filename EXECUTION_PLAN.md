@@ -297,6 +297,7 @@ The explicitly deferred P2 tasks are DEP-001, DISC-001, SCAN-001, PARITY-001, CA
 - [x] 2026-12-06 16:55 CET — CON-002 synchronized OpenAPI, MCP, Rust and Swift and added executable fixture parity. SEC-045 is the common base for the four M2 worktrees. Their exclusive roots will be /private/tmp/mywardrobehelper-08b056f-m2/{server,ios,macos,quality}.
 - [ ] Complete CON-002 and commit SEC-045 before the M2 handoff.
 - [x] 2026-12-06 17:03 CET — QA-001 passed V-QUALITY on component commit `a026782`. The two `bash -n` script checks, `scripts/test_verify_local.sh` and `CARGO_TARGET_DIR=/Users/andreabozzato/PycharmProjects/MyWardrobeHelper/target scripts/verify_local.sh` exited 0 with 92 Rust tests and seven XCTest cases per platform. Synthetic early and late failures preserved diagnostics and exit codes 29 and 73. The temporary simulator and data tree were removed. Revert SEC-052 to remove the standalone runner.
+- [x] 2026-12-06 17:05 CET — MAC-001 at component commit `280284d`, plus coordinator-owned platform test membership, passed all four “Unsigned Apple builds” commands on integration and both V-CONTRACT XCTest actions (10 macOS, 9 iOS). V-RUST, Xcode project lint and diff validation exited 0. Roll back SEC-051 to remove the adapters and restore the previous iOS-only build baseline.
 
 ## Surprises and discoveries
 
@@ -318,7 +319,7 @@ The explicitly deferred P2 tasks are DEP-001, DISC-001, SCAN-001, PARITY-001, CA
 
 ### 2026-12-06 — M1 and M2 Apple verification ownership
 
-The original verification table required the native app build before MAC-001 could start, and required the Apple tests before TEST-APPLE-001 could create them. The task cards and milestone criteria already assign each result to an owner. PLAT-001 verifies settings and iOS builds. CON-001 verifies the interface decisions. TEST-APPLE-001 and CON-002 must run the shared model/transport tests on both operating systems. MAC-001 must pass native app Debug and Release, and final integration must repeat all four app builds and both test runs. Native app compilation remains an open release blocker until MAC-001 passes.
+The original verification table required the native app build before MAC-001 could start, and required the Apple tests before TEST-APPLE-001 could create them. The task cards and milestone criteria already assign each result to an owner. PLAT-001 verifies settings and iOS builds. CON-001 verifies the interface decisions. TEST-APPLE-001 and CON-002 must run the shared model/transport tests on both operating systems. MAC-001 must pass native app Debug and Release, and final integration must repeat all four app builds and both test runs. The first successful native application builds are recorded under MAC-001.
 
 ### 2026-07-15 — PLAN-D01: API/security before client feature parallelism
 
@@ -581,6 +582,6 @@ Do not mark a task complete because the change seems correct, a subset passes, o
 
 ## Outcomes and retrospective
 
-AUD-001 and the six SEC-045 tasks have passed. The v1 interface and cross-platform tests are available to the server, iOS, macOS and verification owners. Session enforcement and the native Mac application baseline are the next implementation steps.
+The v1 interface, both native app builds and a local verification command are available. The runtime authorization and Apple trust-profile tasks are in progress.
 
 At final product completion, replace this section with delivered behavior, deviations from decisions, final command evidence, remaining P2 work, and links to the matching SEC commits.

@@ -8,6 +8,7 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var viewModel: ConnectionViewModel
 
     var body: some View {
@@ -26,6 +27,13 @@ struct ContentView: View {
                 .tabItem {
                     Label("Tags", systemImage: "tag")
                 }
+        }
+        .task(id: scenePhase) {
+            if ApplePlatform.canMaintainSession(in: scenePhase) {
+                await viewModel.handleAppDidBecomeActive()
+            } else {
+                viewModel.suspendTrustedSessionHeartbeat()
+            }
         }
     }
 }

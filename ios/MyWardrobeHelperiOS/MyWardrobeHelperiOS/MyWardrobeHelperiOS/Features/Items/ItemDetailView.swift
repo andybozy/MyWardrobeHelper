@@ -140,7 +140,7 @@ struct ItemDetailView: View {
                         isPresentingEditSheet = true
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: ApplePlatform.destructiveToolbarPlacement) {
                     Button(role: .destructive) {
                         isPresentingDeleteConfirmation = true
                     } label: {

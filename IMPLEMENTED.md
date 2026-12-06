@@ -729,3 +729,7 @@ Notes:
 ## SEC-052 — Automate local verification
 
 - QA-001. Run the frozen gates with isolated data, unsigned Apple tests, cleanup and precise failure diagnostics.
+
+## SEC-051 — Build the native Mac companion
+
+- MAC-001. Adapt shared UI and platform services and verify native Debug and Release and iOS regressions.

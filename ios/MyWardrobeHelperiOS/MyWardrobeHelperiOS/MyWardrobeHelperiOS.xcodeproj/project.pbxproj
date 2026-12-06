@@ -10,6 +10,7 @@
 		C04500000000000000000014 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000A /* APIModels.swift */; };
 		C04500000000000000000015 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000B /* APIClient.swift */; };
 		C04500000000000000000016 /* MediaUploadClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000C /* MediaUploadClient.swift */; };
+		C04500000000000000000051 /* ApplePlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000050 /* ApplePlatform.swift */; };
 		C0450000000000000000003A /* ItemFormSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000039 /* ItemFormSupport.swift */; };
 		C04500000000000000000017 /* contracts in Resources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000D /* contracts */; };
 /* End PBXBuildFile section */
@@ -19,6 +20,7 @@
 		C0450000000000000000000A /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = APIModels.swift; path = MyWardrobeHelperiOS/Models/APIModels.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000B /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = APIClient.swift; path = MyWardrobeHelperiOS/Networking/APIClient.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000C /* MediaUploadClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaUploadClient.swift; path = MyWardrobeHelperiOS/Networking/MediaUploadClient.swift; sourceTree = SOURCE_ROOT; };
+		C04500000000000000000050 /* ApplePlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ApplePlatform.swift; path = MyWardrobeHelperiOS/Features/Connection/ApplePlatform.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000039 /* ItemFormSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ItemFormSupport.swift; path = MyWardrobeHelperiOS/Features/Items/ItemFormSupport.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000D /* contracts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = contracts; path = ../../../tests/fixtures/contracts; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000E /* MyWardrobeHelperContractTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MyWardrobeHelperContractTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -76,6 +78,7 @@
 				C0450000000000000000000A /* APIModels.swift */,
 				C0450000000000000000000B /* APIClient.swift */,
 				C0450000000000000000000C /* MediaUploadClient.swift */,
+				C04500000000000000000050 /* ApplePlatform.swift */,
 				C04500000000000000000039 /* ItemFormSupport.swift */,
 				C0450000000000000000000D /* contracts */,
 			);
@@ -193,6 +196,7 @@
 				C04500000000000000000014 /* APIModels.swift in Sources */,
 				C04500000000000000000015 /* APIClient.swift in Sources */,
 				C04500000000000000000016 /* MediaUploadClient.swift in Sources */,
+				C04500000000000000000051 /* ApplePlatform.swift in Sources */,
 				C0450000000000000000003A /* ItemFormSupport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

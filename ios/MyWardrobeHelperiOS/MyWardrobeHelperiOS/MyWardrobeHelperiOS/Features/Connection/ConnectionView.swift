@@ -1,15 +1,14 @@
 import SwiftUI
 
 struct ConnectionView: View {
-    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var viewModel: ConnectionViewModel
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Backend Profile") {
-                    TextField("Profile name", text: $viewModel.profile.displayName)
-                    TextField("http://192.168.1.10:8787", text: $viewModel.profile.baseURLString)
+                    TextField("Profile name", text: $viewModel.draftDisplayName)
+                    TextField(ApplePlatform.backendURLExample, text: $viewModel.draftURL)
                         .autocorrectionDisabled()
 
                     Button("Save Profile") {
@@ -46,27 +45,13 @@ struct ConnectionView: View {
                 }
 
                 Section("Trusted Device Pairing") {
-                    TextField("Andrea's iPhone", text: $viewModel.pairingDisplayName)
+                    TextField("Device name", text: $viewModel.pairingDisplayName)
 
                     TextField("Pairing code", text: $viewModel.pairingCode)
+                        #if os(iOS)
                         .textInputAutocapitalization(.characters)
+                        #endif
                         .autocorrectionDisabled()
-
-                    Button {
-                        Task {
-                            await viewModel.requestPairingApproval()
-                        }
-                    } label: {
-                        if viewModel.isRequestingPairingApproval {
-                            HStack {
-                                ProgressView()
-                                Text("Requesting pairing code")
-                            }
-                        } else {
-                            Text("Request Pairing Code")
-                        }
-                    }
-                    .disabled(viewModel.isRequestingPairingApproval || !viewModel.canTestConnection)
 
                     Button {
                         Task {
@@ -84,14 +69,9 @@ struct ConnectionView: View {
                     }
                     .disabled(viewModel.isCompletingPairing || !viewModel.canCompletePairing)
 
-                    if let approval = viewModel.latestApproval {
-                        LabeledContent("Issued code") {
-                            Text(approval.pairingCode)
-                                .monospaced()
-                        }
-                        LabeledContent("Approval status", value: approval.status)
-                        LabeledContent("Expires", value: approval.expiresAt)
-                    }
+                    Text("Enter the code issued by the server operator.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
 
                     Text(viewModel.pairingMessage)
                         .font(.footnote)
@@ -113,7 +93,7 @@ struct ConnectionView: View {
                     if let session = viewModel.activeSession {
                         LabeledContent("Session ID", value: session.id)
                             .font(.footnote)
-                        LabeledContent("Transport", value: session.transportKind)
+                        LabeledContent("Transport", value: ApplePlatform.sessionTransportLabel(session.transportKind))
                         if let transportAddress = session.transportAddress {
                             LabeledContent("Session address", value: transportAddress)
                         }
@@ -182,36 +162,20 @@ struct ConnectionView: View {
                             LabeledContent("Trips", value: String(count))
                         }
                     } else {
-                        Text("The iOS app is a client. It reads details from the backend after a successful test.")
+                        Text("Test the connection to load details from the backend.")
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 Section("Guidance") {
                     Label("The Rust backend remains the source of truth.", systemImage: "externaldrive")
-                    Label("Use a LAN URL such as http://192.168.1.10:8787 on a physical device.", systemImage: "network")
-                    Label("Use 127.0.0.1 only when the app runs on the same Mac, not on an iPhone or iPad.", systemImage: "info.circle")
+                    Label(ApplePlatform.backendURLHelp, systemImage: "network")
                     Label("Do not use 0.0.0.0 in the app. It is only a backend bind address, not a reachable client URL.", systemImage: "exclamationmark.triangle")
                     Label("The trusted-device certificate is stored locally in Keychain after pairing.", systemImage: "key")
                     Label("The app keeps the trusted session alive while it is active and reconnects when needed.", systemImage: "bolt.horizontal.circle")
                 }
             }
             .navigationTitle("MyWardrobeHelper")
-            .task(id: viewModel.profile.baseURLString) {
-                await viewModel.handleAppDidBecomeActive()
-            }
-            .onChange(of: scenePhase) { _, newPhase in
-                switch newPhase {
-                case .active:
-                    Task {
-                        await viewModel.handleAppDidBecomeActive()
-                    }
-                case .background, .inactive:
-                    viewModel.suspendTrustedSessionHeartbeat()
-                @unknown default:
-                    break
-                }
-            }
         }
     }
 }

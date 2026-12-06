@@ -27,7 +27,10 @@ use crate::domain::{
     ResolvedPhysicalTag, SessionChallengeRequest, SessionChallengeResponse, Trip, TripItem,
     TrustedDevice, TrustedDeviceBundle,
 };
-use crate::error::{AppError, AppResult, MediaError, SecurityError};
+use crate::error::{
+    AppError, AppResult, ITEM_MISSING, LOCATION_MISSING, MediaError, SecurityError, TAG_MISSING,
+    TRIP_MISSING,
+};
 use crate::infra::ResponseLogContext;
 use crate::infra::media_storage::MediaStorage;
 use crate::services::WardrobeService;
@@ -836,15 +839,9 @@ async fn get_item_handler(
         .context
         .service
         .get_item(&id)
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "ITEM_NOT_FOUND",
-                "Item not found",
-                Some(json!({ "item_id": id })),
-            )
-        })?;
+        .await?
+        .ok_or(ITEM_MISSING)
+        .map_err(|error| ApiError::from(error).with_resource_ids(&[("item_id", &id)]))?;
 
     Ok(Json(ItemResponse::from(item)))
 }
@@ -859,7 +856,7 @@ async fn update_item_handler(
         .service
         .patch_item(&id, request)
         .await
-        .map_err(|error| ApiError::from(error).with_patch_resource_ids(&[("item_id", &id)]))?;
+        .map_err(|error| ApiError::from(error).with_resource_ids(&[("item_id", &id)]))?;
 
     Ok(Json(ItemResponse::from(updated)))
 }
@@ -943,18 +940,11 @@ async fn upload_item_media_handler(
     request: Request,
 ) -> Result<Response, ApiError> {
     let service = &state.context.service;
-    if service
+    service
         .get_item(&id)
-        .await
-        .map_err(ApiError::from)?
-        .is_none()
-    {
-        return Err(ApiError::not_found(
-            "ITEM_NOT_FOUND",
-            "Item not found",
-            Some(json!({"item_id": id})),
-        ));
-    }
+        .await?
+        .ok_or(ITEM_MISSING)
+        .map_err(item_related_error(&id))?;
     let storage = MediaStorage::new(state.context.layout.root.clone());
     let upload = media_transport::item_upload(request, &storage, &id, None)
         .await
@@ -1093,15 +1083,9 @@ async fn get_location_handler(
         .context
         .service
         .get_location(&id)
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "LOCATION_NOT_FOUND",
-                "Location not found",
-                Some(json!({ "location_id": id })),
-            )
-        })?;
+        .await?
+        .ok_or(LOCATION_MISSING)
+        .map_err(|error| ApiError::from(error).with_resource_ids(&[("location_id", &id)]))?;
 
     Ok(Json(LocationResponse::from(location)))
 }
@@ -1151,15 +1135,9 @@ async fn get_trip_handler(
         .context
         .service
         .get_trip(&id)
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "TRIP_NOT_FOUND",
-                "Trip not found",
-                Some(json!({ "trip_id": id })),
-            )
-        })?;
+        .await?
+        .ok_or(TRIP_MISSING)
+        .map_err(|error| ApiError::from(error).with_resource_ids(&[("trip_id", &id)]))?;
 
     Ok(Json(TripResponse::from(trip)))
 }
@@ -1174,7 +1152,7 @@ async fn update_trip_handler(
         .service
         .patch_trip(&id, request)
         .await
-        .map_err(|error| ApiError::from(error).with_patch_resource_ids(&[("trip_id", &id)]))?;
+        .map_err(|error| ApiError::from(error).with_resource_ids(&[("trip_id", &id)]))?;
 
     Ok(Json(TripResponse::from(updated)))
 }
@@ -1230,7 +1208,7 @@ async fn update_trip_item_handler(
         .await
         .map_err(|error| {
             ApiError::from(error)
-                .with_patch_resource_ids(&[("trip_id", &id), ("trip_item_id", &trip_item_id)])
+                .with_resource_ids(&[("trip_id", &id), ("trip_item_id", &trip_item_id)])
         })?;
 
     Ok(Json(TripItemResponse::from(trip_item)))
@@ -1294,15 +1272,9 @@ async fn get_tag_handler(
         .context
         .service
         .get_physical_tag(&id)
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "TAG_NOT_FOUND",
-                "Physical tag not found",
-                Some(json!({ "tag_id": id })),
-            )
-        })?;
+        .await?
+        .ok_or(TAG_MISSING)
+        .map_err(|error| ApiError::from(error).with_resource_ids(&[("tag_id", &id)]))?;
 
     Ok(Json(PhysicalTagResponse::from(tag)))
 }
@@ -1317,7 +1289,7 @@ async fn update_tag_handler(
         .service
         .patch_physical_tag(&id, request)
         .await
-        .map_err(|error| ApiError::from(error).with_patch_resource_ids(&[("tag_id", &id)]))?;
+        .map_err(|error| ApiError::from(error).with_resource_ids(&[("tag_id", &id)]))?;
 
     Ok(Json(PhysicalTagResponse::from(updated)))
 }
@@ -1349,17 +1321,13 @@ async fn resolve_tag_handler(
             tag_type,
             external_identifier,
         })
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "TAG_NOT_FOUND",
-                "Physical tag not found",
-                Some(json!({
-                    "tag_type": request.tag_type,
-                    "external_identifier": request.external_identifier
-                })),
-            )
+        .await?
+        .ok_or(TAG_MISSING)
+        .map_err(|error| {
+            ApiError::from(error).with_resource_ids(&[
+                ("tag_type", &request.tag_type),
+                ("external_identifier", &request.external_identifier),
+            ])
         })?;
 
     Ok(Json(ResolvedPhysicalTagResponse::from(resolved)))
@@ -1901,7 +1869,7 @@ impl ApiError {
         }
     }
 
-    fn with_patch_resource_ids(mut self, ids: &[(&str, &str)]) -> Self {
+    fn with_resource_ids(mut self, ids: &[(&str, &str)]) -> Self {
         if (self.status == StatusCode::NOT_FOUND || self.code == "USE_MOVE_ENDPOINT")
             && let Some(details) = self
                 .details
@@ -1917,59 +1885,26 @@ impl ApiError {
 }
 
 fn item_related_error(item_id: &str) -> impl Fn(AppError) -> ApiError + '_ {
-    move |error| match error {
-        AppError::InvalidArgument(message) if message.contains("does not exist") => {
-            ApiError::not_found(
-                "ITEM_NOT_FOUND",
-                "Item not found",
-                Some(json!({ "item_id": item_id })),
-            )
-        }
-        other => ApiError::from(other),
-    }
+    move |error| ApiError::from(error).with_resource_ids(&[("item_id", item_id)])
 }
 
 fn item_media_related_error<'a>(
     item_id: &'a str,
     media_id: &'a str,
 ) -> impl Fn(AppError) -> ApiError + 'a {
-    move |error| match error {
-        AppError::InvalidArgument(message)
-            if message.contains("item media") && message.contains("does not exist") =>
-        {
-            ApiError::not_found(
-                "ITEM_MEDIA_NOT_FOUND",
-                "Item media not found",
-                Some(json!({
-                    "item_id": item_id,
-                    "media_id": media_id
-                })),
-            )
+    move |error| {
+        let response = ApiError::from(error);
+        match response.code {
+            "ITEM_MEDIA_NOT_FOUND" => {
+                response.with_resource_ids(&[("item_id", item_id), ("media_id", media_id)])
+            }
+            _ => response.with_resource_ids(&[("item_id", item_id)]),
         }
-        AppError::InvalidArgument(message) if message.contains("does not exist") => {
-            ApiError::not_found(
-                "ITEM_NOT_FOUND",
-                "Item not found",
-                Some(json!({ "item_id": item_id })),
-            )
-        }
-        other => ApiError::from(other),
     }
 }
 
 fn trip_related_error(trip_id: &str) -> impl Fn(AppError) -> ApiError + '_ {
-    move |error| match error {
-        AppError::InvalidArgument(message)
-            if message.contains("trip `") && message.contains("does not exist") =>
-        {
-            ApiError::not_found(
-                "TRIP_NOT_FOUND",
-                "Trip not found",
-                Some(json!({ "trip_id": trip_id })),
-            )
-        }
-        other => ApiError::from(other),
-    }
+    move |error| ApiError::from(error).with_resource_ids(&[("trip_id", trip_id)])
 }
 
 impl ApiError {
@@ -2631,6 +2566,25 @@ mod tests {
             .expect("delete media response");
         assert_eq!(deleted_media.status(), StatusCode::NO_CONTENT);
         assert!(!sandbox.data_dir.join(&relative_file_path).exists());
+
+        let missing_media = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/items/{item_id}/media/{media_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("delete nonexistent media response");
+        assert_eq!(missing_media.status(), StatusCode::NOT_FOUND);
+        let error = to_json(missing_media.into_body()).await;
+        assert_eq!(error["error"]["code"], "ITEM_MEDIA_NOT_FOUND");
+        assert_eq!(
+            error["error"]["details"],
+            json!({"item_id":item_id, "media_id":media_id})
+        );
 
         let deleted_item = app
             .clone()

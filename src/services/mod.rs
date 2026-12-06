@@ -4,6 +4,12 @@ pub(crate) use crate::repositories::ItemMediaListing;
 pub(crate) use media::AttachedMediaBatch;
 pub mod operator_login;
 mod patch;
+mod references;
+
+use crate::error::{ITEM_MISSING, MEDIA_MISSING, TAG_MISSING, TRIP_MISSING};
+use references::{
+    ReferenceKind, optional_reference, reference_field, validate_binding, validate_reference,
+};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -173,7 +179,10 @@ impl WardrobeService {
             formality: normalize_optional(input.formality),
             status: normalize_optional(input.status),
             lifecycle_state: normalize_lifecycle_state(input.lifecycle_state)?,
-            current_location_id: normalize_optional(input.current_location_id),
+            current_location_id: optional_reference(
+                "current_location_id",
+                input.current_location_id,
+            )?,
             remembered_last_used: normalize_optional(input.remembered_last_used),
             recorded_use_dates: normalize_recorded_use_dates(input.recorded_use_dates)?,
             production_date: normalize_production_date(input.production_date)?,
@@ -192,10 +201,19 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        let item = self
-            .repository
-            .create_item(&generate_id("item"), &normalized)
-            .await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        if let Some(location_id) = &normalized.current_location_id {
+            validate_reference(&mut transaction, ReferenceKind::Location, location_id).await?;
+        }
+        let item = SqliteWardrobeRepository::create_item_on(
+            &mut transaction,
+            &generate_id("item"),
+            &normalized,
+        )
+        .await?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
         audit(
             "item.create",
             serde_json::json!({
@@ -226,18 +244,12 @@ impl WardrobeService {
     }
 
     pub async fn get_item(&self, id: &str) -> AppResult<Option<Item>> {
-        let item_id = require_identifier("item id", id)?;
+        let item_id = reference_field("item_id", id)?;
         self.repository.get_item(item_id).await
     }
 
     pub async fn update_item(&self, item_id: &str, input: UpdateItemInput) -> AppResult<Item> {
-        let item_id = require_identifier("item id", item_id)?;
-        if self.repository.get_item(item_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "item `{item_id}` does not exist"
-            )));
-        }
-
+        let item_id = reference_field("item_id", item_id)?;
         let usage_contexts = normalize_usage_contexts(input.usage_contexts, input.season)?;
         let normalized = UpdateItemInput {
             name: require_name("name", "item name", input.name)?,
@@ -253,7 +265,10 @@ impl WardrobeService {
             formality: normalize_optional(input.formality),
             status: normalize_optional(input.status),
             lifecycle_state: normalize_lifecycle_state(input.lifecycle_state)?,
-            current_location_id: normalize_optional(input.current_location_id),
+            current_location_id: optional_reference(
+                "current_location_id",
+                input.current_location_id,
+            )?,
             remembered_last_used: normalize_optional(input.remembered_last_used),
             recorded_use_dates: normalize_recorded_use_dates(input.recorded_use_dates)?,
             production_date: normalize_production_date(input.production_date)?,
@@ -272,7 +287,20 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        let item = self.repository.update_item(item_id, &normalized).await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        if !SqliteWardrobeRepository::item_exists_on(&mut transaction, item_id).await? {
+            return Err(ITEM_MISSING);
+        }
+        if let Some(location_id) = &normalized.current_location_id {
+            validate_reference(&mut transaction, ReferenceKind::Location, location_id).await?;
+        }
+        let item =
+            SqliteWardrobeRepository::update_item_on(&mut transaction, item_id, &normalized, None)
+                .await?
+                .ok_or(ITEM_MISSING)?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
         audit(
             "item.update",
             serde_json::json!({
@@ -286,24 +314,26 @@ impl WardrobeService {
     }
 
     pub async fn list_item_media(&self, item_id: &str) -> AppResult<Vec<ItemMedia>> {
-        let item_id = require_identifier("item id", item_id)?;
+        let item_id = reference_field("item_id", item_id)?;
         if self.repository.get_item(item_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "item `{item_id}` does not exist"
-            )));
+            return Err(ITEM_MISSING);
         }
 
         self.repository.list_item_media(item_id).await
     }
 
     pub async fn delete_item(&self, item_id: &str) -> AppResult<()> {
-        let item_id = require_identifier("item id", item_id)?;
-        let item = self.repository.get_item(item_id).await?.ok_or_else(|| {
-            AppError::invalid_argument(format!("item `{item_id}` does not exist"))
-        })?;
+        let item_id = reference_field("item_id", item_id)?;
+        let item = self
+            .repository
+            .get_item(item_id)
+            .await?
+            .ok_or(ITEM_MISSING)?;
         let media = self.repository.list_item_media(item_id).await?;
 
-        self.repository.delete_item(item_id).await?;
+        if !self.repository.delete_item(item_id).await? {
+            return Err(ITEM_MISSING);
+        }
         let deleted_tag_count = self
             .repository
             .delete_physical_tags_for_bound_entity("item", item_id)
@@ -331,23 +361,17 @@ impl WardrobeService {
     }
 
     pub async fn delete_item_media(&self, item_id: &str, media_id: &str) -> AppResult<()> {
-        let item_id = require_identifier("item id", item_id)?;
+        let item_id = reference_field("item_id", item_id)?;
         if self.repository.get_item(item_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "item `{item_id}` does not exist"
-            )));
+            return Err(ITEM_MISSING);
         }
 
-        let media_id = require_identifier("media id", media_id)?;
+        let media_id = reference_field("media_id", media_id)?;
         let media = self
             .repository
             .get_item_media_for_item(item_id, media_id)
             .await?
-            .ok_or_else(|| {
-                AppError::invalid_argument(format!(
-                    "item media `{media_id}` does not exist for item `{item_id}`"
-                ))
-            })?;
+            .ok_or(MEDIA_MISSING)?;
 
         self.repository.delete_item_media(item_id, media_id).await?;
         self.media_storage
@@ -374,17 +398,30 @@ impl WardrobeService {
         item_id: &str,
         input: MoveItemInput,
     ) -> AppResult<MoveItemResult> {
-        let item_id = require_identifier("item id", item_id)?;
+        let item_id = reference_field("item_id", item_id)?;
         let normalized = MoveItemInput {
-            to_location_id: normalize_identifier_optional("location id", input.to_location_id)?,
+            to_location_id: optional_reference("to_location_id", input.to_location_id)?,
             reason: normalize_optional(input.reason),
             notes: normalize_optional(input.notes),
         };
 
-        let result = self
-            .repository
-            .move_item(&generate_id("movement"), item_id, &normalized)
-            .await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        if !SqliteWardrobeRepository::item_exists_on(&mut transaction, item_id).await? {
+            return Err(ITEM_MISSING);
+        }
+        if let Some(location_id) = &normalized.to_location_id {
+            validate_reference(&mut transaction, ReferenceKind::Location, location_id).await?;
+        }
+        let result = SqliteWardrobeRepository::move_item_on(
+            &mut transaction,
+            &generate_id("movement"),
+            item_id,
+            &normalized,
+        )
+        .await?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
         audit(
             "item.move",
             serde_json::json!({
@@ -399,11 +436,9 @@ impl WardrobeService {
     }
 
     pub async fn get_item_movements(&self, item_id: &str) -> AppResult<Vec<Movement>> {
-        let item_id = require_identifier("item id", item_id)?;
+        let item_id = reference_field("item_id", item_id)?;
         if self.repository.get_item(item_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "item `{item_id}` does not exist"
-            )));
+            return Err(ITEM_MISSING);
         }
 
         self.repository.list_item_movements(item_id).await
@@ -482,14 +517,23 @@ impl WardrobeService {
         let normalized = NewLocation {
             name: require_name("name", "location name", input.name)?,
             location_type: require_name("location_type", "location type", input.location_type)?,
-            parent_id: normalize_optional(input.parent_id),
+            parent_id: optional_reference("parent_id", input.parent_id)?,
             notes: normalize_optional(input.notes),
         };
 
-        let location = self
-            .repository
-            .create_location(&generate_id("location"), &normalized)
-            .await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        if let Some(parent_id) = &normalized.parent_id {
+            validate_reference(&mut transaction, ReferenceKind::Location, parent_id).await?;
+        }
+        let location = SqliteWardrobeRepository::create_location_on(
+            &mut transaction,
+            &generate_id("location"),
+            &normalized,
+        )
+        .await?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
         audit(
             "location.create",
             serde_json::json!({
@@ -507,40 +551,17 @@ impl WardrobeService {
     }
 
     pub async fn get_location(&self, id: &str) -> AppResult<Option<Location>> {
-        let location_id = require_identifier("location id", id)?;
+        let location_id = reference_field("location_id", id)?;
         self.repository.get_location(location_id).await
     }
 
     pub async fn register_physical_tag(&self, input: NewPhysicalTag) -> AppResult<PhysicalTag> {
         let tag_type = normalize_tag_type(&input.tag_type)?;
-        let external_identifier = require_name(
-            "external_identifier",
-            "external identifier",
-            input.external_identifier,
-        )?;
+        let external_identifier =
+            reference_field("external_identifier", &input.external_identifier)?.to_owned();
         let bound_entity_type = normalize_bound_entity_type(&input.bound_entity_type)?;
         let bound_entity_id =
-            require_identifier("bound entity id", &input.bound_entity_id)?.to_string();
-
-        match bound_entity_type.as_str() {
-            "item" if self.repository.get_item(&bound_entity_id).await?.is_none() => {
-                return Err(AppError::invalid_argument(format!(
-                    "item `{bound_entity_id}` does not exist"
-                )));
-            }
-            "location"
-                if self
-                    .repository
-                    .get_location(&bound_entity_id)
-                    .await?
-                    .is_none() =>
-            {
-                return Err(AppError::invalid_argument(format!(
-                    "location `{bound_entity_id}` does not exist"
-                )));
-            }
-            _ => {}
-        }
+            reference_field("bound_entity_id", &input.bound_entity_id)?.to_owned();
 
         let normalized = NewPhysicalTag {
             tag_type,
@@ -551,10 +572,22 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        let tag = self
-            .repository
-            .create_physical_tag(&generate_id("tag"), &normalized)
-            .await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        validate_binding(
+            &mut transaction,
+            &normalized.bound_entity_type,
+            &normalized.bound_entity_id,
+        )
+        .await?;
+        let tag = SqliteWardrobeRepository::create_physical_tag_on(
+            &mut transaction,
+            &generate_id("tag"),
+            &normalized,
+        )
+        .await?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
         audit(
             "tag.create",
             serde_json::json!({
@@ -572,7 +605,7 @@ impl WardrobeService {
     }
 
     pub async fn get_physical_tag(&self, id: &str) -> AppResult<Option<PhysicalTag>> {
-        let tag_id = require_identifier("tag id", id)?;
+        let tag_id = reference_field("tag_id", id)?;
         self.repository.get_physical_tag(tag_id).await
     }
 
@@ -581,92 +614,31 @@ impl WardrobeService {
         tag_id: &str,
         input: UpdatePhysicalTagInput,
     ) -> AppResult<PhysicalTag> {
-        let tag_id = require_identifier("tag id", tag_id)?;
-        if self.repository.get_physical_tag(tag_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "physical tag `{tag_id}` does not exist"
-            )));
-        }
-
-        let tag_type = normalize_tag_type(&input.tag_type)?;
-        let external_identifier = require_name(
-            "external_identifier",
-            "external identifier",
-            input.external_identifier,
-        )?;
-        let bound_entity_type = normalize_bound_entity_type(&input.bound_entity_type)?;
-        let bound_entity_id =
-            require_identifier("bound entity id", &input.bound_entity_id)?.to_string();
-
-        match bound_entity_type.as_str() {
-            "item" if self.repository.get_item(&bound_entity_id).await?.is_none() => {
-                return Err(AppError::invalid_argument(format!(
-                    "item `{bound_entity_id}` does not exist"
-                )));
-            }
-            "location"
-                if self
-                    .repository
-                    .get_location(&bound_entity_id)
-                    .await?
-                    .is_none() =>
-            {
-                return Err(AppError::invalid_argument(format!(
-                    "location `{bound_entity_id}` does not exist"
-                )));
-            }
-            _ => {}
-        }
-
-        if let Some(existing) = self
-            .repository
-            .resolve_physical_tag(&ResolvePhysicalTagInput {
-                tag_type: tag_type.clone(),
-                external_identifier: external_identifier.clone(),
-            })
-            .await?
-            && existing.tag.id != tag_id
-        {
-            return Err(AppError::invalid_argument(format!(
-                "physical tag `{}` with type `{}` already exists",
-                external_identifier, tag_type
-            )));
-        }
-
-        let normalized = UpdatePhysicalTagInput {
-            tag_type,
-            external_identifier,
-            label: normalize_optional(input.label),
-            bound_entity_type,
-            bound_entity_id,
-            notes: normalize_optional(input.notes),
-        };
-
-        let tag = self
-            .repository
-            .update_physical_tag(tag_id, &normalized)
-            .await?;
-        audit(
-            "tag.update",
-            serde_json::json!({
-                "tag_id": tag.id,
-                "tag_type": tag.tag_type,
-                "bound_entity_type": tag.bound_entity_type,
-                "bound_entity_id": tag.bound_entity_id,
-            }),
-        );
-        Ok(tag)
+        self.patch_physical_tag(
+            tag_id,
+            crate::domain::patch::PatchPhysicalTagRequest {
+                tag_type: Some(input.tag_type),
+                external_identifier: Some(input.external_identifier),
+                label: input.label.map_or(
+                    crate::domain::patch::Change::Clear,
+                    crate::domain::patch::Change::Set,
+                ),
+                bound_entity_type: Some(input.bound_entity_type),
+                bound_entity_id: Some(input.bound_entity_id),
+                notes: input.notes.map_or(
+                    crate::domain::patch::Change::Clear,
+                    crate::domain::patch::Change::Set,
+                ),
+            },
+        )
+        .await
     }
 
     pub async fn delete_physical_tag(&self, tag_id: &str) -> AppResult<()> {
-        let tag_id = require_identifier("tag id", tag_id)?;
-        if self.repository.get_physical_tag(tag_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "physical tag `{tag_id}` does not exist"
-            )));
+        let tag_id = reference_field("tag_id", tag_id)?;
+        if !self.repository.delete_physical_tag(tag_id).await? {
+            return Err(TAG_MISSING);
         }
-
-        self.repository.delete_physical_tag(tag_id).await?;
         audit(
             "tag.delete",
             serde_json::json!({
@@ -682,14 +654,31 @@ impl WardrobeService {
     ) -> AppResult<Option<ResolvedPhysicalTag>> {
         let normalized = ResolvePhysicalTagInput {
             tag_type: normalize_tag_type(&input.tag_type)?,
-            external_identifier: require_name(
+            external_identifier: reference_field(
                 "external_identifier",
-                "external identifier",
-                input.external_identifier,
-            )?,
+                &input.external_identifier,
+            )?
+            .to_owned(),
         };
 
-        let resolved = self.repository.resolve_physical_tag(&normalized).await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_read(&mut connection).await?;
+        let resolved =
+            SqliteWardrobeRepository::resolve_physical_tag_on(&mut transaction, &normalized)
+                .await?;
+        if let Some(tag) = resolved
+            .as_ref()
+            .filter(|resolved| resolved.entity_name.is_none())
+        {
+            validate_binding(
+                &mut transaction,
+                &tag.tag.bound_entity_type,
+                &tag.tag.bound_entity_id,
+            )
+            .await?;
+        }
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
         if let Some(resolved_tag) = resolved.as_ref() {
             audit(
                 "tag.resolve",
@@ -843,55 +832,30 @@ impl WardrobeService {
     }
 
     pub async fn get_trip(&self, id: &str) -> AppResult<Option<Trip>> {
-        let trip_id = require_identifier("trip id", id)?;
+        let trip_id = reference_field("trip_id", id)?;
         self.repository.get_trip(trip_id).await
     }
 
     pub async fn update_trip(&self, trip_id: &str, input: UpdateTripInput) -> AppResult<Trip> {
-        let trip_id = require_identifier("trip id", trip_id)?;
-        if self.repository.get_trip(trip_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "trip `{trip_id}` does not exist"
-            )));
-        }
-
-        let normalized = UpdateTripInput {
-            name: require_name("name", "trip name", input.name)?,
-            destination: normalize_optional(input.destination),
-            start_date: normalize_optional(input.start_date),
-            end_date: normalize_optional(input.end_date),
-            trip_type: normalize_optional(input.trip_type),
-            luggage_type: normalize_optional(input.luggage_type),
-            notes: normalize_optional(input.notes),
-        };
-
-        let trip = self.repository.update_trip(trip_id, &normalized).await?;
-        audit(
-            "trip.update",
-            serde_json::json!({
-                "trip_id": trip.id,
-                "name": trip.name,
-                "destination": trip.destination,
-            }),
-        );
-        Ok(trip)
+        use crate::domain::patch::{Change, PatchTripRequest};
+        self.patch_trip(
+            trip_id,
+            PatchTripRequest {
+                name: Some(input.name),
+                destination: input.destination.map_or(Change::Clear, Change::Set),
+                start_date: input.start_date.map_or(Change::Clear, Change::Set),
+                end_date: input.end_date.map_or(Change::Clear, Change::Set),
+                trip_type: input.trip_type.map_or(Change::Clear, Change::Set),
+                luggage_type: input.luggage_type.map_or(Change::Clear, Change::Set),
+                notes: input.notes.map_or(Change::Clear, Change::Set),
+            },
+        )
+        .await
     }
 
     pub async fn add_trip_item(&self, trip_id: &str, input: NewTripItem) -> AppResult<TripItem> {
-        let trip_id = require_identifier("trip id", trip_id)?;
-        if self.repository.get_trip(trip_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "trip `{trip_id}` does not exist"
-            )));
-        }
-
-        let item_id = require_identifier("item id", &input.item_id)?.to_string();
-        if self.repository.get_item(&item_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "item `{item_id}` does not exist"
-            )));
-        }
-
+        let trip_id = reference_field("trip_id", trip_id)?;
+        let item_id = reference_field("item_id", &input.item_id)?.to_owned();
         let normalized = NewTripItem {
             item_id,
             planned_day: normalize_optional(input.planned_day),
@@ -899,10 +863,24 @@ impl WardrobeService {
             notes: normalize_optional(input.notes),
         };
 
-        let trip_item = self
-            .repository
-            .add_trip_item(&generate_id("trip-item"), trip_id, &normalized)
-            .await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        if SqliteWardrobeRepository::get_trip_on(&mut transaction, trip_id)
+            .await?
+            .is_none()
+        {
+            return Err(TRIP_MISSING);
+        }
+        validate_reference(&mut transaction, ReferenceKind::Item, &normalized.item_id).await?;
+        let trip_item = SqliteWardrobeRepository::add_trip_item_on(
+            &mut transaction,
+            &generate_id("trip-item"),
+            trip_id,
+            &normalized,
+        )
+        .await?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
         audit(
             "trip_item.add",
             serde_json::json!({
@@ -916,11 +894,9 @@ impl WardrobeService {
     }
 
     pub async fn list_trip_items(&self, trip_id: &str) -> AppResult<Vec<TripItem>> {
-        let trip_id = require_identifier("trip id", trip_id)?;
+        let trip_id = reference_field("trip_id", trip_id)?;
         if self.repository.get_trip(trip_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "trip `{trip_id}` does not exist"
-            )));
+            return Err(TRIP_MISSING);
         }
 
         self.repository.list_trip_items(trip_id).await
@@ -932,39 +908,22 @@ impl WardrobeService {
         trip_item_id: &str,
         input: UpdateTripItemInput,
     ) -> AppResult<TripItem> {
-        let trip_id = require_identifier("trip id", trip_id)?;
-        let trip_item_id = require_identifier("trip item id", trip_item_id)?;
-        if self.repository.get_trip(trip_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "trip `{trip_id}` does not exist"
-            )));
-        }
-
-        let normalized = UpdateTripItemInput {
-            planned_day: normalize_optional(input.planned_day),
-            status: normalize_optional(input.status),
-            notes: normalize_optional(input.notes),
-        };
-
-        let trip_item = self
-            .repository
-            .update_trip_item(trip_id, trip_item_id, &normalized)
-            .await?;
-        audit(
-            "trip_item.update",
-            serde_json::json!({
-                "trip_id": trip_item.trip_id,
-                "trip_item_id": trip_item.id,
-                "item_id": trip_item.item_id,
-                "status": trip_item.status,
-            }),
-        );
-        Ok(trip_item)
+        use crate::domain::patch::{Change, PatchTripItemRequest};
+        self.patch_trip_item(
+            trip_id,
+            trip_item_id,
+            PatchTripItemRequest {
+                planned_day: input.planned_day.map_or(Change::Clear, Change::Set),
+                status: input.status.map_or(Change::Clear, Change::Set),
+                notes: input.notes.map_or(Change::Clear, Change::Set),
+            },
+        )
+        .await
     }
 
     pub async fn remove_trip_item(&self, trip_id: &str, trip_item_id: &str) -> AppResult<()> {
-        let trip_id = require_identifier("trip id", trip_id)?;
-        let trip_item_id = require_identifier("trip item id", trip_item_id)?;
+        let trip_id = reference_field("trip_id", trip_id)?;
+        let trip_item_id = reference_field("trip_item_id", trip_item_id)?;
         if self.repository.get_trip(trip_id).await?.is_none() {
             return Err(AppError::invalid_argument(format!(
                 "trip `{trip_id}` does not exist"
@@ -1272,32 +1231,22 @@ fn normalize_optional(value: Option<String>) -> Option<String> {
     })
 }
 
-fn normalize_identifier_optional(field: &str, value: Option<String>) -> AppResult<Option<String>> {
-    match value {
-        Some(inner) => Ok(Some(require_identifier(field, &inner)?.to_string())),
-        None => Ok(None),
-    }
-}
-
 fn normalize_tag_type(value: &str) -> AppResult<String> {
-    let normalized = require_identifier("tag type", value)?.trim().to_lowercase();
+    let normalized = reference_field("tag_type", value)?.to_lowercase();
     match normalized.as_str() {
         "nfc" | "qr" | "barcode" | "other" => Ok(normalized),
-        _ => Err(AppError::invalid_argument(format!(
-            "unsupported tag type `{value}`"
-        ))),
+        _ => Err(AppError::invalid_field("tag_type", "Unsupported tag type.")),
     }
 }
 
 fn normalize_bound_entity_type(value: &str) -> AppResult<String> {
-    let normalized = require_identifier("bound entity type", value)?
-        .trim()
-        .to_lowercase();
+    let normalized = reference_field("bound_entity_type", value)?.to_lowercase();
     match normalized.as_str() {
         "item" | "location" => Ok(normalized),
-        _ => Err(AppError::invalid_argument(format!(
-            "unsupported bound entity type `{value}`"
-        ))),
+        _ => Err(AppError::invalid_field(
+            "bound_entity_type",
+            "Unsupported bound entity type.",
+        )),
     }
 }
 
@@ -2750,7 +2699,7 @@ mod tests {
             .await
             .unwrap();
         let mut connection = service.repository.connect().await.unwrap();
-        let blocker = SqliteWardrobeRepository::begin_patch(&mut connection)
+        let blocker = SqliteWardrobeRepository::begin_wardrobe_write(&mut connection)
             .await
             .unwrap();
         let brand = service.patch_item(
@@ -2769,7 +2718,7 @@ mod tests {
             .await
             .is_err()
         );
-        SqliteWardrobeRepository::commit_patch(blocker)
+        SqliteWardrobeRepository::commit_wardrobe_transaction(blocker)
             .await
             .unwrap();
         let (brand, notes) = tokio::join!(brand, notes);
@@ -2888,15 +2837,213 @@ mod tests {
             serde_json::from_value(serde_json::json!({"bound_entity_type":"location"})).unwrap();
         assert!(matches!(
             service.patch_physical_tag(&tag.id, wrong_target).await,
+            Err(AppError::Conflict { .. })
+        ));
+        assert_eq!(
+            service.get_physical_tag(&tag.id).await.unwrap().unwrap(),
+            updated
+        );
+    }
+
+    #[tokio::test]
+    async fn reference_item_and_location_writes_distinguish_malformed_missing_and_conflicting_ids()
+    {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let fixture = service
+            .create_item(blank_new_item("Reference fixture"))
+            .await
+            .unwrap();
+        let location = service
+            .create_location(NewLocation {
+                name: "Fixture room".into(),
+                location_type: "room".into(),
+                parent_id: None,
+                notes: None,
+            })
+            .await
+            .unwrap();
+        let malformed = format!("{}\n", location.id);
+        for (reference, code, field) in [
+            (" ", "INVALID_REQUEST", Some("current_location_id")),
+            (&malformed, "INVALID_REQUEST", Some("current_location_id")),
+            ("unknown-location", "LOCATION_NOT_FOUND", None),
+            (&fixture.id, "CONFLICT", None),
+        ] {
+            let item = NewItem {
+                current_location_id: Some(reference.into()),
+                ..blank_new_item("Reference")
+            };
+            let error = service.create_item(item).await.unwrap_err();
+            let (actual, _, details) = error.public_parts();
+            assert_eq!(actual, code);
+            assert_eq!(
+                details
+                    .as_ref()
+                    .and_then(|details| details["field"].as_str()),
+                field
+            );
+        }
+        let missing_parent = service
+            .create_location(NewLocation {
+                name: "Fixture drawer".into(),
+                location_type: "drawer".into(),
+                parent_id: Some("missing-parent".into()),
+                notes: None,
+            })
+            .await;
+        assert!(matches!(
+            missing_parent,
+            Err(AppError::NotFound {
+                code: "LOCATION_NOT_FOUND",
+                ..
+            })
+        ));
+        let move_input = |target: &str| MoveItemInput {
+            to_location_id: Some(target.into()),
+            reason: None,
+            notes: None,
+        };
+        assert!(matches!(
+            service
+                .move_item(&fixture.id, move_input(&fixture.id))
+                .await,
+            Err(AppError::Conflict { .. })
+        ));
+        let initial = service
+            .move_item(&fixture.id, move_input(&location.id))
+            .await
+            .unwrap();
+        assert_eq!(
+            initial.item.current_location_id.as_deref(),
+            Some(location.id.as_str())
+        );
+        let update_input = UpdateItemInput {
+            current_location_id: Some("unknown-location".into()),
+            ..blank_update_item("Reference name")
+        };
+        assert!(matches!(
+            service.update_item(&fixture.id, update_input).await,
             Err(AppError::NotFound {
                 code: "LOCATION_NOT_FOUND",
                 ..
             })
         ));
         assert_eq!(
-            service.get_physical_tag(&tag.id).await.unwrap().unwrap(),
-            updated
+            service
+                .get_item(&fixture.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .current_location_id,
+            initial.item.current_location_id
         );
+    }
+
+    #[tokio::test]
+    async fn reference_tag_creation_is_unique_under_concurrency_and_resolve_checks_legacy_binding()
+    {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let location = service
+            .create_location(NewLocation {
+                name: "Fixture room".into(),
+                location_type: "room".into(),
+                parent_id: None,
+                notes: None,
+            })
+            .await
+            .unwrap();
+        let new_tag = NewPhysicalTag {
+            tag_type: "qr".into(),
+            external_identifier: "fixture-race-tag".into(),
+            label: None,
+            bound_entity_type: "location".into(),
+            bound_entity_id: location.id.clone(),
+            notes: None,
+        };
+        let (first, second) = tokio::join!(
+            service.register_physical_tag(new_tag.clone()),
+            service.register_physical_tag(new_tag),
+        );
+        assert!(matches!(
+            (first, second),
+            (Ok(_), Err(AppError::Conflict { .. })) | (Err(AppError::Conflict { .. }), Ok(_))
+        ));
+        let resolve = || ResolvePhysicalTagInput {
+            tag_type: "qr".into(),
+            external_identifier: "fixture-race-tag".into(),
+        };
+        assert_eq!(
+            service
+                .resolve_physical_tag(resolve())
+                .await
+                .unwrap()
+                .unwrap()
+                .entity_name
+                .as_deref(),
+            Some("Fixture room")
+        );
+        let mut connection = service.repository.connect().await.unwrap();
+        sqlx::query("DELETE FROM locations WHERE id = ?")
+            .bind(&location.id)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.resolve_physical_tag(resolve()).await,
+            Err(AppError::NotFound {
+                code: "LOCATION_NOT_FOUND",
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn reference_write_after_concurrent_deletion_returns_not_found_without_insert() {
+        use std::time::Duration;
+
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let target = service
+            .create_location(NewLocation {
+                name: "Fixture room".into(),
+                location_type: "room".into(),
+                parent_id: None,
+                notes: None,
+            })
+            .await
+            .unwrap();
+        let mut connection = service.repository.connect().await.unwrap();
+        let mut deletion = SqliteWardrobeRepository::begin_wardrobe_write(&mut connection)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM locations WHERE id = ?")
+            .bind(&target.id)
+            .execute(&mut *deletion)
+            .await
+            .unwrap();
+        let create = service.create_item(NewItem {
+            current_location_id: Some(target.id),
+            ..blank_new_item("Reference fixture")
+        });
+        tokio::pin!(create);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), create.as_mut())
+                .await
+                .is_err()
+        );
+        SqliteWardrobeRepository::commit_wardrobe_transaction(deletion)
+            .await
+            .unwrap();
+        assert!(matches!(
+            create.await,
+            Err(AppError::NotFound {
+                code: "LOCATION_NOT_FOUND",
+                ..
+            })
+        ));
+        assert!(service.list_items().await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@ use crate::domain::{
     Item, PhysicalTag, Trip, TripItem, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
     UpdateTripItemInput,
 };
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ITEM_MISSING, TAG_MISSING, TRIP_MISSING};
 use crate::repositories::SqliteWardrobeRepository as Repository;
 
 use super::{
@@ -13,38 +13,24 @@ use super::{
     normalize_condition_level, normalize_date_optional, normalize_lifecycle_state,
     normalize_optional, normalize_price_optional, normalize_production_date,
     normalize_provenance_type, normalize_recorded_use_dates, normalize_string_list,
-    normalize_tag_type, normalize_usage_contexts, require_identifier, require_name,
+    normalize_tag_type, normalize_usage_contexts, require_name,
 };
 
-const ITEM_MISSING: AppError = AppError::NotFound {
-    code: "ITEM_NOT_FOUND",
-    message: "The item does not exist.",
-};
-const LOCATION_MISSING: AppError = AppError::NotFound {
-    code: "LOCATION_NOT_FOUND",
-    message: "The location does not exist.",
-};
-const TRIP_MISSING: AppError = AppError::NotFound {
-    code: "TRIP_NOT_FOUND",
-    message: "The trip does not exist.",
-};
+use super::references::{reference_field, validate_binding};
+
 const TRIP_ITEM_MISSING: AppError = AppError::NotFound {
     code: "TRIP_ITEM_NOT_FOUND",
     message: "The trip item does not exist in this trip.",
 };
-const TAG_MISSING: AppError = AppError::NotFound {
-    code: "TAG_NOT_FOUND",
-    message: "The physical tag does not exist.",
-};
 
 impl WardrobeService {
     pub async fn patch_item(&self, id: &str, patch: PatchItemRequest) -> AppResult<Item> {
-        let id = require_identifier("item id", id)?;
+        let id = reference_field("item_id", id)?;
         if !patch.current_location_id.is_missing() {
             return Err(AppError::UseMoveEndpoint);
         }
         let mut connection = self.repository.connect().await?;
-        let mut transaction = Repository::begin_patch(&mut connection).await?;
+        let mut transaction = Repository::begin_wardrobe_write(&mut connection).await?;
         let previous = Repository::get_item_on(&mut transaction, id)
             .await?
             .ok_or(ITEM_MISSING)?;
@@ -52,21 +38,21 @@ impl WardrobeService {
         let mut updated = before.clone();
         merge_item(&mut updated, patch)?;
         if updated == before {
-            Repository::commit_patch(transaction).await?;
+            Repository::commit_wardrobe_transaction(transaction).await?;
             return Ok(previous);
         }
         let item = Repository::update_item_on(&mut transaction, id, &updated, Some(&before))
             .await?
             .ok_or(ITEM_MISSING)?;
-        Repository::commit_patch(transaction).await?;
+        Repository::commit_wardrobe_transaction(transaction).await?;
         audit("item.update", serde_json::json!({ "item_id": item.id }));
         Ok(item)
     }
 
     pub async fn patch_trip(&self, id: &str, patch: PatchTripRequest) -> AppResult<Trip> {
-        let id = require_identifier("trip id", id)?;
+        let id = reference_field("trip_id", id)?;
         let mut connection = self.repository.connect().await?;
-        let mut transaction = Repository::begin_patch(&mut connection).await?;
+        let mut transaction = Repository::begin_wardrobe_write(&mut connection).await?;
         let previous = Repository::get_trip_on(&mut transaction, id)
             .await?
             .ok_or(TRIP_MISSING)?;
@@ -90,13 +76,13 @@ impl WardrobeService {
         apply_text(patch.luggage_type, &mut updated.luggage_type);
         apply_text(patch.notes, &mut updated.notes);
         if updated == before {
-            Repository::commit_patch(transaction).await?;
+            Repository::commit_wardrobe_transaction(transaction).await?;
             return Ok(previous);
         }
         let trip = Repository::update_trip_on(&mut transaction, id, &updated)
             .await?
             .ok_or(TRIP_MISSING)?;
-        Repository::commit_patch(transaction).await?;
+        Repository::commit_wardrobe_transaction(transaction).await?;
         audit("trip.update", serde_json::json!({ "trip_id": trip.id }));
         Ok(trip)
     }
@@ -107,10 +93,10 @@ impl WardrobeService {
         trip_item_id: &str,
         patch: PatchTripItemRequest,
     ) -> AppResult<TripItem> {
-        let trip_id = require_identifier("trip id", trip_id)?;
-        let trip_item_id = require_identifier("trip item id", trip_item_id)?;
+        let trip_id = reference_field("trip_id", trip_id)?;
+        let trip_item_id = reference_field("trip_item_id", trip_item_id)?;
         let mut connection = self.repository.connect().await?;
-        let mut transaction = Repository::begin_patch(&mut connection).await?;
+        let mut transaction = Repository::begin_wardrobe_write(&mut connection).await?;
         let previous =
             match Repository::get_trip_item_on(&mut transaction, trip_id, trip_item_id).await? {
                 Some(item) => item,
@@ -132,14 +118,14 @@ impl WardrobeService {
         apply_text(patch.status, &mut updated.status);
         apply_text(patch.notes, &mut updated.notes);
         if updated == before {
-            Repository::commit_patch(transaction).await?;
+            Repository::commit_wardrobe_transaction(transaction).await?;
             return Ok(previous);
         }
         let item =
             Repository::update_trip_item_on(&mut transaction, trip_id, trip_item_id, &updated)
                 .await?
                 .ok_or(TRIP_ITEM_MISSING)?;
-        Repository::commit_patch(transaction).await?;
+        Repository::commit_wardrobe_transaction(transaction).await?;
         audit(
             "trip_item.update",
             serde_json::json!({ "trip_id": item.trip_id, "trip_item_id": item.id }),
@@ -152,9 +138,9 @@ impl WardrobeService {
         id: &str,
         patch: PatchPhysicalTagRequest,
     ) -> AppResult<PhysicalTag> {
-        let id = require_identifier("tag id", id)?;
+        let id = reference_field("tag_id", id)?;
         let mut connection = self.repository.connect().await?;
-        let mut transaction = Repository::begin_patch(&mut connection).await?;
+        let mut transaction = Repository::begin_wardrobe_write(&mut connection).await?;
         let previous = Repository::get_physical_tag_on(&mut transaction, id)
             .await?
             .ok_or(TAG_MISSING)?;
@@ -166,79 +152,43 @@ impl WardrobeService {
             bound_entity_id: previous.bound_entity_id.clone(),
             notes: previous.notes.clone(),
         };
+        let validate_target = patch.bound_entity_type.is_some() || patch.bound_entity_id.is_some();
         let mut updated = before.clone();
         apply_text(patch.label, &mut updated.label);
         apply_text(patch.notes, &mut updated.notes);
         if let Some(kind) = patch.tag_type {
-            updated.tag_type = tag_field(normalize_tag_type(&kind), "tag_type")?;
+            updated.tag_type = normalize_tag_type(&kind)?;
         }
         if let Some(identifier) = patch.external_identifier {
             updated.external_identifier =
-                require_name("external_identifier", "external identifier", identifier)?;
+                reference_field("external_identifier", &identifier)?.to_owned();
         }
         if let Some(kind) = patch.bound_entity_type {
-            updated.bound_entity_type =
-                tag_field(normalize_bound_entity_type(&kind), "bound_entity_type")?;
+            updated.bound_entity_type = normalize_bound_entity_type(&kind)?;
         }
         if let Some(id) = patch.bound_entity_id {
-            updated.bound_entity_id = require_name("bound_entity_id", "bound entity id", id)?;
+            updated.bound_entity_id = reference_field("bound_entity_id", &id)?.to_owned();
+        }
+        if validate_target {
+            validate_binding(
+                &mut transaction,
+                &updated.bound_entity_type,
+                &updated.bound_entity_id,
+            )
+            .await?;
         }
         if updated == before {
-            Repository::commit_patch(transaction).await?;
+            Repository::commit_wardrobe_transaction(transaction).await?;
             return Ok(previous);
-        }
-
-        if before.bound_entity_type != updated.bound_entity_type
-            || before.bound_entity_id != updated.bound_entity_id
-        {
-            match updated.bound_entity_type.as_str() {
-                "item" => Repository::get_item_on(&mut transaction, &updated.bound_entity_id)
-                    .await?
-                    .map(|_| ())
-                    .ok_or(ITEM_MISSING)?,
-                "location" => {
-                    Repository::get_location_on(&mut transaction, &updated.bound_entity_id)
-                        .await?
-                        .map(|_| ())
-                        .ok_or(LOCATION_MISSING)?
-                }
-                _ => {
-                    return Err(AppError::invalid_field(
-                        "bound_entity_type",
-                        "Choose item or location.",
-                    ));
-                }
-            };
-        }
-        if (before.tag_type != updated.tag_type
-            || before.external_identifier != updated.external_identifier)
-            && Repository::physical_tag_identifier_in_use(
-                &mut transaction,
-                id,
-                &updated.tag_type,
-                &updated.external_identifier,
-            )
-            .await?
-        {
-            return Err(AppError::Conflict {
-                message: "A tag with this type and identifier already exists.",
-            });
         }
 
         let tag = Repository::update_physical_tag_on(&mut transaction, id, &updated)
             .await?
             .ok_or(TAG_MISSING)?;
-        Repository::commit_patch(transaction).await?;
+        Repository::commit_wardrobe_transaction(transaction).await?;
         audit("tag.update", serde_json::json!({ "tag_id": tag.id }));
         Ok(tag)
     }
-}
-
-fn tag_field(result: AppResult<String>, field: &str) -> AppResult<String> {
-    result.map_err(|error| match error {
-        AppError::InvalidArgument(message) => AppError::invalid_field(field, message),
-        other => other,
-    })
 }
 
 fn apply_text(change: Change<String>, destination: &mut Option<String>) {

@@ -15,6 +15,8 @@ The iOS groundwork is now in place in `SEC-015`:
 - a tag tools screen can resolve tags against the backend
 - live scanner implementations are still intentionally absent
 
+The item or location must exist when the binding is saved. An unknown target returns HTTP 404. Binding to a record of the wrong kind or reusing an existing tag identity returns HTTP 409. MCP reports the same error codes.
+
 ## Product direction
 
 Physical tags will allow quick resolution of either:

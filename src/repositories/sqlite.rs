@@ -10,7 +10,7 @@ use crate::domain::{
     PairingApproval, PhysicalTag, ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem,
     TrustedDevice, UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
 };
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ITEM_MISSING, LOCATION_MISSING, TRIP_MISSING};
 
 #[derive(Debug, Clone)]
 pub struct SqliteWardrobeRepository {
@@ -103,8 +103,15 @@ impl SqliteWardrobeRepository {
     }
 
     pub async fn create_item(&self, id: &str, input: &NewItem) -> AppResult<Item> {
-        let mut connection = self.connect().await?;
-        sqlx::query(
+        Self::create_item_on(&mut self.connect().await?, id, input).await
+    }
+
+    pub(crate) async fn create_item_on(
+        connection: &mut SqliteConnection,
+        id: &str,
+        input: &NewItem,
+    ) -> AppResult<Item> {
+        let row = sqlx::query(&format!(
             "INSERT INTO items (
                 id, name, category, subcategory, brand, size, color_primary, color_secondary,
                 material, season, usage_contexts_json, formality, status, lifecycle_state,
@@ -113,8 +120,9 @@ impl SqliteWardrobeRepository {
                 provenance_type, care_instructions, last_cleaned_on, last_repaired_on,
                 needs_repair, condition_level, condition_issues_json, fit_notes,
                 alteration_notes, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             RETURNING {ITEM_SELECT_COLUMNS}"
+        ))
         .bind(id)
         .bind(&input.name)
         .bind(&input.category)
@@ -146,13 +154,10 @@ impl SqliteWardrobeRepository {
         .bind(&input.fit_notes)
         .bind(&input.alteration_notes)
         .bind(&input.notes)
-        .execute(&mut connection)
+        .fetch_one(connection)
         .await
-        .map_err(|error| AppError::database("insert item", error))?;
-
-        self.get_item(id)
-            .await?
-            .ok_or_else(|| AppError::database("load item after insert", sqlx::Error::RowNotFound))
+        .map_err(|error| location_constraint_error("insert item", error))?;
+        map_item_row(row)
     }
 
     pub async fn list_items(&self) -> AppResult<Vec<Item>> {
@@ -300,7 +305,7 @@ impl SqliteWardrobeRepository {
         .bind(item_id)
         .fetch_optional(connection)
         .await
-        .map_err(|error| AppError::database("update item", error))?;
+        .map_err(|error| location_constraint_error("update item", error))?;
         row.map(map_item_row).transpose()
     }
 
@@ -481,15 +486,15 @@ impl SqliteWardrobeRepository {
         Ok(())
     }
 
-    pub async fn delete_item(&self, item_id: &str) -> AppResult<()> {
+    pub async fn delete_item(&self, item_id: &str) -> AppResult<bool> {
         let mut connection = self.connect().await?;
-        sqlx::query("DELETE FROM items WHERE id = ?")
+        let result = sqlx::query("DELETE FROM items WHERE id = ?")
             .bind(item_id)
             .execute(&mut connection)
             .await
             .map_err(|error| AppError::database("delete item", error))?;
 
-        Ok(())
+        Ok(result.rows_affected() == 1)
     }
 
     pub async fn move_item(
@@ -499,54 +504,38 @@ impl SqliteWardrobeRepository {
         input: &MoveItemInput,
     ) -> AppResult<MoveItemResult> {
         let mut connection = self.connect().await?;
-        let mut transaction = connection
-            .begin()
-            .await
-            .map_err(|error| AppError::database("start item move transaction", error))?;
+        let mut transaction = Self::begin_wardrobe_write(&mut connection).await?;
+        let movement = Self::move_item_on(&mut transaction, movement_id, item_id, input).await?;
+        Self::commit_wardrobe_transaction(transaction).await?;
+        Ok(movement)
+    }
 
-        let Some(current_item_row) = sqlx::query(&format!(
-            "SELECT {ITEM_SELECT_COLUMNS} FROM items WHERE id = ?"
-        ))
-        .bind(item_id)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(|error| AppError::database("load item before move", error))?
-        else {
-            return Err(AppError::invalid_argument(format!(
-                "item `{item_id}` does not exist"
-            )));
-        };
-        let current_item = map_item_row(current_item_row)?;
-
-        if let Some(location_id) = &input.to_location_id {
-            let location_exists = sqlx::query("SELECT 1 FROM locations WHERE id = ?")
-                .bind(location_id)
-                .fetch_optional(&mut *transaction)
-                .await
-                .map_err(|error| AppError::database("validate destination location", error))?
-                .is_some();
-
-            if !location_exists {
-                return Err(AppError::invalid_argument(format!(
-                    "location `{location_id}` does not exist"
-                )));
-            }
-        }
-
-        sqlx::query(
+    pub(crate) async fn move_item_on(
+        connection: &mut SqliteConnection,
+        movement_id: &str,
+        item_id: &str,
+        input: &MoveItemInput,
+    ) -> AppResult<MoveItemResult> {
+        let current_item = Self::get_item_on(connection, item_id)
+            .await?
+            .ok_or(ITEM_MISSING)?;
+        let updated_item_row = sqlx::query(&format!(
             "UPDATE items
              SET current_location_id = ?, updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?",
-        )
+             WHERE id = ?
+             RETURNING {ITEM_SELECT_COLUMNS}"
+        ))
         .bind(&input.to_location_id)
         .bind(item_id)
-        .execute(&mut *transaction)
+        .fetch_optional(&mut *connection)
         .await
-        .map_err(|error| AppError::database("update item location", error))?;
+        .map_err(|error| location_constraint_error("update item location", error))?
+        .ok_or(ITEM_MISSING)?;
 
-        sqlx::query(
+        let movement_row = sqlx::query(
             "INSERT INTO movements (id, item_id, from_location_id, to_location_id, reason, notes)
-             VALUES (?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?)
+             RETURNING id, item_id, from_location_id, to_location_id, reason, notes, moved_at",
         )
         .bind(movement_id)
         .bind(item_id)
@@ -554,31 +543,9 @@ impl SqliteWardrobeRepository {
         .bind(&input.to_location_id)
         .bind(&input.reason)
         .bind(&input.notes)
-        .execute(&mut *transaction)
+        .fetch_one(&mut *connection)
         .await
         .map_err(|error| AppError::database("insert movement", error))?;
-
-        let updated_item_row = sqlx::query(&format!(
-            "SELECT {ITEM_SELECT_COLUMNS} FROM items WHERE id = ?"
-        ))
-        .bind(item_id)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|error| AppError::database("load item after move", error))?;
-        let movement_row = sqlx::query(
-            "SELECT id, item_id, from_location_id, to_location_id, reason, notes, moved_at
-             FROM movements
-             WHERE id = ?",
-        )
-        .bind(movement_id)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(|error| AppError::database("load movement after insert", error))?;
-
-        transaction
-            .commit()
-            .await
-            .map_err(|error| AppError::database("commit item move transaction", error))?;
 
         Ok(MoveItemResult {
             item: map_item_row(updated_item_row)?,
@@ -605,23 +572,28 @@ impl SqliteWardrobeRepository {
     }
 
     pub async fn create_location(&self, id: &str, input: &NewLocation) -> AppResult<Location> {
-        let mut connection = self.connect().await?;
-        sqlx::query(
+        Self::create_location_on(&mut self.connect().await?, id, input).await
+    }
+
+    pub(crate) async fn create_location_on(
+        connection: &mut SqliteConnection,
+        id: &str,
+        input: &NewLocation,
+    ) -> AppResult<Location> {
+        let row = sqlx::query(
             "INSERT INTO locations (id, name, location_type, parent_id, notes)
-             VALUES (?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?)
+             RETURNING id, name, location_type, parent_id, notes, created_at, updated_at",
         )
         .bind(id)
         .bind(&input.name)
         .bind(&input.location_type)
         .bind(&input.parent_id)
         .bind(&input.notes)
-        .execute(&mut connection)
+        .fetch_one(connection)
         .await
-        .map_err(|error| AppError::database("insert location", error))?;
-
-        self.get_location(id).await?.ok_or_else(|| {
-            AppError::database("load location after insert", sqlx::Error::RowNotFound)
-        })
+        .map_err(|error| location_constraint_error("insert location", error))?;
+        map_location_row(row)
     }
 
     pub async fn list_locations(&self) -> AppResult<Vec<Location>> {
@@ -764,8 +736,16 @@ impl SqliteWardrobeRepository {
         trip_id: &str,
         input: &NewTripItem,
     ) -> AppResult<TripItem> {
-        let mut connection = self.connect().await?;
-        sqlx::query(
+        Self::add_trip_item_on(&mut self.connect().await?, trip_item_id, trip_id, input).await
+    }
+
+    pub(crate) async fn add_trip_item_on(
+        connection: &mut SqliteConnection,
+        trip_item_id: &str,
+        trip_id: &str,
+        input: &NewTripItem,
+    ) -> AppResult<TripItem> {
+        let insertion = sqlx::query(
             "INSERT INTO trip_items (id, trip_id, item_id, planned_day, status, notes)
              VALUES (?, ?, ?, ?, ?, ?)",
         )
@@ -775,11 +755,21 @@ impl SqliteWardrobeRepository {
         .bind(&input.planned_day)
         .bind(&input.status)
         .bind(&input.notes)
-        .execute(&mut connection)
-        .await
-        .map_err(|error| AppError::database("insert trip item", error))?;
+        .execute(&mut *connection)
+        .await;
+        if let Err(error) = insertion {
+            if matches!(&error, sqlx::Error::Database(error) if error.is_foreign_key_violation()) {
+                if Self::get_trip_on(connection, trip_id).await?.is_none() {
+                    return Err(TRIP_MISSING);
+                }
+                if !Self::item_exists_on(connection, &input.item_id).await? {
+                    return Err(ITEM_MISSING);
+                }
+            }
+            return Err(AppError::database("insert trip item", error));
+        }
 
-        Self::get_trip_item_on(&mut connection, trip_id, trip_item_id)
+        Self::get_trip_item_on(connection, trip_id, trip_item_id)
             .await?
             .ok_or_else(|| {
                 AppError::database("load trip item after insert", sqlx::Error::RowNotFound)
@@ -860,11 +850,19 @@ impl SqliteWardrobeRepository {
         tag_id: &str,
         input: &NewPhysicalTag,
     ) -> AppResult<PhysicalTag> {
-        let mut connection = self.connect().await?;
-        sqlx::query(
+        Self::create_physical_tag_on(&mut self.connect().await?, tag_id, input).await
+    }
+
+    pub(crate) async fn create_physical_tag_on(
+        connection: &mut SqliteConnection,
+        tag_id: &str,
+        input: &NewPhysicalTag,
+    ) -> AppResult<PhysicalTag> {
+        let row = sqlx::query(
             "INSERT INTO physical_tags (
                 id, tag_type, external_identifier, label, bound_entity_type, bound_entity_id, notes
-             ) VALUES (?, ?, ?, ?, ?, ?, ?)",
+             ) VALUES (?, ?, ?, ?, ?, ?, ?)
+             RETURNING id, tag_type, external_identifier, label, bound_entity_type, bound_entity_id, notes, created_at, updated_at",
         )
         .bind(tag_id)
         .bind(&input.tag_type)
@@ -873,13 +871,10 @@ impl SqliteWardrobeRepository {
         .bind(&input.bound_entity_type)
         .bind(&input.bound_entity_id)
         .bind(&input.notes)
-        .execute(&mut connection)
+        .fetch_one(connection)
         .await
-        .map_err(|error| AppError::database("insert physical tag", error))?;
-
-        self.get_physical_tag(tag_id).await?.ok_or_else(|| {
-            AppError::database("load physical tag after insert", sqlx::Error::RowNotFound)
-        })
+        .map_err(|error| tag_constraint_error("insert physical tag", error))?;
+        map_physical_tag_row(row)
     }
 
     pub async fn list_physical_tags(&self) -> AppResult<Vec<PhysicalTag>> {
@@ -956,19 +951,19 @@ impl SqliteWardrobeRepository {
         .bind(tag_id)
         .fetch_optional(connection)
         .await
-        .map_err(|error| AppError::database("update physical tag", error))?;
+        .map_err(|error| tag_constraint_error("update physical tag", error))?;
         row.map(map_physical_tag_row).transpose()
     }
 
-    pub async fn delete_physical_tag(&self, tag_id: &str) -> AppResult<()> {
+    pub async fn delete_physical_tag(&self, tag_id: &str) -> AppResult<bool> {
         let mut connection = self.connect().await?;
-        sqlx::query("DELETE FROM physical_tags WHERE id = ?")
+        let result = sqlx::query("DELETE FROM physical_tags WHERE id = ?")
             .bind(tag_id)
             .execute(&mut connection)
             .await
             .map_err(|error| AppError::database("delete physical tag", error))?;
 
-        Ok(())
+        Ok(result.rows_affected() == 1)
     }
 
     pub async fn delete_physical_tags_for_bound_entity(
@@ -993,30 +988,37 @@ impl SqliteWardrobeRepository {
         &self,
         input: &ResolvePhysicalTagInput,
     ) -> AppResult<Option<ResolvedPhysicalTag>> {
-        let mut connection = self.connect().await?;
+        Self::resolve_physical_tag_on(&mut self.connect().await?, input).await
+    }
+
+    pub(crate) async fn resolve_physical_tag_on(
+        connection: &mut SqliteConnection,
+        input: &ResolvePhysicalTagInput,
+    ) -> AppResult<Option<ResolvedPhysicalTag>> {
         let row = sqlx::query(
-            "SELECT
-                id, tag_type, external_identifier, label, bound_entity_type, bound_entity_id,
-                notes, created_at, updated_at
-             FROM physical_tags
-             WHERE tag_type = ? AND external_identifier = ?",
+            "SELECT tag.id, tag.tag_type, tag.external_identifier, tag.label, tag.bound_entity_type,
+                    tag.bound_entity_id, tag.notes, tag.created_at, tag.updated_at,
+                    coalesce(items.name, locations.name) AS entity_name
+             FROM physical_tags AS tag
+             LEFT JOIN items ON tag.bound_entity_type = 'item' AND items.id = tag.bound_entity_id
+             LEFT JOIN locations ON tag.bound_entity_type = 'location' AND locations.id = tag.bound_entity_id
+             WHERE tag.tag_type = ? AND tag.external_identifier = ?",
         )
         .bind(&input.tag_type)
         .bind(&input.external_identifier)
-        .fetch_optional(&mut connection)
+        .fetch_optional(connection)
         .await
         .map_err(|error| AppError::database("resolve physical tag", error))?;
-
-        let Some(row) = row else {
-            return Ok(None);
-        };
-
-        let tag = map_physical_tag_row(row)?;
-        let entity_name = self
-            .get_bound_entity_name(&tag.bound_entity_type, &tag.bound_entity_id)
-            .await?;
-
-        Ok(Some(ResolvedPhysicalTag { tag, entity_name }))
+        row.map(|row| {
+            let entity_name = row
+                .try_get("entity_name")
+                .map_err(|error| AppError::database("read tag entity name", error))?;
+            Ok(ResolvedPhysicalTag {
+                tag: map_physical_tag_row(row)?,
+                entity_name,
+            })
+        })
+        .transpose()
     }
 
     pub async fn create_pairing_approval(
@@ -1502,7 +1504,7 @@ impl SqliteWardrobeRepository {
         db::open_connection(&self.database_file).await
     }
 
-    pub(crate) async fn begin_patch(
+    pub(crate) async fn begin_wardrobe_write(
         connection: &mut SqliteConnection,
     ) -> AppResult<Transaction<'_, Sqlite>> {
         connection
@@ -1511,11 +1513,43 @@ impl SqliteWardrobeRepository {
             .map_err(|error| AppError::database("begin wardrobe update", error))
     }
 
-    pub(crate) async fn commit_patch(transaction: Transaction<'_, Sqlite>) -> AppResult<()> {
+    pub(crate) async fn commit_wardrobe_transaction(
+        transaction: Transaction<'_, Sqlite>,
+    ) -> AppResult<()> {
         transaction
             .commit()
             .await
             .map_err(|error| AppError::database("commit wardrobe update", error))
+    }
+
+    pub(crate) async fn begin_wardrobe_read(
+        connection: &mut SqliteConnection,
+    ) -> AppResult<Transaction<'_, Sqlite>> {
+        connection
+            .begin()
+            .await
+            .map_err(|error| AppError::database("begin wardrobe lookup", error))
+    }
+
+    pub(crate) async fn reference_presence_on(
+        connection: &mut SqliteConnection,
+        id: &str,
+    ) -> AppResult<(bool, bool, bool, bool)> {
+        sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM items WHERE id = ?),
+                    EXISTS(SELECT 1 FROM locations WHERE id = ?),
+                    EXISTS(SELECT 1 FROM trips WHERE id = ?),
+                    EXISTS(SELECT 1 FROM physical_tags WHERE id = ?)
+                      OR EXISTS(SELECT 1 FROM trip_items WHERE id = ?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(id)
+        .bind(id)
+        .bind(id)
+        .fetch_one(connection)
+        .await
+        .map_err(|error| AppError::database("validate referenced wardrobe record", error))
     }
 
     pub(crate) async fn get_trip_item_on(
@@ -1539,47 +1573,21 @@ impl SqliteWardrobeRepository {
 
         row.map(map_trip_item_row).transpose()
     }
+}
 
-    pub(crate) async fn physical_tag_identifier_in_use(
-        connection: &mut SqliteConnection,
-        tag_id: &str,
-        tag_type: &str,
-        external_identifier: &str,
-    ) -> AppResult<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM physical_tags
-             WHERE tag_type = ? AND external_identifier = ? AND id != ?)",
-        )
-        .bind(tag_type)
-        .bind(external_identifier)
-        .bind(tag_id)
-        .fetch_one(connection)
-        .await
-        .map_err(|error| AppError::database("check physical tag identifier", error))
+fn location_constraint_error(context: &'static str, error: sqlx::Error) -> AppError {
+    match &error {
+        sqlx::Error::Database(error) if error.is_foreign_key_violation() => LOCATION_MISSING,
+        _ => AppError::database(context, error),
     }
+}
 
-    async fn get_bound_entity_name(
-        &self,
-        entity_type: &str,
-        entity_id: &str,
-    ) -> AppResult<Option<String>> {
-        let mut connection = self.connect().await?;
-
-        match entity_type {
-            "item" => sqlx::query_scalar::<_, String>("SELECT name FROM items WHERE id = ?")
-                .bind(entity_id)
-                .fetch_optional(&mut connection)
-                .await
-                .map_err(|error| AppError::database("read bound item name", error)),
-            "location" => {
-                sqlx::query_scalar::<_, String>("SELECT name FROM locations WHERE id = ?")
-                    .bind(entity_id)
-                    .fetch_optional(&mut connection)
-                    .await
-                    .map_err(|error| AppError::database("read bound location name", error))
-            }
-            _ => Ok(None),
-        }
+fn tag_constraint_error(context: &'static str, error: sqlx::Error) -> AppError {
+    match &error {
+        sqlx::Error::Database(error) if error.is_unique_violation() => AppError::Conflict {
+            message: "A tag with this type and identifier already exists.",
+        },
+        _ => AppError::database(context, error),
     }
 }
 

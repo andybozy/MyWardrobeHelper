@@ -607,6 +607,10 @@ Current error codes include:
 - `SERVICE_NOT_READY`
 - `INTERNAL_ERROR`
 
+## Referenced records
+
+When creating a garment or a sublocation, moving a garment, adding a trip entry, or binding a tag, use an ID returned by the matching list or create operation. An invalid ID value returns 400 with `INVALID_REQUEST` and the input field name. An unknown reference returns 404 with the resource's not-found code. A known record of the wrong kind or an already registered tag identity returns 409 with `CONFLICT`. A failed write does not create a partial record.
+
 ## Filtering behavior
 
 Filtering is now available on `GET /api/v1/items` with these query parameters:

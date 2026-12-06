@@ -23,7 +23,7 @@ use crate::domain::{
     ItemFilter, MoveItemInput, NewItem, NewLocation, NewPhysicalTag, NewTrip, NewTripItem,
     ResolvePhysicalTagInput,
 };
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ITEM_MISSING, TAG_MISSING, TRIP_MISSING};
 use crate::infra::{LogLevel, log_operation, next_request_id, with_transport_surface};
 
 mod bridge;
@@ -606,10 +606,7 @@ impl McpServer {
                 with_args::<ItemIdArgs, _, _>(params.arguments, |args| {
                     let service = service.clone();
                     async move {
-                        let item = service
-                            .get_item(&args.item_id)
-                            .await?
-                            .ok_or_else(|| AppError::invalid_argument("item does not exist"))?;
+                        let item = service.get_item(&args.item_id).await?.ok_or(ITEM_MISSING)?;
                         Ok(json!({ "item": item }))
                     }
                 })
@@ -700,13 +697,10 @@ impl McpServer {
                 with_args::<TagIdArgs, _, _>(params.arguments, |args| {
                     let service = service.clone();
                     async move {
-                        let tag =
-                            service
-                                .get_physical_tag(&args.tag_id)
-                                .await?
-                                .ok_or_else(|| {
-                                    AppError::invalid_argument("physical tag does not exist")
-                                })?;
+                        let tag = service
+                            .get_physical_tag(&args.tag_id)
+                            .await?
+                            .ok_or(TAG_MISSING)?;
                         Ok(json!({ "tag": tag }))
                     }
                 })
@@ -741,9 +735,7 @@ impl McpServer {
                                 external_identifier: args.external_identifier,
                             })
                             .await?
-                            .ok_or_else(|| {
-                                AppError::invalid_argument("physical tag does not exist")
-                            })?;
+                            .ok_or(TAG_MISSING)?;
                         Ok(json!({ "resolved": resolved }))
                     }
                 })
@@ -893,10 +885,7 @@ impl McpServer {
                 with_args::<TripIdArgs, _, _>(params.arguments, |args| {
                     let service = service.clone();
                     async move {
-                        let trip = service
-                            .get_trip(&args.trip_id)
-                            .await?
-                            .ok_or_else(|| AppError::invalid_argument("trip does not exist"))?;
+                        let trip = service.get_trip(&args.trip_id).await?.ok_or(TRIP_MISSING)?;
                         Ok(json!({ "trip": trip }))
                     }
                 })
@@ -1660,6 +1649,55 @@ mod tests {
 
         assert_eq!(response[0]["result"]["structuredContent"]["status"], "ok");
         assert_eq!(response[0]["result"]["structuredContent"]["item_count"], 0);
+    }
+
+    #[test]
+    fn missing_lookup_tools_return_resource_codes_with_correlation() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let sandbox = McpSandbox::new();
+        let mut server = initialized_server(runtime.block_on(sandbox.context()));
+
+        for (tool, arguments, code) in [
+            (
+                "wardrobe.get_item",
+                json!({"item_id":"absent"}),
+                "ITEM_NOT_FOUND",
+            ),
+            (
+                "wardrobe.get_trip",
+                json!({"trip_id":"absent"}),
+                "TRIP_NOT_FOUND",
+            ),
+            (
+                "wardrobe.get_tag",
+                json!({"tag_id":"absent"}),
+                "TAG_NOT_FOUND",
+            ),
+            (
+                "wardrobe.resolve_physical_tag",
+                json!({
+                    "tag_type":"nfc", "external_identifier":"absent",
+                }),
+                "TAG_NOT_FOUND",
+            ),
+        ] {
+            let call = json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name":tool, "arguments":arguments},
+            });
+            let response = runtime.block_on(server.handle_line(&call.to_string()));
+            assert_eq!(response[0]["id"], 7);
+            assert_eq!(response[0]["result"]["isError"], true, "{tool}");
+            let error = &response[0]["result"]["structuredContent"]["error"];
+            assert_eq!(error["code"], code, "{tool}");
+            assert!(
+                error["request_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("mcp-"))
+            );
+        }
     }
 
     #[test]

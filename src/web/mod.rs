@@ -1202,7 +1202,7 @@ async fn items_list_handler(
             category: query.category.clone(),
             brand: query.brand.clone(),
             season: query.season.clone(),
-            current_location_id: query.current_location_id.clone(),
+            current_location_id: optional_form_reference(query.current_location_id.clone()),
             status: query.status.clone(),
         })
         .await
@@ -1276,7 +1276,7 @@ async fn item_create_handler(
         .service
         .create_item(new_item_from_form(form).map_err(invalid_form_status)?)
         .await
-        .map_err(internal_error_status)?;
+        .map_err(invalid_form_status)?;
 
     Ok(Redirect::to(&format!("/items/{}", item.id)))
 }
@@ -1474,13 +1474,13 @@ async fn item_move_handler(
         .move_item(
             &id,
             crate::domain::MoveItemInput {
-                to_location_id: form.to_location_id,
+                to_location_id: optional_form_reference(form.to_location_id),
                 reason: form.reason,
                 notes: form.notes,
             },
         )
         .await
-        .map_err(internal_error_status)?;
+        .map_err(invalid_form_status)?;
 
     Ok(Redirect::to(&format!("/items/{id}")))
 }
@@ -1539,11 +1539,11 @@ async fn location_create_handler(
         .create_location(NewLocation {
             name: form.name,
             location_type: form.location_type,
-            parent_id: form.parent_id,
+            parent_id: optional_form_reference(form.parent_id),
             notes: form.notes,
         })
         .await
-        .map_err(internal_error_status)?;
+        .map_err(invalid_form_status)?;
 
     Ok(Redirect::to("/locations"))
 }
@@ -2181,6 +2181,11 @@ fn empty_item_form() -> ItemFormView {
     }
 }
 
+fn optional_form_reference(value: Option<String>) -> Option<String> {
+    // A native select posts its empty option as an empty string.
+    value.filter(|value| !value.is_empty())
+}
+
 fn new_item_from_form(form: ItemFormData) -> AppResult<NewItem> {
     Ok(NewItem {
         name: form
@@ -2198,7 +2203,7 @@ fn new_item_from_form(form: ItemFormData) -> AppResult<NewItem> {
         formality: form.formality,
         status: form.status,
         lifecycle_state: form.lifecycle_state,
-        current_location_id: form.current_location_id,
+        current_location_id: optional_form_reference(form.current_location_id),
         remembered_last_used: form.remembered_last_used,
         recorded_use_dates: split_form_list(form.recorded_use_dates),
         production_date: form.production_date,
@@ -3432,6 +3437,117 @@ mod tests {
         assert_eq!(entries[0].planned_day, None);
         assert_eq!(entries[0].status.as_deref(), Some("worn"));
         assert_eq!(entries[0].notes.as_deref(), Some("Keep these notes"));
+    }
+
+    #[tokio::test]
+    async fn web_optional_reference_selects_allow_top_level_unassigned_and_clear() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let service = &context.service;
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = test_login(&app, &context.layout, None).await;
+
+        let create_root = app
+            .clone()
+            .oneshot(web_patch_form(
+                "/locations",
+                &cookie,
+                &csrf,
+                &[
+                    ("name", "Fixture closet"),
+                    ("location_type", "closet"),
+                    ("parent_id", ""),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(create_root.status(), StatusCode::SEE_OTHER);
+        let locations = service.list_locations().await.unwrap();
+        assert_eq!(locations.len(), 1);
+        assert!(locations[0].parent_id.is_none());
+        let location_id = &locations[0].id;
+
+        for (name, selected, expected) in [
+            ("Fixture scarf", "", None),
+            (
+                "Fixture coat",
+                location_id.as_str(),
+                Some(location_id.as_str()),
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(web_patch_form(
+                    "/items",
+                    &cookie,
+                    &csrf,
+                    &[("name", name), ("current_location_id", selected)],
+                ))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            let id = response.headers()[header::LOCATION]
+                .to_str()
+                .unwrap()
+                .strip_prefix("/items/")
+                .unwrap();
+            let item = service.get_item(id).await.unwrap().unwrap();
+            assert_eq!(item.current_location_id.as_deref(), expected);
+            if selected.is_empty() {
+                continue;
+            }
+
+            let move_path = format!("/items/{id}/move");
+            let invalid = app
+                .clone()
+                .oneshot(web_patch_form(
+                    &move_path,
+                    &cookie,
+                    &csrf,
+                    &[("to_location_id", " ")],
+                ))
+                .await
+                .unwrap();
+            assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(
+                service
+                    .get_item(id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .current_location_id
+                    .as_deref(),
+                Some(location_id.as_str())
+            );
+
+            let clear = app
+                .clone()
+                .oneshot(web_patch_form(
+                    &move_path,
+                    &cookie,
+                    &csrf,
+                    &[("to_location_id", "")],
+                ))
+                .await
+                .unwrap();
+            assert_eq!(clear.status(), StatusCode::SEE_OTHER);
+            assert!(
+                service
+                    .get_item(id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .current_location_id
+                    .is_none()
+            );
+            let movement = service.get_item_movements(id).await.unwrap();
+            assert_eq!(movement.len(), 1);
+            assert_eq!(
+                movement[0].from_location_id.as_deref(),
+                Some(location_id.as_str())
+            );
+            assert!(movement[0].to_location_id.is_none());
+        }
     }
 
     fn web_patch_form(

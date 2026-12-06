@@ -1,10 +1,9 @@
+#[path = "support/mcp.rs"]
+mod mcp;
 mod support;
 
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-
 use axum::http::StatusCode;
+use mcp::Mcp;
 use serde_json::{Value, json};
 use support::{Rest, Sandbox};
 
@@ -15,75 +14,6 @@ impl Rest {
 
     async fn patch(&self, path: &str, body: Value) -> Value {
         self.json("PATCH", path, body, StatusCode::OK).await
-    }
-}
-
-struct Mcp {
-    child: Child,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-    request_id: u64,
-}
-
-impl Mcp {
-    fn new(data: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mywardrobehelper"))
-            .env_clear()
-            .arg("--data-dir")
-            .arg(data)
-            .args(["mcp", "serve"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start local MCP STDIO");
-        let mut fixture = Self {
-            input: child.stdin.take().unwrap(),
-            output: BufReader::new(child.stdout.take().unwrap()),
-            child,
-            request_id: 0,
-        };
-        let initialize = fixture.request(
-            "initialize",
-            json!({
-                "protocolVersion":"2025-06-18", "capabilities":{},
-                "clientInfo":{"name":"patch-fixture","version":"1.0"}
-            }),
-        );
-        assert_eq!(initialize["protocolVersion"], "2025-06-18");
-        fixture.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
-        fixture
-    }
-
-    fn send(&mut self, message: Value) {
-        writeln!(self.input, "{message}").unwrap();
-        self.input.flush().unwrap();
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        self.request_id += 1;
-        self.send(json!({
-            "jsonrpc":"2.0","id":self.request_id,"method":method,"params":params
-        }));
-        let mut line = String::new();
-        assert_ne!(self.output.read_line(&mut line).unwrap(), 0, "{method}");
-        let response: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(response["id"], self.request_id);
-        assert!(response.get("result").is_some(), "{response}");
-        response["result"].clone()
-    }
-
-    fn patch(&mut self, tool: &str, identifiers: &Value, body: Value) -> Value {
-        let mut arguments = identifiers.as_object().unwrap().clone();
-        arguments.extend(body.as_object().unwrap().clone());
-        self.request("tools/call", json!({"name":tool, "arguments":arguments}))
-    }
-}
-
-impl Drop for Mcp {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -101,8 +31,14 @@ struct Resource<'a> {
 }
 
 impl Resource<'_> {
+    fn send_patch(&self, mcp: &mut Mcp, body: Value) -> Value {
+        let mut arguments = self.identifiers.as_object().unwrap().clone();
+        arguments.extend(body.as_object().unwrap().clone());
+        mcp.tool(self.tool, Value::Object(arguments))
+    }
+
     fn patch_mcp(&self, mcp: &mut Mcp, body: Value) -> Value {
-        let response = mcp.patch(self.tool, &self.identifiers, body);
+        let response = self.send_patch(mcp, body);
         assert_ne!(response["isError"], true, "{response}");
         assert!(response["structuredContent"][self.key].is_object());
         response["structuredContent"][self.key].clone()
@@ -118,7 +54,7 @@ impl Resource<'_> {
         field: Option<&str>,
     ) {
         let api = rest.json("PATCH", &self.path, body.clone(), status).await;
-        let mcp = mcp.patch(self.tool, &self.identifiers, body);
+        let mcp = self.send_patch(mcp, body);
         assert_eq!(mcp["isError"], true);
         for error in [&api["error"], &mcp["structuredContent"]["error"]] {
             assert_eq!(error["code"], code);

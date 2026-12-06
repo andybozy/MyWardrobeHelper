@@ -4,7 +4,7 @@
 
 Use `tools/list` to discover the current MCP inputs. For an update, omit unchanged properties, and use JSON null only for a clearable property. A failed tool call includes a structured error and request ID. The [shared contract](V1_CONTRACT.md) and [implementation ledger](../TASKS.md) record the security and media rollout.
 
-For example, call `wardrobe.update_item` with its `item_id` and `"notes": null` to remove its notes while preserving its other fields. Use `wardrobe.move_item` to change its location.
+For example, call `wardrobe.update_item` with its `item_id` and `"notes": null` to remove its notes while preserving its other fields. Use `wardrobe.move_item` to change its location. Resolve item and location IDs using the matching tools before moving a garment or binding a tag.
 
 This repository has active lifecycle and schema initialization support. The durable workflow files are active now:
 

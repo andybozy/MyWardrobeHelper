@@ -8,11 +8,12 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
 use mywardrobehelper::api::PairingRateLimit;
 use mywardrobehelper::app::{AppContext, init_app, open_context};
 use mywardrobehelper::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
 use mywardrobehelper::domain::{
-    CompletePairingInput, NewPairingApproval, OpenDeviceSessionRequest,
+    CompletePairingInput, DeviceSessionLease, NewPairingApproval, OpenDeviceSessionRequest,
 };
 use mywardrobehelper::infra::LogLevel;
 use mywardrobehelper::web::external_device_router;
@@ -59,7 +60,7 @@ impl Drop for Sandbox {
 
 pub struct Rest {
     pub router: Router,
-    pub bearer: String,
+    pub lease: DeviceSessionLease,
 }
 
 impl Rest {
@@ -108,7 +109,7 @@ impl Rest {
 
         Self {
             router: external_device_router(context, PairingRateLimit::default()),
-            bearer: lease.session_token,
+            lease,
         }
     }
 
@@ -118,12 +119,14 @@ impl Rest {
             .method(method)
             .uri(path)
             .extension(ConnectInfo(peer))
-            .header(header::AUTHORIZATION, format!("Bearer {}", self.bearer))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", self.lease.session_token),
+            )
     }
 
-    pub async fn json(&self, method: &str, path: &str, body: Value, status: StatusCode) -> Value {
-        let response = self
-            .router
+    pub async fn exchange(&self, method: &str, path: &str, body: Value) -> Response {
+        self.router
             .clone()
             .oneshot(
                 self.request(method, &format!("/api/v1{path}"))
@@ -132,7 +135,11 @@ impl Rest {
                     .unwrap(),
             )
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    pub async fn json(&self, method: &str, path: &str, body: Value, status: StatusCode) -> Value {
+        let response = self.exchange(method, path, body).await;
         assert_eq!(response.status(), status, "{method} {path}");
         let request_id = response.headers()["x-request-id"].clone();
         let response = to_bytes(response.into_body(), 65_536).await.unwrap();

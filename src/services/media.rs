@@ -8,7 +8,7 @@ use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
 use crate::domain::{
     AnalyzeItemPhotoInput, ItemMedia, ItemPhotoAnalysisSuggestion, NewItemMediaInput,
 };
-use crate::error::{AppError, AppResult, MediaError, io_error};
+use crate::error::{AppError, AppResult, ITEM_MISSING, MEDIA_MISSING, MediaError, io_error};
 use crate::infra::media_storage::{
     MAX_BATCH_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BODY_BYTES, MAX_MEDIA_FILES, StagedMediaFile,
     VerifiedMediaFile,
@@ -18,16 +18,9 @@ use crate::repositories::{
     ItemMediaListing, MediaAttachment, SqliteWardrobeRepository as Repository,
 };
 
+use super::references::reference_field;
 use super::{WardrobeService, audit, generate_id, require_identifier};
 
-const ITEM_MISSING: AppError = AppError::NotFound {
-    code: "ITEM_NOT_FOUND",
-    message: "The item does not exist.",
-};
-const MEDIA_MISSING: AppError = AppError::NotFound {
-    code: "ITEM_MEDIA_NOT_FOUND",
-    message: "The item media does not exist.",
-};
 const COPY_CHUNK_BYTES: usize = 64 * 1024;
 
 /// Metadata for an atomic upload, with the caption carried once for the whole batch.
@@ -63,7 +56,7 @@ impl WardrobeService {
         item_id: &str,
         input: NewItemMediaInput,
     ) -> AppResult<ItemMedia> {
-        let item_id = require_identifier("item id", item_id)?;
+        let item_id = reference_field("item_id", item_id)?;
         let mut upload = self.media_storage.begin_upload(
             item_id,
             input.original_filename.as_deref(),
@@ -92,7 +85,7 @@ impl WardrobeService {
         files: Vec<StagedMediaFile>,
         caption: Option<String>,
     ) -> AppResult<AttachedMediaBatch> {
-        let item_id = require_identifier("item id", item_id)?;
+        let item_id = reference_field("item_id", item_id)?;
         let caption = trim_caption(caption);
         validate_batch(item_id, &files, caption.as_deref())?;
 
@@ -182,7 +175,7 @@ impl WardrobeService {
     }
 
     pub(crate) async fn item_media_listing(&self, item_id: &str) -> AppResult<ItemMediaListing> {
-        let item_id = require_identifier("item id", item_id)?;
+        let item_id = reference_field("item_id", item_id)?;
         self.repository
             .start_item_media_listing(item_id)
             .await?

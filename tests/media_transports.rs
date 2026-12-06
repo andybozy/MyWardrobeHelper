@@ -229,7 +229,7 @@ impl MediaFixture {
     async fn start_upload(&self, relative_path: &str) -> BufWriter<TcpStream> {
         let socket = TcpStream::connect(self.address).await.unwrap();
         let mut stream = BufWriter::with_capacity(2 * WRITE_CHUNK, socket);
-        let auth = &self.rest.bearer;
+        let auth = &self.rest.lease.session_token;
         let headers = format!(
             "POST /api/v1{relative_path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {auth}\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
             self.address
@@ -249,7 +249,8 @@ impl MediaFixture {
         multipart: Multipart,
         status: StatusCode,
     ) -> Value {
-        timeout(Duration::from_secs(60), async {
+        self.heartbeat().await;
+        let transfer = async {
             let mut stream = self.start_upload(relative_path).await;
             // HTTP can send an early rejection while the upload is still in progress.
             // In that case, read the status before deciding whether writing failed.
@@ -266,9 +267,31 @@ impl MediaFixture {
                 writing.unwrap();
             }
             response
-        })
-        .await
-        .expect("media transport timed out")
+        };
+        let keep_alive = async {
+            loop {
+                sleep(Duration::from_secs(30)).await;
+                self.heartbeat().await;
+            }
+        };
+        tokio::select! {
+            result = timeout(Duration::from_secs(60), transfer) => {
+                result.expect("media transport timed out")
+            }
+            () = keep_alive => unreachable!("fixture lease renewal loop finished"),
+        }
+    }
+
+    async fn heartbeat(&self) {
+        let session_id = &self.rest.lease.session.id;
+        self.rest
+            .json(
+                "POST",
+                &format!("/device-sessions/{session_id}/heartbeat"),
+                json!({}),
+                StatusCode::OK,
+            )
+            .await;
     }
 
     async fn list(&self) -> Value {

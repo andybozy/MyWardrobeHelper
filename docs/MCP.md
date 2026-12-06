@@ -106,6 +106,8 @@ Current filtering support:
 
 The item, trip, packing-entry and physical-tag update tools change only supplied arguments. Send JSON `null` to clear an optional value or `[]` to empty a list. A packing-entry update with only `notes` preserves its planned day and status. An empty update preserves the record. [Field rules](V1_CONTRACT.md#patch-validation-and-compatibility)
 
+Use the structured error on a failed relationship change. `ITEM_NOT_FOUND` and `LOCATION_NOT_FOUND` identify a missing target. `CONFLICT` reports an incompatible record or an existing tag identity.
+
 ## Protocol flow
 
 Typical session:

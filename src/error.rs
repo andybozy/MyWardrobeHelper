@@ -99,6 +99,27 @@ pub enum AppError {
     },
 }
 
+pub(crate) const ITEM_MISSING: AppError = AppError::NotFound {
+    code: "ITEM_NOT_FOUND",
+    message: "Item not found",
+};
+pub(crate) const LOCATION_MISSING: AppError = AppError::NotFound {
+    code: "LOCATION_NOT_FOUND",
+    message: "Location not found",
+};
+pub(crate) const TRIP_MISSING: AppError = AppError::NotFound {
+    code: "TRIP_NOT_FOUND",
+    message: "Trip not found",
+};
+pub(crate) const TAG_MISSING: AppError = AppError::NotFound {
+    code: "TAG_NOT_FOUND",
+    message: "Physical tag not found",
+};
+pub(crate) const MEDIA_MISSING: AppError = AppError::NotFound {
+    code: "ITEM_MEDIA_NOT_FOUND",
+    message: "Item media not found",
+};
+
 impl From<SecurityError> for AppError {
     fn from(error: SecurityError) -> Self {
         Self::Security(error)

@@ -124,6 +124,7 @@
       "post": {
         "summary": "Create an item",
         "operationId": "createItem",
+        "description": "An optional current_location_id must identify an existing location.",
         "x-access": "device",
         "requestBody": {
           "required": true,
@@ -434,6 +435,7 @@
       "post": {
         "summary": "Move an item and record movement history",
         "operationId": "moveItem",
+        "description": "A supplied destination must identify an existing location.",
         "x-access": "device",
         "parameters": [
           {
@@ -710,6 +712,7 @@
       "post": {
         "summary": "Create a location",
         "operationId": "createLocation",
+        "description": "An optional parent_id must identify an existing location.",
         "x-access": "device",
         "requestBody": {
           "required": true,
@@ -977,6 +980,7 @@
       "post": {
         "summary": "Add an item to a trip packing list",
         "operationId": "addTripItem",
+        "description": "The trip in the URL and the item_id in the request must exist.",
         "x-access": "device",
         "parameters": [
           {
@@ -1121,6 +1125,7 @@
       "post": {
         "summary": "Register a physical tag",
         "operationId": "createTag",
+        "description": "The binding must match an existing item or location. An existing tag identity or an incompatible reference returns 409.",
         "x-access": "device",
         "requestBody": {
           "required": true,

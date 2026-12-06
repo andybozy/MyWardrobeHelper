@@ -50,6 +50,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Run Apple tests and verify release products
+        env:
+          MWH_CI_INSTALL_IOS_RUNTIME: "true"
         run: scripts/verify_ci.sh apple
 
   windows-process:

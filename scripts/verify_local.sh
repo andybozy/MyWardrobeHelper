@@ -86,12 +86,25 @@ run xmllint --noout "$project/project.xcworkspace/contents.xcworkspacedata" \
 
 xcode=(xcodebuild -project "$project" -scheme "$scheme" -disableAutomaticPackageResolution -skipPackageUpdates)
 destinations="$(run "${xcode[@]}" -showdestinations)"
-compatible_simulators="$(awk '
-    /Destinations incompatible with/ { exit }
-    /platform:iOS Simulator,/ && match($0, /id:[[:xdigit:]-]+/) {
-        print substr($0, RSTART + 3, RLENGTH - 3)
-    }
-' <<< "$destinations")"
+simulator_ids() {
+    awk '
+        /Destinations incompatible with/ { exit }
+        /platform:iOS Simulator,/ && match($0, /id:[[:xdigit:]-]+/) {
+            print substr($0, RSTART + 3, RLENGTH - 3)
+        }
+    '
+}
+compatible_ios_runtimes() {
+    run xcrun simctl list -j runtimes available | jq -ce --arg minimum "$1" '
+        def version: split(".") + ["0", "0"] | .[:3] | map(tonumber);
+        ($minimum | version) as $min
+        | [ .runtimes[]
+          | select(.isAvailable and (.identifier | startswith("com.apple.CoreSimulator.SimRuntime.iOS-")))
+          | select((.supportedArchitectures // ["arm64"]) | index("arm64"))
+          | select((.version | version) >= $min) ]
+    '
+}
+compatible_simulators="$(simulator_ids <<< "$destinations")"
 if ! awk '
     /Destinations incompatible with/ { exit }
     /platform:macOS, arch:arm64,/ { found = 1 }
@@ -102,6 +115,7 @@ if ! awk '
 fi
 
 devices="$(run xcrun simctl list -j devices available)"
+runtime_fallback=false
 # Match Xcode's compatible devices to Core Simulator metadata and prefer newer iOS runtimes.
 selection="$(jq -er --arg ids "$compatible_simulators" '
     [ .devices | to_entries[]
@@ -114,8 +128,40 @@ selection="$(jq -er --arg ids "$compatible_simulators" '
     | sort_by([.version, (.type | contains(".iPhone-")), (.type | endswith(".iPhone-18-Pro")), .type])
     | last | select(. != null) | [.type, .runtime] | @tsv
 ' <<< "$devices")" || {
-    printf 'No compatible iOS simulator was found. Install an iOS runtime and create a simulator in Xcode.\n' >&2
-    exit 1
+    runtime_fallback=true
+    # A runner may have runtimes installed before any devices have been created.
+    settings="$(run "${xcode[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' -showBuildSettings -json)"
+    minimum="$(jq -er --arg target "$scheme" '
+        .[] | select(.target == $target) | .buildSettings.IPHONEOS_DEPLOYMENT_TARGET
+        | select(type == "string" and test("^[0-9]+(\\.[0-9]+){0,2}$"))
+    ' <<< "$settings")"
+    runtimes="$(compatible_ios_runtimes "$minimum")"
+    if [[ "$runtimes" == '[]' && "${MWH_CI_INSTALL_IOS_RUNTIME:-}" == true &&
+        "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+        sdk_version="$(run xcrun --sdk iphonesimulator --show-sdk-version)"
+        run xcodebuild -downloadPlatform iOS -buildVersion "$sdk_version" -architectureVariant arm64
+        runtimes="$(compatible_ios_runtimes "$minimum")"
+    fi
+    run xcrun simctl list -j devicetypes > "$verification_root/device-types.json"
+    selection="$(jq -er --slurpfile types "$verification_root/device-types.json" '
+        def version: split(".") + ["0", "0"] | .[:3] | map(tonumber);
+        [ .[]
+          | .identifier as $runtime
+          | (.version | version) as $version
+          | (.supportedDeviceTypes // []) as $supported
+          | (if ($supported | length) > 0 then $supported[]
+             else $types[0].devicetypes[]
+             | select((.minRuntimeVersionString // "0" | version) <= $version
+                      and (.maxRuntimeVersionString // "65535.255.255" | version) >= $version)
+             end)
+          | select(.productFamily == "iPhone" or .productFamily == "iPad")
+          | { runtime: $runtime, type: .identifier, version: $version, family: .productFamily } ]
+        | sort_by([.version, (.family == "iPhone"), (.type | endswith(".iPhone-18-Pro")), .type])
+        | last | select(. != null) | [.type, .runtime] | @tsv
+    ' <<< "$runtimes")" || {
+        printf 'No compatible iOS simulator runtime at deployment target %s or later. Install one in Xcode.\n' "$minimum" >&2
+        exit 1
+    }
 }
 
 IFS=$'\t' read -r device_type runtime <<< "$selection"
@@ -125,6 +171,14 @@ if [[ ! "$simulator_id" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12
     exit 1
 fi
 verification_simulator="$simulator_id"
+if [[ "$runtime_fallback" == true ]]; then
+    destinations="$(run "${xcode[@]}" -showdestinations)"
+    compatible_simulators="$(simulator_ids <<< "$destinations")"
+    if [[ $'\n'"$compatible_simulators"$'\n' != *$'\n'"$verification_simulator"$'\n'* ]]; then
+        printf 'Xcode does not list the new simulator as a compatible destination.\n' >&2
+        exit 1
+    fi
+fi
 
 unsigned=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
 if [[ "$apple_tests_only" == false ]]; then

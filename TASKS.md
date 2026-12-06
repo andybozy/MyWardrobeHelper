@@ -1,7 +1,7 @@
 # Completion task ledger
 
 - Created: 2026-07-15
-- Last updated: 2026-07-15
+- Last updated: 2026-12-06
 - Source of truth for gap status: this file
 - Execution order and ownership: `EXECUTION_PLAN.md`
 - Finding evidence: `PROJECT_AUDIT.md`
@@ -25,19 +25,19 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | ID | Priority | Class | Status | Component | Depends on | Short outcome |
 |---|---|---|---|---|---|---|
 | AUD-001 | P0 | Tooling/audit | DONE | Repository | — | Evidence-based baseline and executable plans |
-| BASE-001 | P0 | Reproduced defect | BLOCKED | Server | AUD-001 | Required Clippy gate is green |
-| BASE-002 | P0 | Tooling deficiency | BLOCKED | Repository | BASE-001 | Pinned Rust baseline and exact local gate policy |
-| PLAT-001 | P0 | Required behavior | BLOCKED | Apple/shared | BASE-002 | Approved iOS/macOS feature and platform matrix |
-| CON-001 | P0 | Architecture blocker | BLOCKED | Shared contract | PLAT-001 | Frozen v1 auth, PATCH, media, error, and compatibility semantics |
-| TEST-APPLE-001 | P0 | Tooling deficiency | BLOCKED | Apple/shared | CON-001 | Cross-platform contract/model test harness |
-| CON-002 | P0 | Contract deficiency | BLOCKED | Shared contract | CON-001, TEST-APPLE-001 | Canonical cross-transport contract and fixtures |
-| AUTH-001 | P0 | Security blocker | BLOCKED | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
-| AUTH-002 | P0 | Security blocker | BLOCKED | Server + Apple | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
+| BASE-001 | P0 | Reproduced defect | DONE | Server | AUD-001 | Required Clippy gate is green |
+| BASE-002 | P0 | Tooling deficiency | DONE | Repository | BASE-001 | Pinned Rust baseline and exact local gate policy |
+| PLAT-001 | P0 | Required behavior | DONE | Apple/shared | BASE-002 | Approved iOS/macOS feature and platform matrix |
+| CON-001 | P0 | Architecture blocker | DONE | Shared contract | PLAT-001 | Frozen v1 auth, PATCH, media, error, and compatibility semantics |
+| TEST-APPLE-001 | P0 | Tooling deficiency | DONE | Apple/shared | CON-001 | Cross-platform contract/model test harness |
+| CON-002 | P0 | Contract deficiency | DONE | Shared contract | CON-001, TEST-APPLE-001 | Canonical cross-transport contract and fixtures |
+| AUTH-001 | P0 | Security blocker | READY | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
+| AUTH-002 | P0 | Security blocker | BLOCKED | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
 | AUTH-003 | P0 | Security blocker | BLOCKED | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
 | SAFE-001 | P0 | Security blocker | BLOCKED | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
 | PATCH-001 | P0 | Reproduced defect | BLOCKED | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
 | MEDIA-001 | P0 | Reproduced defect | BLOCKED | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
-| MAC-001 | P0 | Reproduced defect | BLOCKED | macOS | MEDIA-001 | Native Mac build and local-server connection baseline |
+| MAC-001 | P0 | Reproduced defect | READY | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
 | DATA-001 | P1 | Correctness defect | BLOCKED | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | BLOCKED | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | BLOCKED | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
@@ -45,12 +45,13 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | BLOCKED | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
-| IOS-002 | P1 | Required behavior | BLOCKED | iOS/shared Apple | MAC-001 | Safe URL/profile/session/retry behavior |
-| IOS-001 | P1 | Required behavior | BLOCKED | iOS | IOS-002 | Correct item/detail/navigation refresh behavior |
-| IOS-003 | P1 | Required behavior | BLOCKED | iOS | IOS-002 | Honest media errors and bounded upload UX |
-| MAC-002 | P1 | Required behavior | BLOCKED | macOS | MAC-001, IOS-002 | Documented Mac companion behavior and tests |
+| IOS-002 | P1 | Required behavior | READY | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
+| IOS-001 | P1 | Required behavior | BLOCKED | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
+| IOS-003 | P1 | Required behavior | BLOCKED | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
+| MAC-002 | P1 | Required behavior | BLOCKED | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
+| QA-001 | P1 | Tooling deficiency | READY | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | BLOCKED | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
-| CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
+| CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
 | DOC-001 | P1 | Documentation defect | BLOCKED | Documentation | CI-001 | Accurate commands/contracts/status without local links |
 | DEP-001 | P2 | Technical debt | DEFERRED | Server/dependencies | CI-001 | Deliberate dependency and package-metadata maintenance |
 | DISC-001 | P2 | Optional improvement | DEFERRED | Apple/networking | REL-001 | Bonjour discovery |
@@ -69,7 +70,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 - Incomplete required behavior: PLAT-001, MAC-001, IOS-001, IOS-002, IOS-003, MAC-002, REL-001.
 - Reproducible defects: BASE-001, AUTH-001 (pairing race), PATCH-001, MEDIA-001, TEST-APPLE-001, MAC-001.
 - Architectural/security blockers: CON-001, CON-002, AUTH-001, AUTH-002, AUTH-003, SAFE-001.
-- Test/tooling/documentation deficiencies: AUD-001, BASE-002, TEST-APPLE-001, CI-001, DOC-001.
+- Test/tooling/documentation deficiencies: AUD-001, BASE-002, TEST-APPLE-001, QA-001, CI-001, DOC-001.
 - Required correctness/operability: DATA-001, DATA-002, DATA-003, DATA-004, WEB-001, ANALYZE-001, BACKUP-001.
 - Optional improvements/technical debt: every P2 task.
 
@@ -99,7 +100,7 @@ Tasks may appear in more than one view; the index `Class` column records the pri
 | Backup/export snapshot risk | BACKUP-001 |
 | iOS state/connection/media gaps | IOS-001, IOS-002, IOS-003 |
 | Apple platform/release gaps | PLAT-001, MAC-001, MAC-002, REL-001 |
-| CI/toolchain/security/coverage/doc gaps | BASE-002, CI-001, DOC-001 |
+| CI/toolchain/security/coverage/doc gaps | BASE-002, QA-001, CI-001, DOC-001 |
 | Optional/dead/config findings | DEP-001, DISC-001, SCAN-001, PARITY-001, CACHE-001, MEDIAUX-001, BACKUP-002, HARDEN-001, A11Y-001, CONF-001, CLEAN-001 |
 
 ## Exact verification command profiles
@@ -140,12 +141,12 @@ cargo test --locked --all-features
   ios_derived="$(mktemp -d /tmp/mywardrobehelper-contract-ios.XXXXXX)"
   mac_derived="$(mktemp -d /tmp/mywardrobehelper-contract-macos.XXXXXX)"
   trap 'rm -rf "$ios_derived" "$mac_derived"' EXIT
-  xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' -derivedDataPath "$ios_derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test
-  xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$mac_derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test
+  xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -derivedDataPath "$ios_derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -parallel-testing-enabled NO test
+  xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$mac_derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -parallel-testing-enabled NO test
 )
 ```
 
-The two test commands are exact milestone targets but are currently unavailable as passing gates: iOS exits 66 because no test action exists and native macOS cannot compile. TEST-APPLE-001 must make the contract/model tests exist and pass; this is repository work, not an environmental waiver. Rediscover and update the simulator name if the runtime changes.
+The shared scheme runs the contract bundle without compiling the app UI. Both test actions first passed in TEST-APPLE-001. Rediscover the simulator destination if the runtime changes.
 
 ### V-APPLE-BUILD
 
@@ -163,6 +164,8 @@ The two test commands are exact milestone targets but are currently unavailable 
   xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$mac_release" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 )
 ```
+
+For `V-APPLE-IOS`, run discovery and the two iOS commands from this profile. Native app builds additionally become mandatory at MAC-001. The native M1 test action builds the model and transport sources independently of the app.
 
 ### V-AUDIT-DOC
 
@@ -208,22 +211,33 @@ Use the exact loopback-only PATCH/upload, pairing-race, and active-media scripts
 
 No CI workflow or repository-local CI validator exists at baseline. CI-001 must add and document a non-deploying exact local validation command before execution; a hosted run requires explicit user authorization and may not be triggered implicitly.
 
+### V-QUALITY
+
+```bash
+bash -n scripts/verify_local.sh
+scripts/verify_local.sh
+```
+
+These exact commands are unavailable at baseline because `scripts/verify_local.sh` does not exist. QA-001 creates the command and its failure-propagation/cleanup self-test without editing production or centrally owned paths.
+
 ## Verification profile and parallelization matrix
 
 | Task IDs | Required profiles | Parallelization constraint |
 |---|---|---|
 | AUD-001 | All baseline commands in `PROJECT_AUDIT.md`, V-AUDIT-DOC | Single integration worktree; documentation only |
 | BASE-001, BASE-002 | V-RUST, V-DOC-DIFF | Sequential inside SEC-045 |
-| PLAT-001 | V-APPLE-BUILD, V-DOC-DIFF | SEC-045 Apple architecture owner; project settings single-owner |
-| CON-001, TEST-APPLE-001, CON-002 | V-RUST, V-CONTRACT, V-APPLE-BUILD, V-DOC-DIFF | One SEC-045 contract owner; no shared-path worktrees |
+| PLAT-001 | V-APPLE-IOS, project lint, V-DOC-DIFF | SEC-045 Apple architecture owner; project settings single-owner |
+| CON-001 | Contract decision review, V-RUST, V-DOC-DIFF | One SEC-045 contract owner |
+| TEST-APPLE-001, CON-002 | V-RUST, V-CONTRACT, V-APPLE-IOS, V-DOC-DIFF | One SEC-045 contract owner; includes iOS and native macOS model/transport tests |
 | AUTH-001, AUTH-002 | V-RUST, V-CONTRACT, V-SECURITY-REPRO | Sequential API/security owner |
 | AUTH-003, SAFE-001 | V-RUST, V-SECURITY-REPRO | Parallel only after AUTH-002 and only on the disjoint paths in `EXECUTION_PLAN.md` |
 | PATCH-001, MEDIA-001 | V-RUST, V-CONTRACT, V-SECURITY-REPRO | Sequential; frozen contract changes require reopening SEC-045 |
-| MAC-001 | V-CONTRACT, V-APPLE-BUILD | Xcode project and shared Swift paths single-owner |
+| MAC-001 | V-CONTRACT, V-APPLE-BUILD | Prompt-3 macOS worktree owns only the named view/platform-adapter paths; project metadata remains central |
 | DATA-001, DATA-002, DATA-003, DATA-004, WEB-001, ANALYZE-001 | V-RUST, V-CLI, V-DOC-DIFF | Sequential server chain due service/repository/API overlap |
 | BACKUP-001 | V-RUST, V-CLI, V-DOC-DIFF | Parallel only if confined to `src/app/` and a disjoint new helper |
-| IOS-002 | V-CONTRACT, V-APPLE-BUILD | Shared Apple transport owner first |
-| IOS-001, IOS-003, MAC-002 | V-CONTRACT, V-APPLE-BUILD | May split only after IOS-002; no shared project/model edits |
+| IOS-002 | V-CONTRACT, V-APPLE-BUILD | Prompt-3 iOS worktree exclusively owns APIClient/profile/session paths; no MAC-001 view or project edits |
+| QA-001 | V-QUALITY, V-RUST, V-CONTRACT | Prompt-3 quality worktree; new local tooling only, no central/production paths |
+| IOS-001, IOS-003, MAC-002 | V-CONTRACT, V-APPLE-BUILD | May split only after their listed auth/media/platform dependencies; no shared project/model edits |
 | REL-001 | V-CONTRACT, V-APPLE-BUILD, V-DOC-DIFF | Apple project/release settings single-owner |
 | CI-001 | V-CI plus every upstream profile | Runs only after all required branches integrate |
 | DOC-001 | V-DOC-DIFF plus command smoke | Runs last on integration branch |
@@ -258,7 +272,7 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
 
 ### BASE-001 — Restore the mandatory Rust lint gate
 
-- Status: `READY`
+- Status: `DONE` in SEC-045
 - Owner: server baseline owner
 - Affected paths: `src/services/mod.rs`, focused tests only if behavior needs protection
 - Dependencies: AUD-001
@@ -267,14 +281,15 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
   - Formatting, Clippy with warnings denied, all tests, and Release build pass.
 - Verification:
   - `cargo fmt --all -- --check`
-  - `cargo clippy --all-targets --all-features -- -D warnings`
-  - `cargo test --all-features`
-  - `cargo build --release --all-features`
+  - `cargo clippy --locked --all-targets --all-features -- -D warnings`
+  - `cargo test --locked --all-features`
+  - `cargo build --locked --release --all-features`
 - Baseline evidence: 2026-07-15, Clippy exit 101 with three diagnostics in `src/services/mod.rs`; tests exit 0 with 85 passing.
+- Completion evidence: 2026-12-06, V-RUST and V-DOC-DIFF exited 0. The four import-focused tests and all 85 Rust tests passed. The Release build requires an unstripped SQLx build-time macro on the current Mac. See the M1 evidence in `EXECUTION_PLAN.md`.
 
 ### BASE-002 — Pin and document the baseline toolchains
 
-- Status: `BLOCKED` by BASE-001
+- Status: `DONE` in SEC-045
 - Owner: repository/tooling owner
 - Affected paths: `rust-toolchain.toml` or agreed equivalent, `Cargo.toml`, command documentation
 - Dependencies: BASE-001
@@ -285,10 +300,11 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
   - Leave hosted automation, dependency/security tools, and coverage policy to CI-001 after their gates exist.
 - Verification: `rustup show active-toolchain`, `cargo metadata --no-deps --format-version 1`, all required Rust gates, and the documented Xcode discovery/build commands.
 - Baseline evidence: no CI directory, toolchain pin, or `rust-version`; local Rust 1.95.0 and Xcode 26.6 were used.
+- Completion evidence: 2026-12-06, the active override is 1.95.0 with Clippy and rustfmt, Cargo metadata reports Rust 1.95, and V-RUST and V-DOC-DIFF passed. Xcode 27.2 discovery, unsigned iOS Debug and Release builds, and temporary-data CLI/loopback smoke passed.
 
 ### PLAT-001 — Freeze the Apple platform and capability matrix
 
-- Status: `BLOCKED` by BASE-002
+- Status: `DONE` in SEC-045
 - Owner: Apple architecture owner
 - Affected paths: decision record under `docs/`, `docs/IOS.md`, new macOS documentation, Xcode target strategy section, `TASKS.md`
 - Dependencies: BASE-002
@@ -300,10 +316,11 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
   - Define which Swift files become shared, iOS-only, and macOS-only before parallel worktrees edit them.
 - Verification: decision log reviewed against README, `docs/IOS.md`, target settings, and user-required macOS scope; `xcodebuild -list -json` and `-showdestinations` attached as evidence.
 - Baseline evidence: target advertises iOS/macOS/visionOS, docs discuss only iOS, and macOS build exits 65.
+- Completion evidence: 2026-12-06, `docs/MACOS.md` records scope, architecture and platform ownership. Project and workspace discovery, lint and unsigned iOS Debug/Release builds passed after removing visionOS. The full native build still exits 65 on UIKit and remains assigned to MAC-001.
 
 ### CON-001 — Freeze v1 shared-interface semantics
 
-- Status: `BLOCKED` by PLAT-001
+- Status: `DONE` in SEC-045
 - Owner: single contract owner
 - Affected paths: decision records under `docs/`, `docs/CONNECTIONS.md`, `docs/IOS.md`, `TASKS.md`, and `EXECUTION_PLAN.md`; live OpenAPI/DTO behavior remains unchanged until implementation tasks
 - Dependencies: PLAT-001
@@ -316,10 +333,11 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
   - Include migration and backward-compatibility behavior for existing trusted devices.
 - Verification: concrete JSON examples and authorization tables are reviewable; a reviewer can implement each dependent task without making a new public-behavior choice. Executable cross-language fixtures belong to CON-002.
 - Baseline evidence: anonymous routes, replayable certificate text, null-clearing reproduction, upload-limit reproduction, and schema drift in `PROJECT_AUDIT.md`.
+- Completion evidence: 2026-12-06, reviewed the matrices, examples and migration in `docs/V1_CONTRACT.md`. The user selected TLS in the Rust binary and approved its TLS and cryptography dependencies. V-RUST, OpenAPI syntax and V-DOC-DIFF passed. Runtime enforcement stays with the AUTH, PATCH and MEDIA tasks.
 
 ### CON-002 — Enforce Rust/OpenAPI/MCP/Swift contract parity
 
-- Status: `BLOCKED` by CON-001 and TEST-APPLE-001
+- Status: `DONE` in SEC-045
 - Owner: single contract owner
 - Affected paths: `openapi/openapi.json`, `src/api/mod.rs`, MCP schema declarations, domain DTOs, Swift `Models/APIModels.swift`, contract fixtures/tests, `docs/API.md`, `docs/MCP.md`
 - Dependencies: CON-001, TEST-APPLE-001
@@ -331,10 +349,11 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
   - A deterministic local parity command fails on schema or fixture drift; CI-001 later invokes that same command.
 - Verification: focused Rust contract tests, OpenAPI semantic validation command selected in the plan, and Apple unit tests over the same fixtures.
 - Baseline evidence: `jq empty` passes syntax only; suggestion and error models have semantic drift and there is no parity test.
+- Completion evidence: 2026-12-06, V-RUST, V-CONTRACT, V-APPLE-IOS and V-DOC-DIFF exited 0. Seven focused Rust checks and seven XCTest cases on each Apple platform cover fixture values, bidirectional PATCH, structured failures, auth declarations, route/tool inventory and credential request shapes. AUTH-002 owns the two declared pending routes.
 
 ### AUTH-001 — Restrict pairing and declare protected routes
 
-- Status: `BLOCKED` by CON-002
+- Status: `READY` after SEC-045
 - Owner: server security owner
 - Affected paths: `src/api/mod.rs`, `src/web/mod.rs`, `src/services/mod.rs`, authentication middleware/extractors, focused API/web tests, docs
 - Dependencies: CON-002
@@ -350,17 +369,16 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
 ### AUTH-002 — Require credential possession and use sessions
 
 - Status: `BLOCKED` by AUTH-001 and CON-002
-- Owner: server security owner; Apple transport owner owns only the agreed Swift paths
-- Affected paths: trusted-device authority/service/repository and migrations if required, API middleware/routes, Swift API client/Keychain/profile/session code, contract docs/tests
+- Owner: server security owner
+- Affected paths: trusted-device authority/service/repository and migrations if required, API middleware/routes, server contract docs/tests; no Apple source
 - Dependencies: AUTH-001, CON-002
 - Acceptance criteria:
   - Session open proves possession of the enrolled credential; replaying public certificate text is insufficient.
   - Enrollment/session traffic satisfies CON-001's passive/active LAN threat decision; a captured private key or bearer is not silently treated as protected by proof-of-possession alone.
   - Protected API requests present an expiring/revocable session credential and are rejected after expiry, close, or revoke.
   - Close requires authorization; “forget” revokes or explicitly offers local-only removal according to the frozen contract.
-  - Credentials are bound to a server/profile identity; multiple profiles cannot overwrite each other silently.
   - Existing device rows have an explicit safe migration/re-pair strategy.
-- Verification: proof/replay negative tests, expiry/heartbeat/close/revoke tests, migration fixture, and shared Swift/iOS mocked plus loopback integration tests. Native-Mac execution is repeated by MAC-001 after that target compiles.
+- Verification: proof/replay negative tests, expiry/heartbeat/close/revoke tests, migration fixture, and loopback contract-fixture integration tests. IOS-002 separately owns client credential/profile/session presentation against the frozen interface; cross-branch integration reruns both suites.
 - Baseline evidence: service compares only SHA-256 of supplied certificate PEM; ordinary API calls ignore session token.
 
 ### AUTH-003 — Protect server-rendered mutations against CSRF
@@ -423,7 +441,7 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
 
 ### TEST-APPLE-001 — Add executable Apple test targets
 
-- Status: `BLOCKED` by CON-001
+- Status: `DONE` in SEC-045
 - Owner: Apple test-infrastructure owner; Xcode project has one owner
 - Affected paths: Xcode project/schemes, new test source directories, shared JSON fixtures, test documentation
 - Dependencies: CON-001
@@ -433,19 +451,20 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
   - `xcodebuild test` commands are stable and unsigned where possible.
 - Verification: exact iOS simulator and native-macOS contract/model `xcodebuild test` commands exit 0 from clean `/tmp` DerivedData.
 - Baseline evidence: current test command exits 66 because no test action exists.
+- Completion evidence: 2026-12-06, both V-CONTRACT Xcode test commands exited 0 with three tests on each platform using fresh DerivedData. The same canonical fixture directory is copied into the test bundle. Both unsigned iOS app builds, project/scheme lint and Rust checks passed.
 
 ### MAC-001 — Establish the native macOS baseline
 
-- Status: `BLOCKED` by MEDIA-001
+- Status: `READY` after SEC-045
 - Owner: macOS owner; Xcode project changes coordinated by Apple integrator
-- Affected paths: platform adapters, target/project settings and entitlements, shared connection/item views only where required, macOS tests/docs
-- Dependencies: MEDIA-001
+- Affected paths: `Features/Connection/ConnectionViewModel.swift`, `Features/Items/CreateItemView.swift`, new platform adapters, macOS tests/docs; project/settings changes are requested and applied only by the coordinator
+- Dependencies: CON-002
 - Acceptance criteria:
   - Debug and Release unsigned native macOS builds pass without compiling UIKit.
-  - Mac may connect to a loopback backend; URL help, device name, clipboard, transport labels, and product naming are platform-correct.
-  - App Sandbox allows only required outgoing local networking; no unnecessary inbound/file entitlement is added.
-  - Mac platform-adapter tests and an authenticated throwaway-loopback connection smoke pass; MAC-002 owns full required-feature reachability.
-- Verification: generic macOS Debug/Release builds, macOS tests, built-entitlements inspection, loopback API smoke.
+  - Device name, clipboard, transport labels, lifecycle, and picker behavior use explicit platform adapters without changing iOS behavior.
+  - Shared connection state does not assume a physical iPhone, and editing an unsaved URL has no network side effect; macOS-specific URL help and product naming are correct.
+  - Mac platform-adapter tests pass; MAC-002 owns authenticated loopback integration and full required-feature reachability after AUTH-002, IOS-002, and MEDIA-001 integrate.
+- Verification: generic macOS Debug/Release builds, macOS platform-adapter tests, Swift compile checks, and iOS regression builds. Built entitlements and live authenticated loopback behavior are verified by REL-001/MAC-002 after coordinator-owned project changes.
 - Baseline evidence: build exits 65 on UIKit imports; loopback is rejected for any non-simulator; outgoing networking is disabled.
 
 ## P1 tasks
@@ -524,43 +543,53 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
 
 ### IOS-001 — Correct item/detail/navigation state
 
-- Status: `BLOCKED` by IOS-002
+- Status: `BLOCKED` by IOS-002 and MEDIA-001
 - Owner: iOS feature owner
 - Affected paths: item views/view models/navigation and focused tests
-- Dependencies: IOS-002
+- Dependencies: IOS-002, MEDIA-001
 - Acceptance criteria: list reflects create/edit/delete after returning; item data remains visible when media fetch fails with a separate media error; dead selected state is removed or wired; cancellation prevents stale responses winning.
 - Verification: deterministic view-model/navigation tests and iOS simulator UI smoke against mocked transport.
 - Baseline evidence: detail/media share one failure block and selected/list state is stale/incomplete.
 
 ### IOS-002 — Harden connection, profiles, and session recovery
 
-- Status: `BLOCKED` by MAC-001
+- Status: `READY` after SEC-045
 - Owner: shared Apple transport owner
-- Affected paths: `ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS/Networking/APIClient.swift`, connection view/model, Keychain/profile service, tests/docs
-- Dependencies: MAC-001
-- Acceptance criteria: only HTTP(S) host URLs with safe components are accepted; unsaved typing has no network side effect; credentials are per server/profile; reconnect uses bounded backoff/cancellation and clear terminal state; stable error codes drive UX.
-- Verification: URL table tests, rapid-edit cancellation tests, multi-profile Keychain tests, session expiry/recovery tests.
+- Affected paths: `ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS/Networking/APIClient.swift`, Keychain/profile/session services, iOS-owned connection tests/docs; no API models, Xcode project, or MAC-001-owned view files
+- Dependencies: CON-002
+- Acceptance criteria: only HTTP(S) host URLs with safe components are accepted; credentials are bound per server/profile; session presentation, bounded retry/backoff, cancellation, expiry, and terminal recovery follow the frozen contract; stable error codes drive transport outcomes without English-message matching.
+- Verification: URL table tests, rapid-cancellation tests, multi-profile Keychain tests, mocked session expiry/recovery tests, and frozen contract fixtures. Loopback interoperability is rerun after AUTH-002 integrates.
 - Baseline evidence: arbitrary schemes/components accepted, work can trigger on typing, one immediate retry, fixed Keychain account.
 
 ### IOS-003 — Finish bounded media UX
 
-- Status: `BLOCKED` by IOS-002
+- Status: `BLOCKED` by IOS-002 and MEDIA-001
 - Owner: iOS media owner
 - Affected paths: item media picker/uploader/view models and tests/docs
-- Dependencies: IOS-002
+- Dependencies: IOS-002, MEDIA-001
 - Acceptance criteria: selection/load/upload failures are per-file and visible; client preflights known contract limits; transfer avoids aggregate full-memory bodies; cancellation and byte progress are correct.
 - Verification: mock upload stream tests, picker failure/cancel tests, over-limit UI test, multi-file partial outcome test.
 - Baseline evidence: picker failures silently skip and progress counts files while bytes are fully buffered.
 
 ### MAC-002 — Complete the documented Mac companion subset
 
-- Status: `BLOCKED` by MAC-001 and IOS-002
+- Status: `BLOCKED` by MAC-001, IOS-002, and MEDIA-001
 - Owner: macOS feature owner
 - Affected paths: macOS-specific UI/adapters/tests/docs; shared files only through Apple integrator
-- Dependencies: MAC-001, IOS-002
+- Dependencies: MAC-001, IOS-002, MEDIA-001
 - Acceptance criteria: every PLAT-001 required capability is reachable and platform-appropriate; keyboard/window/clipboard behavior is tested; no iOS-only label appears; backend remains canonical.
 - Verification: Mac unit/UI tests plus manual throwaway loopback checklist recorded in the plan.
 - Baseline evidence: no functioning or documented Mac surface exists today.
+
+### QA-001 — Add a fail-fast local verification harness
+
+- Status: `READY` after SEC-045
+- Owner: quality/infrastructure owner
+- Affected paths: a new repository-local script under `scripts/`, script-focused tests or shell validation, and its narrow usage documentation; no CI workflow, lockfile, shared contract, Xcode project, root ledger, or production source
+- Dependencies: CON-002
+- Acceptance criteria: one non-deploying fail-fast command runs the frozen Rust, contract, and unsigned Apple contract/model gates with `--locked` Cargo operations, fresh throwaway data/DerivedData, reliable cleanup, and no real credentials/services; it preserves exact component diagnostics and is safe in a parallel worktree.
+- Verification: `bash -n scripts/verify_local.sh`, a focused failure-propagation/cleanup self-test documented by the task, and `scripts/verify_local.sh`; the exact filename may change only in the accepted task plan before implementation.
+- Baseline evidence: exact commands exist only as repeated documentation blocks; no repository-local gate runner or CI exists.
 
 ### REL-001 — Establish Apple release readiness without deploying
 
@@ -574,10 +603,10 @@ No CI workflow or repository-local CI validator exists at baseline. CI-001 must 
 
 ### CI-001 — Add security, dependency, coverage, and contract maintenance gates
 
-- Status: `BLOCKED` by REL-001, ANALYZE-001, and BACKUP-001
+- Status: `BLOCKED` by QA-001, REL-001, ANALYZE-001, and BACKUP-001
 - Owner: repository/tooling owner
 - Affected paths: CI/workflow config, Cargo policy files, scripts/docs
-- Dependencies: REL-001, ANALYZE-001, BACKUP-001
+- Dependencies: QA-001, REL-001, ANALYZE-001, BACKUP-001
 - Acceptance criteria: pinned vulnerability/license checks, history-aware secret scan, dependency update policy, coverage reporting/threshold decision, contract parity, migration fixtures, and Apple tests run on appropriate trusted runners; failures are actionable and no deployment step exists.
 - Verification: local tool invocations where available plus CI dry-run/lint. An observed hosted run is required before DONE, but pushing or triggering it requires explicit user authorization; without that authority the task remains `BLOCKED` with local evidence intact.
 - Baseline evidence: audit/security/coverage tools and CI configuration absent.
@@ -605,7 +634,7 @@ Each deferred card below names the exact verification profile it would use if pr
 - Dependencies: CI-001
 - Acceptance criteria: decide `publish = false`, license/repository metadata, and minimum Rust; update one compatible dependency group at a time with full gates and behavior-specific tests.
 - Verification: V-RUST, V-CONTRACT, and V-CI, plus dependency diff/reverse-tree review, vulnerability/license gates, and focused compatibility tests.
-- Baseline evidence: dry run proposes 39 compatible lock updates; newer direct major lines exist. No upgrade is currently justified as a P0 fix.
+- Baseline evidence: dry run proposes 39 compatible lock updates; direct-major currency is environmentally unverified because `cargo outdated` is unavailable. No upgrade is currently justified as a P0 fix.
 
 ### DISC-001 — Add Bonjour discovery
 

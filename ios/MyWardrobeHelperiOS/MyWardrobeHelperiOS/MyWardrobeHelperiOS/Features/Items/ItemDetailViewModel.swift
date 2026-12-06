@@ -13,6 +13,8 @@ final class ItemDetailViewModel: ObservableObject {
     @Published var uploadProgress: Double = 0
     @Published var message = "Item detail has not loaded yet."
 
+    private(set) var lastFormError: ServerErrorBody?
+
     private let apiClient: APIClient
     private let mediaUploadClient: MediaUploadClient
 
@@ -55,10 +57,11 @@ final class ItemDetailViewModel: ObservableObject {
     }
 
     func updateItem(
-        itemID: String,
+        original: WardrobeItem,
         requestBody: CreateItemRequest,
         baseURLString: String
     ) async -> Bool {
+        lastFormError = nil
         let trimmedName = requestBody.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
             message = "Item name is required."
@@ -70,52 +73,52 @@ final class ItemDetailViewModel: ObservableObject {
 
         do {
             let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
+            let edited = CreateItemRequest(
+                name: trimmedName,
+                category: emptyToNil(requestBody.category),
+                subcategory: emptyToNil(requestBody.subcategory),
+                brand: emptyToNil(requestBody.brand),
+                size: emptyToNil(requestBody.size),
+                colorPrimary: emptyToNil(requestBody.colorPrimary),
+                colorSecondary: emptyToNil(requestBody.colorSecondary),
+                material: emptyToNil(requestBody.material),
+                season: emptyToNil(requestBody.season),
+                usageContexts: requestBody.usageContexts
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty },
+                formality: emptyToNil(requestBody.formality),
+                status: emptyToNil(requestBody.status),
+                lifecycleState: emptyToNil(requestBody.lifecycleState),
+                currentLocationID: nil,
+                rememberedLastUsed: emptyToNil(requestBody.rememberedLastUsed),
+                recordedUseDates: requestBody.recordedUseDates
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty },
+                productionDate: emptyToNil(requestBody.productionDate),
+                acquiredOn: emptyToNil(requestBody.acquiredOn),
+                purchasePrice: requestBody.purchasePrice,
+                acquisitionSource: emptyToNil(requestBody.acquisitionSource),
+                provenanceType: emptyToNil(requestBody.provenanceType),
+                careInstructions: emptyToNil(requestBody.careInstructions),
+                lastCleanedOn: emptyToNil(requestBody.lastCleanedOn),
+                lastRepairedOn: emptyToNil(requestBody.lastRepairedOn),
+                needsRepair: requestBody.needsRepair,
+                conditionLevel: emptyToNil(requestBody.conditionLevel),
+                conditionIssues: requestBody.conditionIssues
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty },
+                fitNotes: emptyToNil(requestBody.fitNotes),
+                alterationNotes: emptyToNil(requestBody.alterationNotes),
+                notes: emptyToNil(requestBody.notes)
+            )
             let updatedItem = try await apiClient.updateItem(
-                id: itemID,
-                requestBody: CreateItemRequest(
-                    name: trimmedName,
-                    category: emptyToNil(requestBody.category),
-                    subcategory: emptyToNil(requestBody.subcategory),
-                    brand: emptyToNil(requestBody.brand),
-                    size: emptyToNil(requestBody.size),
-                    colorPrimary: emptyToNil(requestBody.colorPrimary),
-                    colorSecondary: emptyToNil(requestBody.colorSecondary),
-                    material: emptyToNil(requestBody.material),
-                    season: emptyToNil(requestBody.season),
-                    usageContexts: requestBody.usageContexts
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty },
-                    formality: emptyToNil(requestBody.formality),
-                    status: emptyToNil(requestBody.status),
-                    lifecycleState: emptyToNil(requestBody.lifecycleState),
-                    currentLocationID: nil,
-                    rememberedLastUsed: emptyToNil(requestBody.rememberedLastUsed),
-                    recordedUseDates: requestBody.recordedUseDates
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty },
-                    productionDate: emptyToNil(requestBody.productionDate),
-                    acquiredOn: emptyToNil(requestBody.acquiredOn),
-                    purchasePrice: requestBody.purchasePrice,
-                    acquisitionSource: emptyToNil(requestBody.acquisitionSource),
-                    provenanceType: emptyToNil(requestBody.provenanceType),
-                    careInstructions: emptyToNil(requestBody.careInstructions),
-                    lastCleanedOn: emptyToNil(requestBody.lastCleanedOn),
-                    lastRepairedOn: emptyToNil(requestBody.lastRepairedOn),
-                    needsRepair: requestBody.needsRepair,
-                    conditionLevel: emptyToNil(requestBody.conditionLevel),
-                    conditionIssues: requestBody.conditionIssues
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty },
-                    fitNotes: emptyToNil(requestBody.fitNotes),
-                    alterationNotes: emptyToNil(requestBody.alterationNotes),
-                    notes: emptyToNil(requestBody.notes)
-                ),
-                baseURL: baseURL
+                id: original.id, requestBody: try ItemPatchRequest(original: original, edited: edited), baseURL: baseURL
             )
             item = updatedItem
             message = "Updated \(updatedItem.name) through the backend API."
             return true
         } catch {
+            lastFormError = (error as? APIClientError)?.serverBody
             message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return false
         }

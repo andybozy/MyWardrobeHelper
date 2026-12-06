@@ -503,13 +503,18 @@ async fn request_logging_middleware(request: Request, next: Next) -> impl IntoRe
     } else {
         "web"
     };
-    let request_id = next_request_id("http");
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
     let start = Instant::now();
 
     let mut response = with_transport_surface(surface, next.run(request)).await;
     let duration_ms = start.elapsed().as_millis() as u64;
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .unwrap_or_else(|| next_request_id("http"));
 
     if let Ok(header_value) = HeaderValue::from_str(&request_id) {
         response.headers_mut().insert("x-request-id", header_value);
@@ -1749,7 +1754,7 @@ fn join_string_list(values: &[String]) -> String {
 
 fn invalid_form_status(error: AppError) -> StatusCode {
     match error {
-        AppError::InvalidArgument(_) => StatusCode::BAD_REQUEST,
+        AppError::InvalidArgument(_) | AppError::InvalidField { .. } => StatusCode::BAD_REQUEST,
         _ => internal_error_status(error),
     }
 }

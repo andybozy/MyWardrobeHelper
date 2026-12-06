@@ -719,3 +719,9 @@ Acceptance criteria met:
 - The documented iOS build validation path still passes.
 Notes:
 - The backend remains the source of truth for final validation, but the app now catches and explains the most common mistakes before the request leaves the device.
+
+## SEC-045 — Stabilize shared API contracts
+
+- Restore the mandatory Rust checks and pin the supported build toolchain.
+- Define the shared iOS and native macOS companion scope and the v1 security, error, update, and media contracts.
+- Verify Rust, OpenAPI, MCP, and Swift against shared fixtures and run unsigned Apple contract tests on both platforms.

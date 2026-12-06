@@ -1,0 +1,85 @@
+{
+  "proof": [
+    "POST /device-sessions/challenge",
+    "POST /device-sessions/open"
+  ],
+  "public": [
+    "GET /health"
+  ],
+  "device": [
+    "DELETE /items/{id}",
+    "DELETE /items/{id}/media/{media_id}",
+    "DELETE /tags/{id}",
+    "DELETE /trips/{id}/items/{trip_item_id}",
+    "GET /items",
+    "GET /items/suggestion-bootstrap",
+    "GET /items/{id}",
+    "GET /items/{id}/media",
+    "GET /items/{id}/movements",
+    "GET /locations",
+    "GET /locations/{id}",
+    "GET /server-info",
+    "GET /tags",
+    "GET /tags/{id}",
+    "GET /trips",
+    "GET /trips/{id}",
+    "GET /trips/{id}/items",
+    "PATCH /items/{id}",
+    "PATCH /tags/{id}",
+    "PATCH /trips/{id}",
+    "PATCH /trips/{id}/items/{trip_item_id}",
+    "POST /items",
+    "POST /items/analyze-photo",
+    "POST /items/import-suggestion",
+    "POST /items/{id}/media",
+    "POST /items/{id}/move",
+    "POST /locations",
+    "POST /tags",
+    "POST /tags/resolve",
+    "POST /trips",
+    "POST /trips/{id}/items"
+  ],
+  "operator": [
+    "DELETE /trusted-devices/{id}",
+    "GET /device-sessions",
+    "GET /pairing-approvals",
+    "GET /trusted-devices",
+    "GET /trusted-devices/{id}",
+    "POST /pairing-approvals"
+  ],
+  "enrollment": [
+    "POST /pairing/complete"
+  ],
+  "session-owner": [
+    "POST /device-sessions/{id}/close",
+    "POST /device-sessions/{id}/heartbeat"
+  ],
+  "mcp_operator": [
+    "wardrobe.add_trip_item",
+    "wardrobe.analyze_item_photo",
+    "wardrobe.create_item",
+    "wardrobe.create_location",
+    "wardrobe.create_trip",
+    "wardrobe.delete_item",
+    "wardrobe.delete_item_media",
+    "wardrobe.delete_physical_tag",
+    "wardrobe.get_item",
+    "wardrobe.get_item_movements",
+    "wardrobe.get_tag",
+    "wardrobe.get_trip",
+    "wardrobe.health",
+    "wardrobe.list_items",
+    "wardrobe.list_locations",
+    "wardrobe.list_tags",
+    "wardrobe.list_trip_items",
+    "wardrobe.list_trips",
+    "wardrobe.move_item",
+    "wardrobe.register_physical_tag",
+    "wardrobe.remove_trip_item",
+    "wardrobe.resolve_physical_tag",
+    "wardrobe.update_item",
+    "wardrobe.update_physical_tag",
+    "wardrobe.update_trip",
+    "wardrobe.update_trip_item"
+  ]
+}

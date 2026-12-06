@@ -74,10 +74,7 @@ struct MediaUploadClient {
             }
 
             guard 200 ..< 300 ~= httpResponse.statusCode else {
-                if let serverError = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data) {
-                    throw APIClientError.serverMessage(serverError.error.message)
-                }
-                throw APIClientError.badStatusCode(httpResponse.statusCode)
+                throw APIClientError.rejection(data, response: httpResponse)
             }
 
             do {

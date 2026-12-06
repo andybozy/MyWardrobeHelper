@@ -2,35 +2,20 @@ import Foundation
 
 struct HealthResponse: Decodable, Equatable {
     let status: String
-    let itemCount: Int
-    let locationCount: Int
-    let tripCount: Int
-
-    enum CodingKeys: String, CodingKey {
-        case status
-        case itemCount = "item_count"
-        case locationCount = "location_count"
-        case tripCount = "trip_count"
-    }
 }
 
 struct ServerInfoResponse: Decodable, Equatable {
     let application: String
     let version: String
-    let bindURL: String
-    let localURL: String
-    let lanURL: String?
-    let dataDirectory: String
-    let databaseFile: String
+    let itemCount: Int?
+    let locationCount: Int?
+    let tripCount: Int?
 
     enum CodingKeys: String, CodingKey {
-        case application
-        case version
-        case bindURL = "bind_url"
-        case localURL = "local_url"
-        case lanURL = "lan_url"
-        case dataDirectory = "data_dir"
-        case databaseFile = "database_file"
+        case application, version
+        case itemCount = "item_count"
+        case locationCount = "location_count"
+        case tripCount = "trip_count"
     }
 }
 
@@ -112,7 +97,7 @@ struct WardrobeItem: Codable, Equatable, Identifiable {
     }
 }
 
-struct CreateItemRequest: Encodable, Equatable {
+struct CreateItemRequest: Codable, Equatable {
     let name: String
     let category: String?
     let subcategory: String?
@@ -144,7 +129,7 @@ struct CreateItemRequest: Encodable, Equatable {
     let alterationNotes: String?
     let notes: String?
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case name
         case category
         case subcategory
@@ -178,6 +163,30 @@ struct CreateItemRequest: Encodable, Equatable {
     }
 }
 
+struct ItemPatchRequest: Encodable {
+    let changes: [String: JSONValue]
+
+    init(original: WardrobeItem, edited: CreateItemRequest) throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let previous = try decoder.decode([String: JSONValue].self, from: encoder.encode(original))
+        let updated = try decoder.decode([String: JSONValue].self, from: encoder.encode(edited))
+        var changes: [String: JSONValue] = [:]
+        for field in CreateItemRequest.CodingKeys.allCases where field != .currentLocationID {
+            let key = field.rawValue
+            let value = updated[key] ?? .null
+            if value != (previous[key] ?? .null) {
+                changes[key] = value
+            }
+        }
+        self.changes = changes
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try changes.encode(to: encoder)
+    }
+}
+
 struct ItemsListResponse: Decodable, Equatable {
     let items: [WardrobeItem]
 }
@@ -189,6 +198,42 @@ struct ServerErrorEnvelope: Decodable, Equatable {
 struct ServerErrorBody: Decodable, Equatable {
     let code: String
     let message: String
+    let details: [String: JSONValue]?
+    var requestID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case code, message, details
+        case requestID = "request_id"
+    }
+}
+
+enum JSONValue: Codable, Equatable {
+    case null, boolean(Bool), integer(Int64), number(Double), string(String)
+    case array([JSONValue]), object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .null }
+        else if let flag = try? value.decode(Bool.self) { self = .boolean(flag) }
+        else if let integer = try? value.decode(Int64.self) { self = .integer(integer) }
+        else if let number = try? value.decode(Double.self) { self = .number(number) }
+        else if let string = try? value.decode(String.self) { self = .string(string) }
+        else if let array = try? value.decode([JSONValue].self) { self = .array(array) }
+        else { self = .object(try value.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .null: try value.encodeNil()
+        case let .boolean(flag): try value.encode(flag)
+        case let .integer(integer): try value.encode(integer)
+        case let .number(number): try value.encode(number)
+        case let .string(string): try value.encode(string)
+        case let .array(array): try value.encode(array)
+        case let .object(object): try value.encode(object)
+        }
+    }
 }
 
 struct ItemMediaRecord: Codable, Equatable, Identifiable {
@@ -295,6 +340,45 @@ struct ItemPhotoAnalysisSuggestion: Codable, Equatable {
     }
 }
 
+extension ItemPhotoAnalysisSuggestion {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            name: try values.decodeIfPresent(String.self, forKey: .name),
+            category: try values.decodeIfPresent(String.self, forKey: .category),
+            subcategory: try values.decodeIfPresent(String.self, forKey: .subcategory),
+            brand: try values.decodeIfPresent(String.self, forKey: .brand),
+            size: try values.decodeIfPresent(String.self, forKey: .size),
+            colorPrimary: try values.decodeIfPresent(String.self, forKey: .colorPrimary),
+            colorSecondary: try values.decodeIfPresent(String.self, forKey: .colorSecondary),
+            material: try values.decodeIfPresent(String.self, forKey: .material),
+            season: try values.decodeIfPresent(String.self, forKey: .season),
+            usageContexts: try values.decodeIfPresent([String].self, forKey: .usageContexts) ?? [],
+            formality: try values.decodeIfPresent(String.self, forKey: .formality),
+            status: try values.decodeIfPresent(String.self, forKey: .status),
+            lifecycleState: try values.decodeIfPresent(String.self, forKey: .lifecycleState),
+            rememberedLastUsed: try values.decodeIfPresent(String.self, forKey: .rememberedLastUsed),
+            recordedUseDates: try values.decodeIfPresent([String].self, forKey: .recordedUseDates) ?? [],
+            productionDate: try values.decodeIfPresent(String.self, forKey: .productionDate),
+            acquiredOn: try values.decodeIfPresent(String.self, forKey: .acquiredOn),
+            purchasePrice: try values.decodeIfPresent(Double.self, forKey: .purchasePrice),
+            acquisitionSource: try values.decodeIfPresent(String.self, forKey: .acquisitionSource),
+            provenanceType: try values.decodeIfPresent(String.self, forKey: .provenanceType),
+            careInstructions: try values.decodeIfPresent(String.self, forKey: .careInstructions),
+            lastCleanedOn: try values.decodeIfPresent(String.self, forKey: .lastCleanedOn),
+            lastRepairedOn: try values.decodeIfPresent(String.self, forKey: .lastRepairedOn),
+            needsRepair: try values.decodeIfPresent(Bool.self, forKey: .needsRepair),
+            conditionLevel: try values.decodeIfPresent(String.self, forKey: .conditionLevel),
+            conditionIssues: try values.decodeIfPresent([String].self, forKey: .conditionIssues) ?? [],
+            fitNotes: try values.decodeIfPresent(String.self, forKey: .fitNotes),
+            alterationNotes: try values.decodeIfPresent(String.self, forKey: .alterationNotes),
+            notes: try values.decodeIfPresent(String.self, forKey: .notes),
+            summary: try values.decode(String.self, forKey: .summary),
+            warnings: try values.decodeIfPresent([String].self, forKey: .warnings) ?? []
+        )
+    }
+}
+
 struct ItemPhotoAnalysisResponse: Decodable, Equatable {
     let suggestion: ItemPhotoAnalysisSuggestion
 }
@@ -384,7 +468,37 @@ struct TrustedDeviceBundleResponse: Codable, Equatable {
     }
 }
 
-struct OpenDeviceSessionRequest: Encodable, Equatable {
+struct SessionChallengeRequest: Codable, Equatable {
+    let deviceID: String
+    enum CodingKeys: String, CodingKey { case deviceID = "device_id" }
+}
+
+struct SessionChallengeResponse: Codable, Equatable {
+    let challenge: String
+    let expiresInSeconds: Int
+    enum CodingKeys: String, CodingKey {
+        case challenge
+        case expiresInSeconds = "expires_in_seconds"
+    }
+}
+
+struct OpenDeviceSessionRequest: Codable, Equatable {
+    let deviceID: String
+    let challenge: String
+    let signatureDERHex: String
+    let transportKind: String
+    let transportAddress: String?
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case challenge
+        case signatureDERHex = "signature_der_hex"
+        case transportKind = "transport_kind"
+        case transportAddress = "transport_address"
+    }
+}
+
+struct LegacyOpenDeviceSessionRequest: Encodable, Equatable {
     let deviceID: String
     let certificatePEM: String
     let transportKind: String
@@ -434,7 +548,18 @@ struct DeviceSessionLeaseResponse: Decodable, Equatable {
     }
 }
 
-struct RefreshDeviceSessionRequest: Encodable, Equatable {
+struct RefreshDeviceSessionRequest: Codable, Equatable {
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.singleValueContainer()
+        guard try values.decode([String: JSONValue].self).isEmpty else {
+            throw DecodingError.dataCorruptedError(in: values, debugDescription: "Expected an empty heartbeat body")
+        }
+    }
+}
+
+struct LegacyRefreshDeviceSessionRequest: Encodable, Equatable {
     let sessionToken: String
 
     enum CodingKeys: String, CodingKey {

@@ -162,7 +162,6 @@ struct ItemDetailView: View {
                 EditItemView(
                     item: item,
                     viewModel: viewModel,
-                    itemID: itemID,
                     baseURLString: baseURLString
                 )
             }

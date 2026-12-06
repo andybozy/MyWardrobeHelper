@@ -81,7 +81,9 @@ pub async fn run() -> ExitCode {
 
             match dispatch(cli).await {
                 Ok(()) => ExitCode::SUCCESS,
-                Err(AppError::InvalidArgument(message)) => {
+                Err(
+                    AppError::InvalidArgument(message) | AppError::InvalidField { message, .. },
+                ) => {
                     eprintln!("error: {message}\n");
                     eprintln!("{HELP_TEXT}");
                     ExitCode::from(2)
@@ -92,7 +94,7 @@ pub async fn run() -> ExitCode {
                 }
             }
         }
-        Err(AppError::InvalidArgument(message)) => {
+        Err(AppError::InvalidArgument(message) | AppError::InvalidField { message, .. }) => {
             eprintln!("error: {message}\n");
             eprintln!("{HELP_TEXT}");
             ExitCode::from(2)

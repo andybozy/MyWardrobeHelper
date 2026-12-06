@@ -9,6 +9,8 @@ final class ItemsViewModel: ObservableObject {
     @Published var statusMessage = "Load items from the backend after saving a valid server profile."
     @Published var selectedItem: WardrobeItem?
 
+    private(set) var lastFormError: ServerErrorBody?
+
     private let apiClient: APIClient
 
     init(apiClient: APIClient) {
@@ -46,6 +48,7 @@ final class ItemsViewModel: ObservableObject {
         requestBody: CreateItemRequest,
         baseURLString: String
     ) async -> Bool {
+        lastFormError = nil
         let trimmedName = requestBody.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
             statusMessage = "Item name is required."
@@ -103,6 +106,7 @@ final class ItemsViewModel: ObservableObject {
             statusMessage = "Created \(createdItem.name) from the backend API."
             return true
         } catch {
+            lastFormError = (error as? APIClientError)?.serverBody
             statusMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return false
         }

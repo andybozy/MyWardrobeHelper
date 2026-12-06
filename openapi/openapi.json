@@ -11,12 +11,45 @@
       "description": "Default local development server"
     }
   ],
+  "security": [{"deviceSession": []}],
   "paths": {
+    "/device-sessions/challenge": {
+      "post": {
+        "summary": "Issue a single-use device challenge",
+        "operationId": "createSessionChallenge",
+        "x-runtime-task": "AUTH-002",
+        "x-access": "proof",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/SessionChallengeRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Challenge expires after 60 seconds.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/SessionChallengeResponse"}
+              }
+            }
+          },
+          "429": {"$ref": "#/components/responses/APIError"},
+          "default": {"$ref": "#/components/responses/APIError"}
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Read API health",
         "operationId": "getHealth",
+        "x-access": "public",
+        "security": [],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "API and shared service layer are reachable",
             "content": {
@@ -34,7 +67,11 @@
       "get": {
         "summary": "Read server runtime info",
         "operationId": "getServerInfo",
+        "x-access": "device",
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Current runtime URLs and data paths",
             "content": {
@@ -52,6 +89,7 @@
       "get": {
         "summary": "List items",
         "operationId": "listItems",
+        "x-access": "device",
         "parameters": [
           { "name": "q", "in": "query", "required": false, "schema": { "type": "string" } },
           { "name": "category", "in": "query", "required": false, "schema": { "type": "string" } },
@@ -61,6 +99,9 @@
           { "name": "status", "in": "query", "required": false, "schema": { "type": "string" } }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Current wardrobe items",
             "content": {
@@ -76,6 +117,7 @@
       "post": {
         "summary": "Create an item",
         "operationId": "createItem",
+        "x-access": "device",
         "requestBody": {
           "required": true,
           "content": {
@@ -87,6 +129,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "201": {
             "description": "Created item",
             "content": {
@@ -114,6 +159,11 @@
       "post": {
         "summary": "Analyze an item photo and suggest item fields",
         "operationId": "analyzeItemPhoto",
+        "x-access": "device",
+        "security": [
+          {"deviceSession": []},
+          {"operatorSession": [], "operatorCSRF": []}
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -121,10 +171,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "file": {
-                    "type": "string",
-                    "format": "binary"
-                  }
+                  "file": {"type": "string", "format": "binary"}
                 },
                 "required": ["file"]
               }
@@ -132,13 +179,14 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Structured item-field suggestion",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ItemPhotoAnalysisResponse"
-                }
+                "schema": {"$ref": "#/components/schemas/ItemPhotoAnalysisResponse"}
               }
             }
           },
@@ -146,12 +194,18 @@
             "description": "Invalid multipart request",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
+                "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
               }
             }
-          }
+          },
+          "413": {"$ref": "#/components/responses/APIError"},
+          "415": {"$ref": "#/components/responses/APIError"}
+        },
+        "x-media-policy": {
+          "maxFiles": 1,
+          "imageBytes": 20971520,
+          "bodyBytes": 22020096,
+          "types": ["image/jpeg", "image/png"]
         }
       }
     },
@@ -159,7 +213,12 @@
       "get": {
         "summary": "Get the reusable external item-suggestion bootstrap prompt",
         "operationId": "getItemSuggestionBootstrap",
+        "x-access": "device",
+        "security": [{"deviceSession": []}, {"operatorSession": []}],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Canonical prompt and format for manual ChatGPT item suggestions",
             "content": {
@@ -177,6 +236,8 @@
       "post": {
         "summary": "Import a pasted external item suggestion and normalize it",
         "operationId": "importItemSuggestion",
+        "x-access": "device",
+        "security": [{"deviceSession": []}, {"operatorSession": [], "operatorCSRF": []}],
         "requestBody": {
           "required": true,
           "content": {
@@ -188,6 +249,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Normalized item-field suggestion",
             "content": {
@@ -215,6 +279,7 @@
       "get": {
         "summary": "Get an item",
         "operationId": "getItem",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -226,6 +291,9 @@
           }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Item found",
             "content": {
@@ -261,6 +329,7 @@
       "patch": {
         "summary": "Update an item",
         "operationId": "updateItem",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -282,6 +351,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Updated item",
             "content": {
@@ -317,6 +389,7 @@
       "delete": {
         "summary": "Delete an item",
         "operationId": "deleteItem",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -328,6 +401,9 @@
           }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "204": {
             "description": "Item deleted"
           },
@@ -348,6 +424,7 @@
       "post": {
         "summary": "Move an item and record movement history",
         "operationId": "moveItem",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -369,6 +446,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Recorded movement",
             "content": {
@@ -406,6 +486,7 @@
       "get": {
         "summary": "List item movement history",
         "operationId": "listItemMovements",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -417,6 +498,9 @@
           }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Movement history for the requested item",
             "content": {
@@ -444,24 +528,24 @@
       "get": {
         "summary": "List media for one item",
         "operationId": "listItemMedia",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "schema": {"type": "string"}
           }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Media metadata for the requested item",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ItemMediaListResponse"
-                }
+                "schema": {"$ref": "#/components/schemas/ItemMediaListResponse"}
               }
             }
           },
@@ -469,9 +553,7 @@
             "description": "Item not found",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
+                "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
               }
             }
           }
@@ -480,14 +562,13 @@
       "post": {
         "summary": "Upload media for one item",
         "operationId": "uploadItemMedia",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
             "in": "path",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "schema": {"type": "string"}
           }
         ],
         "requestBody": {
@@ -497,29 +578,28 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "caption": {
-                    "type": "string"
-                  },
+                  "caption": {"type": "string"},
                   "file": {
                     "type": "array",
-                    "items": {
-                      "type": "string",
-                      "format": "binary"
-                    }
+                    "items": {"type": "string", "format": "binary"},
+                    "maxItems": 8,
+                    "minItems": 1
                   }
-                }
+                },
+                "required": ["file"]
               }
             }
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "201": {
             "description": "Created media records",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ItemMediaListResponse"
-                }
+                "schema": {"$ref": "#/components/schemas/ItemMediaListResponse"}
               }
             }
           },
@@ -527,9 +607,7 @@
             "description": "Invalid multipart request",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
+                "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
               }
             }
           },
@@ -537,12 +615,20 @@
             "description": "Item not found",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
+                "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
               }
             }
-          }
+          },
+          "413": {"$ref": "#/components/responses/APIError"},
+          "415": {"$ref": "#/components/responses/APIError"}
+        },
+        "x-media-policy": {
+          "maxFiles": 8,
+          "imageBytes": 20971520,
+          "videoBytes": 134217728,
+          "fileBytesPerRequest": 268435456,
+          "bodyBytes": 269484032,
+          "types": ["image/jpeg", "image/png", "image/heic", "image/heif", "video/mp4", "video/quicktime"]
         }
       }
     },
@@ -550,6 +636,7 @@
       "delete": {
         "summary": "Delete one media record for an item",
         "operationId": "deleteItemMedia",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -569,6 +656,9 @@
           }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "204": {
             "description": "Item media deleted"
           },
@@ -589,7 +679,11 @@
       "get": {
         "summary": "List locations",
         "operationId": "listLocations",
+        "x-access": "device",
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Current storage locations",
             "content": {
@@ -605,6 +699,7 @@
       "post": {
         "summary": "Create a location",
         "operationId": "createLocation",
+        "x-access": "device",
         "requestBody": {
           "required": true,
           "content": {
@@ -616,6 +711,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "201": {
             "description": "Created location",
             "content": {
@@ -643,6 +741,7 @@
       "get": {
         "summary": "Get a location",
         "operationId": "getLocation",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -654,6 +753,9 @@
           }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Location found",
             "content": {
@@ -681,7 +783,11 @@
       "get": {
         "summary": "List trips",
         "operationId": "listTrips",
+        "x-access": "device",
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Current trip records",
             "content": {
@@ -697,6 +803,7 @@
       "post": {
         "summary": "Create a trip",
         "operationId": "createTrip",
+        "x-access": "device",
         "requestBody": {
           "required": true,
           "content": {
@@ -708,6 +815,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "201": {
             "description": "Created trip",
             "content": {
@@ -735,6 +845,7 @@
       "get": {
         "summary": "Get a trip",
         "operationId": "getTrip",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -744,6 +855,9 @@
           }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Trip found",
             "content": {
@@ -765,6 +879,7 @@
       "patch": {
         "summary": "Update a trip",
         "operationId": "updateTrip",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -782,6 +897,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Updated trip",
             "content": {
@@ -813,6 +931,7 @@
       "get": {
         "summary": "List trip packing entries",
         "operationId": "listTripItems",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -822,6 +941,9 @@
           }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Trip packing entries",
             "content": {
@@ -843,6 +965,7 @@
       "post": {
         "summary": "Add an item to a trip packing list",
         "operationId": "addTripItem",
+        "x-access": "device",
         "parameters": [
           {
             "name": "id",
@@ -860,6 +983,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "201": {
             "description": "Created trip item",
             "content": {
@@ -891,6 +1017,7 @@
       "patch": {
         "summary": "Update a trip packing entry",
         "operationId": "updateTripItem",
+        "x-access": "device",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
           { "name": "trip_item_id", "in": "path", "required": true, "schema": { "type": "string" } }
@@ -904,6 +1031,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Updated trip item",
             "content": {
@@ -933,11 +1063,15 @@
       "delete": {
         "summary": "Remove a trip packing entry",
         "operationId": "deleteTripItem",
+        "x-access": "device",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
           { "name": "trip_item_id", "in": "path", "required": true, "schema": { "type": "string" } }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "204": {
             "description": "Trip item removed"
           },
@@ -956,7 +1090,11 @@
       "get": {
         "summary": "List physical tags",
         "operationId": "listTags",
+        "x-access": "device",
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Current physical tag records",
             "content": {
@@ -970,6 +1108,7 @@
       "post": {
         "summary": "Register a physical tag",
         "operationId": "createTag",
+        "x-access": "device",
         "requestBody": {
           "required": true,
           "content": {
@@ -979,6 +1118,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "201": {
             "description": "Created physical tag",
             "content": {
@@ -1002,10 +1144,14 @@
       "get": {
         "summary": "Get a physical tag",
         "operationId": "getTag",
+        "x-access": "device",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Physical tag found",
             "content": {
@@ -1027,6 +1173,7 @@
       "patch": {
         "summary": "Update a physical tag",
         "operationId": "updateTag",
+        "x-access": "device",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
         ],
@@ -1039,6 +1186,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Updated physical tag",
             "content": {
@@ -1068,10 +1218,14 @@
       "delete": {
         "summary": "Delete a physical tag",
         "operationId": "deleteTag",
+        "x-access": "device",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "204": { "description": "Physical tag deleted" },
           "400": {
             "description": "Invalid request",
@@ -1096,6 +1250,7 @@
       "post": {
         "summary": "Resolve a physical tag to its bound entity",
         "operationId": "resolveTag",
+        "x-access": "device",
         "requestBody": {
           "required": true,
           "content": {
@@ -1105,6 +1260,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Resolved physical tag",
             "content": {
@@ -1128,12 +1286,19 @@
       "get": {
         "summary": "List pairing approvals",
         "operationId": "listPairingApprovals",
+        "x-access": "operator",
+        "security": [
+          {"operatorSession": []}
+        ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Current pairing approvals",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/PairingApprovalsListResponse" }
+                "schema": {"$ref": "#/components/schemas/PairingApprovalsListResponse"}
               }
             }
           }
@@ -1142,20 +1307,27 @@
       "post": {
         "summary": "Create a pairing approval",
         "operationId": "createPairingApproval",
+        "x-access": "operator",
+        "security": [
+          {"operatorSession": [], "operatorCSRF": []}
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CreatePairingApprovalRequest" }
+              "schema": {"$ref": "#/components/schemas/CreatePairingApprovalRequest"}
             }
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "201": {
-            "description": "Created pairing approval",
+            "description": "One-time approval. Only creation returns the code.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/PairingApproval" }
+                "schema": {"$ref": "#/components/schemas/IssuedPairingApproval"}
               }
             }
           }
@@ -1166,6 +1338,8 @@
       "post": {
         "summary": "Complete trusted-device pairing",
         "operationId": "completePairing",
+        "x-access": "enrollment",
+        "security": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -1175,6 +1349,7 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
           "201": {
             "description": "Trusted device bundle",
             "content": {
@@ -1198,7 +1373,12 @@
       "get": {
         "summary": "List trusted devices",
         "operationId": "listTrustedDevices",
+        "x-access": "operator",
+        "security": [{"operatorSession": []}],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Trusted device records",
             "content": {
@@ -1214,15 +1394,27 @@
       "get": {
         "summary": "Get one trusted device",
         "operationId": "getTrustedDevice",
+        "x-access": "operator",
+        "security": [
+          {"operatorSession": []}
+        ],
         "parameters": [
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
         ],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Trusted device found",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/TrustedDevice" }
+                "schema": {"$ref": "#/components/schemas/TrustedDevice"}
               }
             }
           },
@@ -1230,10 +1422,33 @@
             "description": "Trusted device not found",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+                "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
               }
             }
           }
+        }
+      },
+      "delete": {
+        "summary": "Revoke a trusted device and its leases",
+        "operationId": "revokeTrustedDevice",
+        "x-runtime-task": "AUTH-002",
+        "x-access": "operator",
+        "security": [
+          {"operatorSession": [], "operatorCSRF": []}
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
+          "204": {"description": "Revoked"},
+          "default": {"$ref": "#/components/responses/APIError"}
         }
       }
     },
@@ -1241,7 +1456,12 @@
       "get": {
         "summary": "List device sessions",
         "operationId": "listDeviceSessions",
+        "x-access": "operator",
+        "security": [{"operatorSession": []}],
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Device session records",
             "content": {
@@ -1257,20 +1477,23 @@
       "post": {
         "summary": "Open a trusted-device session",
         "operationId": "openDeviceSession",
+        "x-access": "proof",
+        "security": [],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/OpenDeviceSessionRequest" }
+              "schema": {"$ref": "#/components/schemas/OpenDeviceSessionRequest"}
             }
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
           "201": {
             "description": "Opened device session lease",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/DeviceSessionLeaseResponse" }
+                "schema": {"$ref": "#/components/schemas/DeviceSessionLeaseResponse"}
               }
             }
           },
@@ -1278,10 +1501,11 @@
             "description": "Invalid trusted-device session request",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
+                "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
               }
             }
-          }
+          },
+          "401": {"$ref": "#/components/responses/APIError"}
         }
       }
     },
@@ -1289,6 +1513,7 @@
       "post": {
         "summary": "Refresh a trusted-device session heartbeat",
         "operationId": "refreshDeviceSession",
+        "x-access": "session-owner",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
         ],
@@ -1301,6 +1526,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "200": {
             "description": "Refreshed device session",
             "content": {
@@ -1324,6 +1552,7 @@
       "post": {
         "summary": "Close a trusted-device session",
         "operationId": "closeDeviceSession",
+        "x-access": "session-owner",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
         ],
@@ -1336,6 +1565,9 @@
           }
         },
         "responses": {
+          "default": { "$ref": "#/components/responses/APIError" },
+          "401": { "$ref": "#/components/responses/APIError" },
+          "403": { "$ref": "#/components/responses/APIError" },
           "204": { "description": "Device session closed" },
           "400": {
             "description": "Invalid close request",
@@ -1350,28 +1582,85 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "deviceSession": {"type": "http", "scheme": "bearer"},
+      "operatorSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "mwh_operator"
+      },
+      "operatorCSRF": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token"
+      }
+    },
+    "responses": {
+      "APIError": {
+        "description": "Structured API error. X-Request-ID matches error.request_id.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
+          }
+        }
+      }
+    },
     "schemas": {
+      "SessionChallengeRequest": {
+        "type": "object",
+        "required": ["device_id"],
+        "properties": {
+          "device_id": {"type": "string"}
+        }
+      },
+      "SessionChallengeResponse": {
+        "type": "object",
+        "required": ["challenge", "expires_in_seconds"],
+        "properties": {
+          "challenge": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "expires_in_seconds": {"type": "integer", "const": 60}
+        }
+      },
+      "IssuedPairingApproval": {
+        "type": "object",
+        "required": ["id", "pairing_code", "status", "expires_at", "created_at"],
+        "properties": {
+          "id": {"type": "string"},
+          "pairing_code": {"type": "string"},
+          "requested_device_name": {"type": ["string", "null"]},
+          "status": {"type": "string"},
+          "expires_at": {"type": "string"},
+          "consumed_at": {"type": ["string", "null"]},
+          "created_at": {"type": "string"}
+        }
+      },
+      "LegacyOpenDeviceSessionRequest": {
+        "type": "object",
+        "required": ["device_id", "certificate_pem", "transport_kind"],
+        "properties": {
+          "device_id": {"type": "string"},
+          "certificate_pem": {"type": "string"},
+          "transport_kind": {"type": "string"},
+          "transport_address": {"type": ["string", "null"]}
+        },
+        "deprecated": true
+      },
       "HealthResponse": {
         "type": "object",
-        "required": ["status", "item_count", "location_count", "trip_count"],
+        "required": ["status"],
         "properties": {
-          "status": { "type": "string" },
-          "item_count": { "type": "integer" },
-          "location_count": { "type": "integer" },
-          "trip_count": { "type": "integer" }
+          "status": {"type": "string", "const": "ok"}
         }
       },
       "ServerInfoResponse": {
         "type": "object",
-        "required": ["application", "version", "bind_url", "local_url", "data_dir", "database_file"],
+        "required": ["application", "version", "item_count", "location_count", "trip_count"],
         "properties": {
-          "application": { "type": "string" },
-          "version": { "type": "string" },
-          "bind_url": { "type": "string" },
-          "local_url": { "type": "string" },
-          "lan_url": { "type": ["string", "null"] },
-          "data_dir": { "type": "string" },
-          "database_file": { "type": "string" }
+          "application": {"type": "string"},
+          "version": {"type": "string"},
+          "item_count": {"type": "integer", "minimum": 0},
+          "location_count": {"type": "integer", "minimum": 0},
+          "trip_count": {"type": "integer", "minimum": 0}
         }
       },
       "ItemsListResponse": {
@@ -1506,71 +1795,102 @@
         "type": "object",
         "required": ["name"],
         "properties": {
-          "name": { "type": "string" },
-          "category": { "type": ["string", "null"] },
-          "subcategory": { "type": ["string", "null"] },
-          "brand": { "type": ["string", "null"] },
-          "size": { "type": ["string", "null"] },
-          "color_primary": { "type": ["string", "null"] },
-          "color_secondary": { "type": ["string", "null"] },
-          "material": { "type": ["string", "null"] },
-          "season": { "type": ["string", "null"] },
-          "usage_contexts": { "type": "array", "items": { "type": "string" } },
-          "formality": { "type": ["string", "null"] },
-          "status": { "type": ["string", "null"] },
-          "lifecycle_state": { "type": ["string", "null"] },
-          "current_location_id": { "type": ["string", "null"] },
-          "remembered_last_used": { "type": ["string", "null"] },
-          "recorded_use_dates": { "type": "array", "items": { "type": "string" } },
-          "production_date": { "type": ["string", "null"] },
-          "acquired_on": { "type": ["string", "null"] },
-          "purchase_price": { "type": ["number", "null"] },
-          "acquisition_source": { "type": ["string", "null"] },
-          "provenance_type": { "type": ["string", "null"] },
-          "care_instructions": { "type": ["string", "null"] },
-          "last_cleaned_on": { "type": ["string", "null"] },
-          "last_repaired_on": { "type": ["string", "null"] },
-          "needs_repair": { "type": "boolean" },
-          "condition_level": { "type": ["string", "null"] },
-          "condition_issues": { "type": "array", "items": { "type": "string" } },
-          "fit_notes": { "type": ["string", "null"] },
-          "alteration_notes": { "type": ["string", "null"] },
-          "notes": { "type": ["string", "null"] }
+          "name": {"type": "string"},
+          "category": {"type": ["string", "null"]},
+          "subcategory": {"type": ["string", "null"]},
+          "brand": {"type": ["string", "null"]},
+          "size": {"type": ["string", "null"]},
+          "color_primary": {"type": ["string", "null"]},
+          "color_secondary": {"type": ["string", "null"]},
+          "material": {"type": ["string", "null"]},
+          "season": {"type": ["string", "null"]},
+          "usage_contexts": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "formality": {"type": ["string", "null"]},
+          "status": {"type": ["string", "null"]},
+          "lifecycle_state": {
+            "type": ["string", "null"],
+            "enum": ["active", "archive", "for-sale", "donate", "repair", "lent-out", null]
+          },
+          "current_location_id": {"type": ["string", "null"]},
+          "remembered_last_used": {"type": ["string", "null"]},
+          "recorded_use_dates": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "production_date": {"type": ["string", "null"]},
+          "acquired_on": {"type": ["string", "null"]},
+          "purchase_price": {"type": ["number", "null"]},
+          "acquisition_source": {"type": ["string", "null"]},
+          "provenance_type": {
+            "type": ["string", "null"],
+            "enum": ["bought-new", "second-hand", "gifted", "handmade", "other", null]
+          },
+          "care_instructions": {"type": ["string", "null"]},
+          "last_cleaned_on": {"type": ["string", "null"]},
+          "last_repaired_on": {"type": ["string", "null"]},
+          "needs_repair": {"type": "boolean"},
+          "condition_level": {"type": ["string", "null"], "enum": ["excellent", "good", "fair", "poor", null]},
+          "condition_issues": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "fit_notes": {"type": ["string", "null"]},
+          "alteration_notes": {"type": ["string", "null"]},
+          "notes": {"type": ["string", "null"]}
         }
       },
       "PatchItemRequest": {
         "type": "object",
         "properties": {
-          "name": { "type": ["string", "null"] },
-          "category": { "type": ["string", "null"] },
-          "subcategory": { "type": ["string", "null"] },
-          "brand": { "type": ["string", "null"] },
-          "size": { "type": ["string", "null"] },
-          "color_primary": { "type": ["string", "null"] },
-          "color_secondary": { "type": ["string", "null"] },
-          "material": { "type": ["string", "null"] },
-          "season": { "type": ["string", "null"] },
-          "usage_contexts": { "type": ["array", "null"], "items": { "type": "string" } },
-          "formality": { "type": ["string", "null"] },
-          "status": { "type": ["string", "null"] },
-          "lifecycle_state": { "type": ["string", "null"] },
-          "remembered_last_used": { "type": ["string", "null"] },
-          "recorded_use_dates": { "type": ["array", "null"], "items": { "type": "string" } },
-          "production_date": { "type": ["string", "null"] },
-          "acquired_on": { "type": ["string", "null"] },
-          "purchase_price": { "type": ["number", "null"] },
-          "acquisition_source": { "type": ["string", "null"] },
-          "provenance_type": { "type": ["string", "null"] },
-          "care_instructions": { "type": ["string", "null"] },
-          "last_cleaned_on": { "type": ["string", "null"] },
-          "last_repaired_on": { "type": ["string", "null"] },
-          "needs_repair": { "type": ["boolean", "null"] },
-          "condition_level": { "type": ["string", "null"] },
-          "condition_issues": { "type": ["array", "null"], "items": { "type": "string" } },
-          "fit_notes": { "type": ["string", "null"] },
-          "alteration_notes": { "type": ["string", "null"] },
-          "notes": { "type": ["string", "null"] }
-        }
+          "name": {"type": "string"},
+          "category": {"type": ["string", "null"]},
+          "subcategory": {"type": ["string", "null"]},
+          "brand": {"type": ["string", "null"]},
+          "size": {"type": ["string", "null"]},
+          "color_primary": {"type": ["string", "null"]},
+          "color_secondary": {"type": ["string", "null"]},
+          "material": {"type": ["string", "null"]},
+          "season": {"type": ["string", "null"]},
+          "usage_contexts": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "formality": {"type": ["string", "null"]},
+          "status": {"type": ["string", "null"]},
+          "lifecycle_state": {
+            "type": ["string", "null"],
+            "enum": ["active", "archive", "for-sale", "donate", "repair", "lent-out", null]
+          },
+          "remembered_last_used": {"type": ["string", "null"]},
+          "recorded_use_dates": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "production_date": {"type": ["string", "null"]},
+          "acquired_on": {"type": ["string", "null"]},
+          "purchase_price": {"type": ["number", "null"]},
+          "acquisition_source": {"type": ["string", "null"]},
+          "provenance_type": {
+            "type": ["string", "null"],
+            "enum": ["bought-new", "second-hand", "gifted", "handmade", "other", null]
+          },
+          "care_instructions": {"type": ["string", "null"]},
+          "last_cleaned_on": {"type": ["string", "null"]},
+          "last_repaired_on": {"type": ["string", "null"]},
+          "needs_repair": {"type": "boolean"},
+          "condition_level": {"type": ["string", "null"], "enum": ["excellent", "good", "fair", "poor", null]},
+          "condition_issues": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "fit_notes": {"type": ["string", "null"]},
+          "alteration_notes": {"type": ["string", "null"]},
+          "notes": {"type": ["string", "null"]}
+        },
+        "description": "Omit a property to preserve it. JSON null clears a nullable property. A non-nullable value must have its declared type."
       },
       "MoveItemRequest": {
         "type": "object",
@@ -1606,14 +1926,15 @@
       "PatchTripRequest": {
         "type": "object",
         "properties": {
-          "name": { "type": ["string", "null"] },
-          "destination": { "type": ["string", "null"] },
-          "start_date": { "type": ["string", "null"] },
-          "end_date": { "type": ["string", "null"] },
-          "trip_type": { "type": ["string", "null"] },
-          "luggage_type": { "type": ["string", "null"] },
-          "notes": { "type": ["string", "null"] }
-        }
+          "name": {"type": "string"},
+          "destination": {"type": ["string", "null"]},
+          "start_date": {"type": ["string", "null"]},
+          "end_date": {"type": ["string", "null"]},
+          "trip_type": {"type": ["string", "null"]},
+          "luggage_type": {"type": ["string", "null"]},
+          "notes": {"type": ["string", "null"]}
+        },
+        "description": "Omit a property to preserve it. JSON null clears a nullable property. A non-nullable value must have its declared type."
       },
       "CreateTripItemRequest": {
         "type": "object",
@@ -1628,10 +1949,11 @@
       "PatchTripItemRequest": {
         "type": "object",
         "properties": {
-          "planned_day": { "type": ["string", "null"] },
-          "status": { "type": ["string", "null"] },
-          "notes": { "type": ["string", "null"] }
-        }
+          "planned_day": {"type": ["string", "null"]},
+          "status": {"type": ["string", "null"]},
+          "notes": {"type": ["string", "null"]}
+        },
+        "description": "Omit a property to preserve it. JSON null clears a nullable property. A non-nullable value must have its declared type."
       },
       "CreatePhysicalTagRequest": {
         "type": "object",
@@ -1666,20 +1988,19 @@
       },
       "OpenDeviceSessionRequest": {
         "type": "object",
-        "required": ["device_id", "certificate_pem", "transport_kind"],
+        "required": ["device_id", "challenge", "signature_der_hex", "transport_kind"],
         "properties": {
-          "device_id": { "type": "string" },
-          "certificate_pem": { "type": "string" },
-          "transport_kind": { "type": "string" },
-          "transport_address": { "type": ["string", "null"] }
+          "device_id": {"type": "string"},
+          "challenge": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "signature_der_hex": {"type": "string", "pattern": "^([0-9a-f]{2})+$"},
+          "transport_kind": {"type": "string"},
+          "transport_address": {"type": ["string", "null"]}
         }
       },
       "RefreshDeviceSessionRequest": {
         "type": "object",
-        "required": ["session_token"],
-        "properties": {
-          "session_token": { "type": "string" }
-        }
+        "properties": {},
+        "additionalProperties": false
       },
       "CloseDeviceSessionRequest": {
         "type": "object",
@@ -1691,13 +2012,14 @@
       "PatchPhysicalTagRequest": {
         "type": "object",
         "properties": {
-          "tag_type": { "type": ["string", "null"] },
-          "external_identifier": { "type": ["string", "null"] },
-          "label": { "type": ["string", "null"] },
-          "bound_entity_type": { "type": ["string", "null"] },
-          "bound_entity_id": { "type": ["string", "null"] },
-          "notes": { "type": ["string", "null"] }
-        }
+          "tag_type": {"type": "string"},
+          "external_identifier": {"type": "string"},
+          "label": {"type": ["string", "null"]},
+          "bound_entity_type": {"type": "string"},
+          "bound_entity_id": {"type": "string"},
+          "notes": {"type": ["string", "null"]}
+        },
+        "description": "Omit a property to preserve it. JSON null clears a nullable property. A non-nullable value must have its declared type."
       },
       "ResolvePhysicalTagRequest": {
         "type": "object",
@@ -1793,30 +2115,51 @@
       },
       "ItemPhotoAnalysisSuggestion": {
         "type": "object",
-        "required": ["summary", "warnings"],
+        "required": ["summary", "warnings", "usage_contexts", "recorded_use_dates", "condition_issues"],
         "properties": {
-          "name": { "type": ["string", "null"] },
-          "category": { "type": ["string", "null"] },
-          "subcategory": { "type": ["string", "null"] },
-          "brand": { "type": ["string", "null"] },
-          "size": { "type": ["string", "null"] },
-          "color_primary": { "type": ["string", "null"] },
-          "color_secondary": { "type": ["string", "null"] },
-          "material": { "type": ["string", "null"] },
-          "season": { "type": ["string", "null"] },
-          "usage_contexts": { "type": "array", "items": { "type": "string" } },
-          "formality": { "type": ["string", "null"] },
-          "status": { "type": ["string", "null"] },
-          "condition_level": { "type": ["string", "null"] },
-          "condition_issues": { "type": "array", "items": { "type": "string" } },
-          "fit_notes": { "type": ["string", "null"] },
-          "alteration_notes": { "type": ["string", "null"] },
-          "notes": { "type": ["string", "null"] },
-          "summary": { "type": "string" },
+          "name": {"type": ["string", "null"]},
+          "category": {"type": ["string", "null"]},
+          "subcategory": {"type": ["string", "null"]},
+          "brand": {"type": ["string", "null"]},
+          "size": {"type": ["string", "null"]},
+          "color_primary": {"type": ["string", "null"]},
+          "color_secondary": {"type": ["string", "null"]},
+          "material": {"type": ["string", "null"]},
+          "season": {"type": ["string", "null"]},
+          "usage_contexts": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "formality": {"type": ["string", "null"]},
+          "status": {"type": ["string", "null"]},
+          "condition_level": {"type": ["string", "null"]},
+          "condition_issues": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "fit_notes": {"type": ["string", "null"]},
+          "alteration_notes": {"type": ["string", "null"]},
+          "notes": {"type": ["string", "null"]},
+          "summary": {"type": "string"},
           "warnings": {
             "type": "array",
-            "items": { "type": "string" }
-          }
+            "items": {"type": "string"}
+          },
+          "lifecycle_state": {"type": ["string", "null"]},
+          "remembered_last_used": {"type": ["string", "null"]},
+          "recorded_use_dates": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "production_date": {"type": ["string", "null"]},
+          "acquired_on": {"type": ["string", "null"]},
+          "purchase_price": {"type": ["number", "null"]},
+          "acquisition_source": {"type": ["string", "null"]},
+          "provenance_type": {"type": ["string", "null"]},
+          "care_instructions": {"type": ["string", "null"]},
+          "last_cleaned_on": {"type": ["string", "null"]},
+          "last_repaired_on": {"type": ["string", "null"]},
+          "needs_repair": {"type": ["boolean", "null"]}
         }
       },
       "Movement": {
@@ -1886,15 +2229,14 @@
       },
       "PairingApproval": {
         "type": "object",
-        "required": ["id", "pairing_code", "status", "expires_at", "created_at"],
+        "required": ["id", "status", "expires_at", "created_at"],
         "properties": {
-          "id": { "type": "string" },
-          "pairing_code": { "type": "string" },
-          "requested_device_name": { "type": ["string", "null"] },
-          "status": { "type": "string" },
-          "expires_at": { "type": "string" },
-          "consumed_at": { "type": ["string", "null"] },
-          "created_at": { "type": "string" }
+          "id": {"type": "string"},
+          "requested_device_name": {"type": ["string", "null"]},
+          "status": {"type": "string"},
+          "expires_at": {"type": "string"},
+          "consumed_at": {"type": ["string", "null"]},
+          "created_at": {"type": "string"}
         }
       },
       "TrustedDevice": {
@@ -1980,11 +2322,12 @@
         "properties": {
           "error": {
             "type": "object",
-            "required": ["code", "message"],
+            "required": ["code", "message", "request_id"],
             "properties": {
-              "code": { "type": "string" },
-              "message": { "type": "string" },
-              "details": {}
+              "code": {"type": "string"},
+              "message": {"type": "string"},
+              "details": {"type": "object", "additionalProperties": true},
+              "request_id": {"type": "string"}
             }
           }
         }

@@ -4,9 +4,9 @@ struct EditItemView: View {
     @Environment(\.dismiss) private var dismiss
 
     @ObservedObject var viewModel: ItemDetailViewModel
-    let itemID: String
     let baseURLString: String
 
+    @State private var original: WardrobeItem
     @State private var name: String
     @State private var category: String
     @State private var subcategory: String
@@ -38,10 +38,10 @@ struct EditItemView: View {
     @State private var notes: String
     @State private var validationErrors: [ItemFormField: String] = [:]
 
-    init(item: WardrobeItem, viewModel: ItemDetailViewModel, itemID: String, baseURLString: String) {
+    init(item: WardrobeItem, viewModel: ItemDetailViewModel, baseURLString: String) {
         self.viewModel = viewModel
-        self.itemID = itemID
         self.baseURLString = baseURLString
+        _original = State(initialValue: item)
         _name = State(initialValue: item.name)
         _category = State(initialValue: item.category ?? "")
         _subcategory = State(initialValue: item.subcategory ?? "")
@@ -149,14 +149,14 @@ struct EditItemView: View {
 
                             validationErrors = [:]
                             let updated = await viewModel.updateItem(
-                                itemID: itemID,
-                                requestBody: ItemFormValidator.createRequest(from: draft),
+                                original: original,
+                                requestBody: ItemFormValidator.createRequest(from: draft, original: original),
                                 baseURLString: baseURLString
                             )
                             if updated {
                                 dismiss()
                             } else {
-                                let mappedErrors = ItemFormValidator.fieldErrors(fromServerMessage: viewModel.message)
+                                let mappedErrors = ItemFormValidator.fieldErrors(from: viewModel.lastFormError)
                                 if !mappedErrors.isEmpty {
                                     validationErrors = mappedErrors
                                 }

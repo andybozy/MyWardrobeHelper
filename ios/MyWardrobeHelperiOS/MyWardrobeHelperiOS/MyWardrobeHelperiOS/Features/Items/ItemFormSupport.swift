@@ -3,15 +3,15 @@ import SwiftUI
 
 enum ItemFormField: String, CaseIterable, Identifiable {
     case name
-    case lifecycleState
-    case recordedUseDates
-    case productionDate
-    case acquiredOn
-    case purchasePrice
-    case provenanceType
-    case lastCleanedOn
-    case lastRepairedOn
-    case conditionLevel
+    case lifecycleState = "lifecycle_state"
+    case recordedUseDates = "recorded_use_dates"
+    case productionDate = "production_date"
+    case acquiredOn = "acquired_on"
+    case purchasePrice = "purchase_price"
+    case provenanceType = "provenance_type"
+    case lastCleanedOn = "last_cleaned_on"
+    case lastRepairedOn = "last_repaired_on"
+    case conditionLevel = "condition_level"
 
     var id: String { rawValue }
 
@@ -153,7 +153,7 @@ enum ItemFormValidator {
         return errors
     }
 
-    static func createRequest(from draft: ItemFormDraft) -> CreateItemRequest {
+    static func createRequest(from draft: ItemFormDraft, original: WardrobeItem? = nil) -> CreateItemRequest {
         CreateItemRequest(
             name: draft.name,
             category: draft.category,
@@ -164,13 +164,13 @@ enum ItemFormValidator {
             colorSecondary: draft.colorSecondary,
             material: draft.material,
             season: draft.season,
-            usageContexts: splitList(draft.usageContexts),
+            usageContexts: splitList(draft.usageContexts, preserving: original?.usageContexts),
             formality: draft.formality,
             status: draft.status,
             lifecycleState: draft.lifecycleState,
             currentLocationID: nil,
             rememberedLastUsed: draft.rememberedLastUsed,
-            recordedUseDates: splitList(draft.recordedUseDates),
+            recordedUseDates: splitList(draft.recordedUseDates, preserving: original?.recordedUseDates),
             productionDate: draft.productionDate,
             acquiredOn: draft.acquiredOn,
             purchasePrice: parsePrice(draft.purchasePrice),
@@ -181,55 +181,27 @@ enum ItemFormValidator {
             lastRepairedOn: draft.lastRepairedOn,
             needsRepair: draft.needsRepair,
             conditionLevel: draft.conditionLevel,
-            conditionIssues: splitList(draft.conditionIssues),
+            conditionIssues: splitList(draft.conditionIssues, preserving: original?.conditionIssues),
             fitNotes: draft.fitNotes,
             alterationNotes: draft.alterationNotes,
             notes: draft.notes
         )
     }
 
-    static func fieldErrors(fromServerMessage message: String) -> [ItemFormField: String] {
-        let lowered = message.lowercased()
-
-        if lowered.contains("item name") && lowered.contains("empty") {
-            return [.name: "Name is required."]
+    static func fieldErrors(from error: ServerErrorBody?) -> [ItemFormField: String] {
+        guard let error, error.code == "INVALID_REQUEST",
+              case let .string(wireName)? = error.details?["field"],
+              let field = ItemFormField(rawValue: wireName) else {
+            return [:]
         }
-        if lowered.contains("lifecycle state must be one of") {
-            return [.lifecycleState: "Use one of: \(lifecycleStateOptions.joined(separator: ", "))."]
-        }
-        if lowered.contains("recorded use dates must use yyyy-mm-dd") {
-            return [.recordedUseDates: "Use comma-separated dates in YYYY-MM-DD format."]
-        }
-        if lowered.contains("production date must use yyyy or yyyy-mm-dd") {
-            return [.productionDate: "Use YYYY or YYYY-MM-DD."]
-        }
-        if lowered.contains("acquired on must use yyyy-mm-dd") {
-            return [.acquiredOn: "Use YYYY-MM-DD."]
-        }
-        if lowered.contains("purchase price must be a finite number") {
-            return [.purchasePrice: "Enter a numeric price such as 89.50."]
-        }
-        if lowered.contains("purchase price cannot be negative") {
-            return [.purchasePrice: "Purchase price cannot be negative."]
-        }
-        if lowered.contains("provenance type must be one of") {
-            return [.provenanceType: "Use one of: \(provenanceTypeOptions.joined(separator: ", "))."]
-        }
-        if lowered.contains("last cleaned on must use yyyy-mm-dd") {
-            return [.lastCleanedOn: "Use YYYY-MM-DD."]
-        }
-        if lowered.contains("last repaired on must use yyyy-mm-dd") {
-            return [.lastRepairedOn: "Use YYYY-MM-DD."]
-        }
-        if lowered.contains("condition level must be one of") {
-            return [.conditionLevel: "Use one of: \(conditionLevelOptions.joined(separator: ", "))."]
-        }
-
-        return [:]
+        return [field: error.message]
     }
 
-    static func splitList(_ rawValue: String) -> [String] {
-        rawValue
+    static func splitList(_ rawValue: String, preserving original: [String]? = nil) -> [String] {
+        if let original, rawValue == original.joined(separator: ", ") {
+            return original
+        }
+        return rawValue
             .split(whereSeparator: { $0 == "," || $0 == "\n" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }

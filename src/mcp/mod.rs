@@ -13,6 +13,9 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::app::AppContext;
 use crate::config::AppConfig;
+use crate::domain::patch::{
+    PatchItemRequest, PatchPhysicalTagRequest, PatchTripItemRequest, PatchTripRequest,
+};
 use crate::domain::{
     ItemFilter, MoveItemInput, NewItem, NewLocation, NewPhysicalTag, NewTrip, NewTripItem,
     ResolvePhysicalTagInput, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
@@ -98,41 +101,6 @@ struct CreateItemArgs {
 }
 
 #[derive(Debug, Deserialize)]
-struct UpdateItemArgs {
-    item_id: String,
-    name: Option<String>,
-    category: Option<String>,
-    subcategory: Option<String>,
-    brand: Option<String>,
-    size: Option<String>,
-    color_primary: Option<String>,
-    color_secondary: Option<String>,
-    material: Option<String>,
-    season: Option<String>,
-    usage_contexts: Option<Vec<String>>,
-    formality: Option<String>,
-    status: Option<String>,
-    lifecycle_state: Option<String>,
-    current_location_id: Option<String>,
-    remembered_last_used: Option<String>,
-    recorded_use_dates: Option<Vec<String>>,
-    production_date: Option<String>,
-    acquired_on: Option<String>,
-    purchase_price: Option<f64>,
-    acquisition_source: Option<String>,
-    provenance_type: Option<String>,
-    care_instructions: Option<String>,
-    last_cleaned_on: Option<String>,
-    last_repaired_on: Option<String>,
-    needs_repair: Option<bool>,
-    condition_level: Option<String>,
-    condition_issues: Option<Vec<String>>,
-    fit_notes: Option<String>,
-    alteration_notes: Option<String>,
-    notes: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 struct CreateLocationArgs {
     name: String,
     location_type: String,
@@ -165,30 +133,9 @@ struct CreateTripArgs {
 }
 
 #[derive(Debug, Deserialize)]
-struct UpdateTripArgs {
-    trip_id: String,
-    name: Option<String>,
-    destination: Option<String>,
-    start_date: Option<String>,
-    end_date: Option<String>,
-    trip_type: Option<String>,
-    luggage_type: Option<String>,
-    notes: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 struct AddTripItemArgs {
     trip_id: String,
     item_id: String,
-    planned_day: Option<String>,
-    status: Option<String>,
-    notes: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct UpdateTripItemArgs {
-    trip_id: String,
-    trip_item_id: String,
     planned_day: Option<String>,
     status: Option<String>,
     notes: Option<String>,
@@ -224,17 +171,6 @@ struct RegisterPhysicalTagArgs {
 struct ResolvePhysicalTagArgs {
     tag_type: String,
     external_identifier: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct UpdatePhysicalTagArgs {
-    tag_id: String,
-    tag_type: Option<String>,
-    external_identifier: Option<String>,
-    label: Option<String>,
-    bound_entity_type: Option<String>,
-    bound_entity_id: Option<String>,
-    notes: Option<String>,
 }
 
 pub async fn serve(context: AppContext) -> AppResult<()> {
@@ -591,7 +527,7 @@ impl McpServer {
         let start = Instant::now();
         let tool_name = params.name.clone();
 
-        let result = match params.name.as_str() {
+        let mut result = match params.name.as_str() {
             "wardrobe.health" => tool_success(service.health().await.map(|health| {
                 json!({
                     "status": "ok",
@@ -676,89 +612,96 @@ impl McpServer {
                 .await,
             ),
             "wardrobe.update_item" => tool_success(
-                with_args::<UpdateItemArgs, _, _>(params.arguments, |args| {
-                    let service = service.clone();
-                    async move {
-                        if args.current_location_id.is_some() {
-                            return Err(AppError::invalid_argument(
-                                "use wardrobe.move_item to change an item's location",
-                            ));
-                        }
+                with_patch_args::<ItemIdArgs, PatchItemRequest, _, _>(
+                    params.arguments,
+                    |args, patch| {
+                        let service = service.clone();
+                        async move {
+                            if !patch.current_location_id.is_missing() {
+                                return Err(AppError::invalid_argument(
+                                    "use wardrobe.move_item to change an item's location",
+                                ));
+                            }
 
-                        let existing = service
-                            .get_item(&args.item_id)
-                            .await?
-                            .ok_or_else(|| AppError::invalid_argument("item does not exist"))?;
-                        let item = service
-                            .update_item(
-                                &args.item_id,
-                                UpdateItemInput {
-                                    name: args.name.unwrap_or(existing.name),
-                                    category: args.category.or(existing.category),
-                                    subcategory: args.subcategory.or(existing.subcategory),
-                                    brand: args.brand.or(existing.brand),
-                                    size: args.size.or(existing.size),
-                                    color_primary: args.color_primary.or(existing.color_primary),
-                                    color_secondary: args
-                                        .color_secondary
-                                        .or(existing.color_secondary),
-                                    material: args.material.or(existing.material),
-                                    season: args.season.or(existing.season),
-                                    usage_contexts: args
-                                        .usage_contexts
-                                        .unwrap_or(existing.usage_contexts),
-                                    formality: args.formality.or(existing.formality),
-                                    status: args.status.or(existing.status),
-                                    lifecycle_state: args
-                                        .lifecycle_state
-                                        .or(existing.lifecycle_state),
-                                    current_location_id: existing.current_location_id,
-                                    remembered_last_used: args
-                                        .remembered_last_used
-                                        .or(existing.remembered_last_used),
-                                    recorded_use_dates: args
-                                        .recorded_use_dates
-                                        .unwrap_or(existing.recorded_use_dates),
-                                    production_date: args
-                                        .production_date
-                                        .or(existing.production_date),
-                                    acquired_on: args.acquired_on.or(existing.acquired_on),
-                                    purchase_price: args.purchase_price.or(existing.purchase_price),
-                                    acquisition_source: args
-                                        .acquisition_source
-                                        .or(existing.acquisition_source),
-                                    provenance_type: args
-                                        .provenance_type
-                                        .or(existing.provenance_type),
-                                    care_instructions: args
-                                        .care_instructions
-                                        .or(existing.care_instructions),
-                                    last_cleaned_on: args
-                                        .last_cleaned_on
-                                        .or(existing.last_cleaned_on),
-                                    last_repaired_on: args
-                                        .last_repaired_on
-                                        .or(existing.last_repaired_on),
-                                    needs_repair: args
-                                        .needs_repair
-                                        .unwrap_or(existing.needs_repair),
-                                    condition_level: args
-                                        .condition_level
-                                        .or(existing.condition_level),
-                                    condition_issues: args
-                                        .condition_issues
-                                        .unwrap_or(existing.condition_issues),
-                                    fit_notes: args.fit_notes.or(existing.fit_notes),
-                                    alteration_notes: args
-                                        .alteration_notes
-                                        .or(existing.alteration_notes),
-                                    notes: args.notes.or(existing.notes),
-                                },
-                            )
-                            .await?;
-                        Ok(json!({ "item": item }))
-                    }
-                })
+                            let existing = service
+                                .get_item(&args.item_id)
+                                .await?
+                                .ok_or_else(|| AppError::invalid_argument("item does not exist"))?;
+                            let item = service
+                                .update_item(
+                                    &args.item_id,
+                                    UpdateItemInput {
+                                        name: patch.name.unwrap_or(existing.name),
+                                        category: patch.category.apply(existing.category),
+                                        subcategory: patch.subcategory.apply(existing.subcategory),
+                                        brand: patch.brand.apply(existing.brand),
+                                        size: patch.size.apply(existing.size),
+                                        color_primary: patch
+                                            .color_primary
+                                            .apply(existing.color_primary),
+                                        color_secondary: patch
+                                            .color_secondary
+                                            .apply(existing.color_secondary),
+                                        material: patch.material.apply(existing.material),
+                                        season: patch.season.apply(existing.season),
+                                        usage_contexts: patch
+                                            .usage_contexts
+                                            .unwrap_or(existing.usage_contexts),
+                                        formality: patch.formality.apply(existing.formality),
+                                        status: patch.status.apply(existing.status),
+                                        lifecycle_state: patch
+                                            .lifecycle_state
+                                            .apply(existing.lifecycle_state),
+                                        current_location_id: existing.current_location_id,
+                                        remembered_last_used: patch
+                                            .remembered_last_used
+                                            .apply(existing.remembered_last_used),
+                                        recorded_use_dates: patch
+                                            .recorded_use_dates
+                                            .unwrap_or(existing.recorded_use_dates),
+                                        production_date: patch
+                                            .production_date
+                                            .apply(existing.production_date),
+                                        acquired_on: patch.acquired_on.apply(existing.acquired_on),
+                                        purchase_price: patch
+                                            .purchase_price
+                                            .apply(existing.purchase_price),
+                                        acquisition_source: patch
+                                            .acquisition_source
+                                            .apply(existing.acquisition_source),
+                                        provenance_type: patch
+                                            .provenance_type
+                                            .apply(existing.provenance_type),
+                                        care_instructions: patch
+                                            .care_instructions
+                                            .apply(existing.care_instructions),
+                                        last_cleaned_on: patch
+                                            .last_cleaned_on
+                                            .apply(existing.last_cleaned_on),
+                                        last_repaired_on: patch
+                                            .last_repaired_on
+                                            .apply(existing.last_repaired_on),
+                                        needs_repair: patch
+                                            .needs_repair
+                                            .unwrap_or(existing.needs_repair),
+                                        condition_level: patch
+                                            .condition_level
+                                            .apply(existing.condition_level),
+                                        condition_issues: patch
+                                            .condition_issues
+                                            .unwrap_or(existing.condition_issues),
+                                        fit_notes: patch.fit_notes.apply(existing.fit_notes),
+                                        alteration_notes: patch
+                                            .alteration_notes
+                                            .apply(existing.alteration_notes),
+                                        notes: patch.notes.apply(existing.notes),
+                                    },
+                                )
+                                .await?;
+                            Ok(json!({ "item": item }))
+                        }
+                    },
+                )
                 .await,
             ),
             "wardrobe.delete_item" => tool_success(
@@ -840,38 +783,40 @@ impl McpServer {
                 .await,
             ),
             "wardrobe.update_physical_tag" => tool_success(
-                with_args::<UpdatePhysicalTagArgs, _, _>(params.arguments, |args| {
-                    let service = service.clone();
-                    async move {
-                        let existing =
-                            service
+                with_patch_args::<TagIdArgs, PatchPhysicalTagRequest, _, _>(
+                    params.arguments,
+                    |args, patch| {
+                        let service = service.clone();
+                        async move {
+                            let existing = service
                                 .get_physical_tag(&args.tag_id)
                                 .await?
                                 .ok_or_else(|| {
                                     AppError::invalid_argument("physical tag does not exist")
                                 })?;
-                        let tag = service
-                            .update_physical_tag(
-                                &args.tag_id,
-                                UpdatePhysicalTagInput {
-                                    tag_type: args.tag_type.unwrap_or(existing.tag_type),
-                                    external_identifier: args
-                                        .external_identifier
-                                        .unwrap_or(existing.external_identifier),
-                                    label: args.label.or(existing.label),
-                                    bound_entity_type: args
-                                        .bound_entity_type
-                                        .unwrap_or(existing.bound_entity_type),
-                                    bound_entity_id: args
-                                        .bound_entity_id
-                                        .unwrap_or(existing.bound_entity_id),
-                                    notes: args.notes.or(existing.notes),
-                                },
-                            )
-                            .await?;
-                        Ok(json!({ "tag": tag }))
-                    }
-                })
+                            let tag = service
+                                .update_physical_tag(
+                                    &args.tag_id,
+                                    UpdatePhysicalTagInput {
+                                        tag_type: patch.tag_type.unwrap_or(existing.tag_type),
+                                        external_identifier: patch
+                                            .external_identifier
+                                            .unwrap_or(existing.external_identifier),
+                                        label: patch.label.apply(existing.label),
+                                        bound_entity_type: patch
+                                            .bound_entity_type
+                                            .unwrap_or(existing.bound_entity_type),
+                                        bound_entity_id: patch
+                                            .bound_entity_id
+                                            .unwrap_or(existing.bound_entity_id),
+                                        notes: patch.notes.apply(existing.notes),
+                                    },
+                                )
+                                .await?;
+                            Ok(json!({ "tag": tag }))
+                        }
+                    },
+                )
                 .await,
             ),
             "wardrobe.delete_physical_tag" => tool_success(
@@ -989,30 +934,35 @@ impl McpServer {
                 .await,
             ),
             "wardrobe.update_trip" => tool_success(
-                with_args::<UpdateTripArgs, _, _>(params.arguments, |args| {
-                    let service = service.clone();
-                    async move {
-                        let existing = service
-                            .get_trip(&args.trip_id)
-                            .await?
-                            .ok_or_else(|| AppError::invalid_argument("trip does not exist"))?;
-                        let trip = service
-                            .update_trip(
-                                &args.trip_id,
-                                UpdateTripInput {
-                                    name: args.name.unwrap_or(existing.name),
-                                    destination: args.destination.or(existing.destination),
-                                    start_date: args.start_date.or(existing.start_date),
-                                    end_date: args.end_date.or(existing.end_date),
-                                    trip_type: args.trip_type.or(existing.trip_type),
-                                    luggage_type: args.luggage_type.or(existing.luggage_type),
-                                    notes: args.notes.or(existing.notes),
-                                },
-                            )
-                            .await?;
-                        Ok(json!({ "trip": trip }))
-                    }
-                })
+                with_patch_args::<TripIdArgs, PatchTripRequest, _, _>(
+                    params.arguments,
+                    |args, patch| {
+                        let service = service.clone();
+                        async move {
+                            let existing = service
+                                .get_trip(&args.trip_id)
+                                .await?
+                                .ok_or_else(|| AppError::invalid_argument("trip does not exist"))?;
+                            let trip = service
+                                .update_trip(
+                                    &args.trip_id,
+                                    UpdateTripInput {
+                                        name: patch.name.unwrap_or(existing.name),
+                                        destination: patch.destination.apply(existing.destination),
+                                        start_date: patch.start_date.apply(existing.start_date),
+                                        end_date: patch.end_date.apply(existing.end_date),
+                                        trip_type: patch.trip_type.apply(existing.trip_type),
+                                        luggage_type: patch
+                                            .luggage_type
+                                            .apply(existing.luggage_type),
+                                        notes: patch.notes.apply(existing.notes),
+                                    },
+                                )
+                                .await?;
+                            Ok(json!({ "trip": trip }))
+                        }
+                    },
+                )
                 .await,
             ),
             "wardrobe.get_trip" => tool_success(
@@ -1049,23 +999,26 @@ impl McpServer {
                 .await,
             ),
             "wardrobe.update_trip_item" => tool_success(
-                with_args::<UpdateTripItemArgs, _, _>(params.arguments, |args| {
-                    let service = service.clone();
-                    async move {
-                        let trip_item = service
-                            .update_trip_item(
-                                &args.trip_id,
-                                &args.trip_item_id,
-                                UpdateTripItemInput {
-                                    planned_day: args.planned_day,
-                                    status: args.status,
-                                    notes: args.notes,
-                                },
-                            )
-                            .await?;
-                        Ok(json!({ "trip_item": trip_item }))
-                    }
-                })
+                with_patch_args::<RemoveTripItemArgs, PatchTripItemRequest, _, _>(
+                    params.arguments,
+                    |args, patch| {
+                        let service = service.clone();
+                        async move {
+                            let trip_item = service
+                                .update_trip_item(
+                                    &args.trip_id,
+                                    &args.trip_item_id,
+                                    UpdateTripItemInput {
+                                        planned_day: patch.planned_day.apply(None),
+                                        status: patch.status.apply(None),
+                                        notes: patch.notes.apply(None),
+                                    },
+                                )
+                                .await?;
+                            Ok(json!({ "trip_item": trip_item }))
+                        }
+                    },
+                )
                 .await,
             ),
             "wardrobe.list_trip_items" => tool_success(
@@ -1116,6 +1069,9 @@ impl McpServer {
             }
         };
 
+        if let Some(error) = result.pointer_mut("/structuredContent/error") {
+            error["request_id"] = json!(mcp_request_id(Some(&request_id)));
+        }
         let response = success_response(request_id, result);
         let error_details = response
             .get("result")
@@ -1151,8 +1107,25 @@ fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Result<T, String>
 
 fn parse_arguments<T: DeserializeOwned>(arguments: Option<Value>) -> AppResult<T> {
     let value = arguments.unwrap_or_else(|| json!({}));
-    serde_json::from_value(value)
-        .map_err(|error| AppError::invalid_argument(format!("invalid tool arguments: {error}")))
+    serde_path_to_error::deserialize(value).map_err(|error| {
+        if let Some(serde_path_to_error::Segment::Map { key }) = error.path().iter().next() {
+            AppError::invalid_field(key.clone(), "Invalid tool arguments")
+        } else {
+            AppError::invalid_argument("Invalid tool arguments")
+        }
+    })
+}
+
+async fn with_patch_args<I, P, F, Fut>(arguments: Option<Value>, handler: F) -> AppResult<Value>
+where
+    I: DeserializeOwned,
+    P: DeserializeOwned,
+    F: FnOnce(I, P) -> Fut,
+    Fut: std::future::Future<Output = AppResult<Value>>,
+{
+    let ids = parse_arguments::<I>(arguments.clone())?;
+    let patch = parse_arguments::<P>(arguments)?;
+    handler(ids, patch).await
 }
 
 async fn with_args<T, F, Fut>(arguments: Option<Value>, handler: F) -> AppResult<Value>
@@ -1185,15 +1158,11 @@ fn tool_result(structured: Value) -> Value {
 }
 
 fn tool_error_from_app_error(error: AppError) -> Value {
-    let (code, message) = match error {
-        AppError::InvalidArgument(message) => ("INVALID_ARGUMENT", message),
-        AppError::NotInitialized { reason, .. } => ("SERVICE_NOT_READY", reason),
-        AppError::Config(message) => ("CONFIG_ERROR", message),
-        AppError::Io { context, source } => ("IO_ERROR", format!("{context}: {source}")),
-        AppError::Database { context, source } => {
-            ("DATABASE_ERROR", format!("{context}: {source}"))
-        }
-    };
+    let (code, message, details) = error.public_parts();
+    let mut body = json!({ "code": code, "message": message });
+    if let Some(details) = details {
+        body["details"] = details;
+    }
 
     json!({
         "content": [
@@ -1202,12 +1171,7 @@ fn tool_error_from_app_error(error: AppError) -> Value {
                 "text": message
             }
         ],
-        "structuredContent": {
-            "error": {
-                "code": code,
-                "message": message
-            }
-        },
+        "structuredContent": { "error": body },
         "isError": true
     })
 }
@@ -1247,6 +1211,33 @@ fn error_response(id: Option<Value>, code: i64, message: &str, data: Option<Valu
     response.insert("id".to_string(), id.unwrap_or(Value::Null));
     response.insert("error".to_string(), Value::Object(error));
     Value::Object(response)
+}
+
+fn api_input_schema(name: &str, path_ids: &[&str]) -> Value {
+    static SPEC: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let spec = SPEC.get_or_init(|| {
+        serde_json::from_str(include_str!("../../openapi/openapi.json"))
+            .expect("checked-in OpenAPI document is valid JSON")
+    });
+    let mut schema = spec["components"]["schemas"][name].clone();
+    let properties = schema["properties"]
+        .as_object_mut()
+        .expect("tool input has named properties");
+    for id in path_ids {
+        properties.insert((*id).into(), json!({ "type": "string" }));
+    }
+    if !path_ids.is_empty() {
+        let required = schema
+            .as_object_mut()
+            .unwrap()
+            .entry("required")
+            .or_insert_with(|| json!([]));
+        required
+            .as_array_mut()
+            .expect("schema required is an array")
+            .extend(path_ids.iter().map(|id| json!(id)));
+    }
+    schema
 }
 
 fn tool_definitions() -> Vec<Value> {
@@ -1294,42 +1285,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.create_item",
             "Create a wardrobe item in the local backend.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "name": { "type": "string" },
-                    "category": { "type": "string" },
-                    "subcategory": { "type": "string" },
-                    "brand": { "type": "string" },
-                    "size": { "type": "string" },
-                    "color_primary": { "type": "string" },
-                    "color_secondary": { "type": "string" },
-                    "material": { "type": "string" },
-                    "season": { "type": "string" },
-                    "usage_contexts": { "type": "array", "items": { "type": "string" } },
-                    "formality": { "type": "string" },
-                    "status": { "type": "string" },
-                    "lifecycle_state": { "type": "string" },
-                    "current_location_id": { "type": "string" },
-                    "remembered_last_used": { "type": "string" },
-                    "recorded_use_dates": { "type": "array", "items": { "type": "string" } },
-                    "production_date": { "type": "string" },
-                    "acquired_on": { "type": "string" },
-                    "purchase_price": { "type": "number" },
-                    "acquisition_source": { "type": "string" },
-                    "provenance_type": { "type": "string" },
-                    "care_instructions": { "type": "string" },
-                    "last_cleaned_on": { "type": "string" },
-                    "last_repaired_on": { "type": "string" },
-                    "needs_repair": { "type": "boolean" },
-                    "condition_level": { "type": "string" },
-                    "condition_issues": { "type": "array", "items": { "type": "string" } },
-                    "fit_notes": { "type": "string" },
-                    "alteration_notes": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["name"]
-            }),
+            api_input_schema("CreateItemRequest", &[]),
             false,
             false,
             false,
@@ -1337,42 +1293,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.update_item",
             "Update a wardrobe item in the local backend.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "item_id": { "type": "string" },
-                    "name": { "type": "string" },
-                    "category": { "type": "string" },
-                    "subcategory": { "type": "string" },
-                    "brand": { "type": "string" },
-                    "size": { "type": "string" },
-                    "color_primary": { "type": "string" },
-                    "color_secondary": { "type": "string" },
-                    "material": { "type": "string" },
-                    "season": { "type": "string" },
-                    "usage_contexts": { "type": "array", "items": { "type": "string" } },
-                    "formality": { "type": "string" },
-                    "status": { "type": "string" },
-                    "lifecycle_state": { "type": "string" },
-                    "remembered_last_used": { "type": "string" },
-                    "recorded_use_dates": { "type": "array", "items": { "type": "string" } },
-                    "production_date": { "type": "string" },
-                    "acquired_on": { "type": "string" },
-                    "purchase_price": { "type": "number" },
-                    "acquisition_source": { "type": "string" },
-                    "provenance_type": { "type": "string" },
-                    "care_instructions": { "type": "string" },
-                    "last_cleaned_on": { "type": "string" },
-                    "last_repaired_on": { "type": "string" },
-                    "needs_repair": { "type": "boolean" },
-                    "condition_level": { "type": "string" },
-                    "condition_issues": { "type": "array", "items": { "type": "string" } },
-                    "fit_notes": { "type": "string" },
-                    "alteration_notes": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["item_id"]
-            }),
+            api_input_schema("PatchItemRequest", &["item_id"]),
             false,
             false,
             false,
@@ -1424,18 +1345,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.register_physical_tag",
             "Register a physical tag in the local backend.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "tag_type": { "type": "string" },
-                    "external_identifier": { "type": "string" },
-                    "label": { "type": "string" },
-                    "bound_entity_type": { "type": "string" },
-                    "bound_entity_id": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["tag_type", "external_identifier", "bound_entity_type", "bound_entity_id"]
-            }),
+            api_input_schema("CreatePhysicalTagRequest", &[]),
             false,
             false,
             false,
@@ -1443,14 +1353,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.resolve_physical_tag",
             "Resolve a physical tag by tag type and external identifier.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "tag_type": { "type": "string" },
-                    "external_identifier": { "type": "string" }
-                },
-                "required": ["tag_type", "external_identifier"]
-            }),
+            api_input_schema("ResolvePhysicalTagRequest", &[]),
             true,
             false,
             true,
@@ -1458,19 +1361,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.update_physical_tag",
             "Update a physical tag in the local backend.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "tag_id": { "type": "string" },
-                    "tag_type": { "type": "string" },
-                    "external_identifier": { "type": "string" },
-                    "label": { "type": "string" },
-                    "bound_entity_type": { "type": "string" },
-                    "bound_entity_id": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["tag_id"]
-            }),
+            api_input_schema("PatchPhysicalTagRequest", &["tag_id"]),
             false,
             false,
             false,
@@ -1492,16 +1383,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.create_location",
             "Create a storage location in the local backend.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "name": { "type": "string" },
-                    "location_type": { "type": "string" },
-                    "parent_id": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["name", "location_type"]
-            }),
+            api_input_schema("CreateLocationRequest", &[]),
             false,
             false,
             false,
@@ -1523,16 +1405,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.move_item",
             "Move an item to another location and record movement history.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "item_id": { "type": "string" },
-                    "to_location_id": { "type": "string" },
-                    "reason": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["item_id"]
-            }),
+            api_input_schema("MoveItemRequest", &["item_id"]),
             false,
             false,
             false,
@@ -1577,19 +1450,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.create_trip",
             "Create a trip in the local backend.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "name": { "type": "string" },
-                    "destination": { "type": "string" },
-                    "start_date": { "type": "string" },
-                    "end_date": { "type": "string" },
-                    "trip_type": { "type": "string" },
-                    "luggage_type": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["name"]
-            }),
+            api_input_schema("CreateTripRequest", &[]),
             false,
             false,
             false,
@@ -1597,20 +1458,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.update_trip",
             "Update trip metadata in the local backend.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "trip_id": { "type": "string" },
-                    "name": { "type": "string" },
-                    "destination": { "type": "string" },
-                    "start_date": { "type": "string" },
-                    "end_date": { "type": "string" },
-                    "trip_type": { "type": "string" },
-                    "luggage_type": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["trip_id"]
-            }),
+            api_input_schema("PatchTripRequest", &["trip_id"]),
             false,
             false,
             false,
@@ -1632,17 +1480,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.add_trip_item",
             "Add an item to a trip packing list.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "trip_id": { "type": "string" },
-                    "item_id": { "type": "string" },
-                    "planned_day": { "type": "string" },
-                    "status": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["trip_id", "item_id"]
-            }),
+            api_input_schema("CreateTripItemRequest", &["trip_id"]),
             false,
             false,
             false,
@@ -1650,17 +1488,7 @@ fn tool_definitions() -> Vec<Value> {
         tool_definition(
             "wardrobe.update_trip_item",
             "Update one trip packing entry.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "trip_id": { "type": "string" },
-                    "trip_item_id": { "type": "string" },
-                    "planned_day": { "type": "string" },
-                    "status": { "type": "string" },
-                    "notes": { "type": "string" }
-                },
-                "required": ["trip_id", "trip_item_id"]
-            }),
+            api_input_schema("PatchTripItemRequest", &["trip_id", "trip_item_id"]),
             false,
             false,
             false,
@@ -1735,6 +1563,41 @@ mod tests {
     use crate::services::WardrobeService;
 
     use super::*;
+
+    #[test]
+    fn contract_tool_inventory_and_patch_fields() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/contracts/surfaces.json"))
+                .unwrap();
+        let tools = tool_definitions();
+        let mut actual: Vec<_> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        actual.sort();
+        assert_eq!(json!(actual), manifest["mcp_operator"]);
+        let update = tools
+            .iter()
+            .find(|tool| tool["name"] == "wardrobe.update_item")
+            .unwrap();
+        let schema = &update["inputSchema"];
+        assert_eq!(schema["properties"]["name"]["type"], "string");
+        assert_eq!(
+            schema["properties"]["notes"]["type"],
+            json!(["string", "null"])
+        );
+        assert_eq!(schema["required"], json!(["item_id"]));
+        let args =
+            parse_arguments::<PatchItemRequest>(Some(json!({"item_id":"fixture","notes":null})))
+                .unwrap();
+        assert!(matches!(args.notes, crate::domain::patch::Change::Clear));
+        assert!(args.category.is_missing());
+        let invalid = parse_arguments::<PatchItemRequest>(Some(json!({"name": null}))).unwrap_err();
+        let body = tool_error_from_app_error(invalid);
+        let error = &body["structuredContent"]["error"];
+        assert_eq!(error["code"], "INVALID_REQUEST");
+        assert_eq!(error["details"]["field"], "name");
+    }
 
     fn blank_new_item(name: &str) -> NewItem {
         NewItem {

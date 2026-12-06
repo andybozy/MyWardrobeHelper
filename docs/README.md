@@ -352,29 +352,7 @@ cargo run --release
 
 ### iOS validation
 
-If full Xcode is installed but not the active developer directory:
-
-```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
-  -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj \
-  -scheme MyWardrobeHelperiOS \
-  -destination 'id=<device-id>' \
-  build
-```
-
-If code signing is blocked in the current shell session:
-
-```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
-  -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj \
-  -scheme MyWardrobeHelperiOS \
-  -destination 'id=<device-id>' \
-  CODE_SIGNING_ALLOWED=NO \
-  CODE_SIGNING_REQUIRED=NO \
-  build
-```
-
-For more iOS-specific detail, see [IOS.md](IOS.md).
+Discover the installed destinations and compile the app unsigned using the [iOS verification commands](IOS.md#verification-note).
 
 ## Trusted Connections
 

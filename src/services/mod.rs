@@ -152,7 +152,7 @@ impl WardrobeService {
     pub async fn create_item(&self, input: NewItem) -> AppResult<Item> {
         let usage_contexts = normalize_usage_contexts(input.usage_contexts, input.season)?;
         let normalized = NewItem {
-            name: require_name("item name", input.name)?,
+            name: require_name("name", "item name", input.name)?,
             category: normalize_optional(input.category),
             subcategory: normalize_optional(input.subcategory),
             brand: normalize_optional(input.brand),
@@ -169,13 +169,13 @@ impl WardrobeService {
             remembered_last_used: normalize_optional(input.remembered_last_used),
             recorded_use_dates: normalize_recorded_use_dates(input.recorded_use_dates)?,
             production_date: normalize_production_date(input.production_date)?,
-            acquired_on: normalize_date_optional("acquired on", input.acquired_on)?,
+            acquired_on: normalize_date_optional("acquired_on", input.acquired_on)?,
             purchase_price: normalize_price_optional(input.purchase_price)?,
             acquisition_source: normalize_optional(input.acquisition_source),
             provenance_type: normalize_provenance_type(input.provenance_type)?,
             care_instructions: normalize_optional(input.care_instructions),
-            last_cleaned_on: normalize_date_optional("last cleaned on", input.last_cleaned_on)?,
-            last_repaired_on: normalize_date_optional("last repaired on", input.last_repaired_on)?,
+            last_cleaned_on: normalize_date_optional("last_cleaned_on", input.last_cleaned_on)?,
+            last_repaired_on: normalize_date_optional("last_repaired_on", input.last_repaired_on)?,
             needs_repair: input.needs_repair,
             condition_level: normalize_condition_level(input.condition_level)?,
             condition_issues: normalize_string_list(input.condition_issues),
@@ -232,7 +232,7 @@ impl WardrobeService {
 
         let usage_contexts = normalize_usage_contexts(input.usage_contexts, input.season)?;
         let normalized = UpdateItemInput {
-            name: require_name("item name", input.name)?,
+            name: require_name("name", "item name", input.name)?,
             category: normalize_optional(input.category),
             subcategory: normalize_optional(input.subcategory),
             brand: normalize_optional(input.brand),
@@ -249,13 +249,13 @@ impl WardrobeService {
             remembered_last_used: normalize_optional(input.remembered_last_used),
             recorded_use_dates: normalize_recorded_use_dates(input.recorded_use_dates)?,
             production_date: normalize_production_date(input.production_date)?,
-            acquired_on: normalize_date_optional("acquired on", input.acquired_on)?,
+            acquired_on: normalize_date_optional("acquired_on", input.acquired_on)?,
             purchase_price: normalize_price_optional(input.purchase_price)?,
             acquisition_source: normalize_optional(input.acquisition_source),
             provenance_type: normalize_provenance_type(input.provenance_type)?,
             care_instructions: normalize_optional(input.care_instructions),
-            last_cleaned_on: normalize_date_optional("last cleaned on", input.last_cleaned_on)?,
-            last_repaired_on: normalize_date_optional("last repaired on", input.last_repaired_on)?,
+            last_cleaned_on: normalize_date_optional("last_cleaned_on", input.last_cleaned_on)?,
+            last_repaired_on: normalize_date_optional("last_repaired_on", input.last_repaired_on)?,
             needs_repair: input.needs_repair,
             condition_level: normalize_condition_level(input.condition_level)?,
             condition_issues: normalize_string_list(input.condition_issues),
@@ -505,8 +505,8 @@ impl WardrobeService {
         raw_content: &str,
     ) -> AppResult<ItemPhotoAnalysisSuggestion> {
         let json_payload = extract_pasted_json(raw_content)?;
-        let envelope: ImportedItemSuggestionEnvelope = serde_json::from_str(&json_payload)
-            .map_err(|error| invalid_item_suggestion_json_error(error))?;
+        let envelope: ImportedItemSuggestionEnvelope =
+            serde_json::from_str(&json_payload).map_err(invalid_item_suggestion_json_error)?;
 
         if envelope.format != EXTERNAL_ITEM_SUGGESTION_FORMAT {
             return Err(AppError::invalid_argument(format!(
@@ -559,8 +559,8 @@ impl WardrobeService {
 
     pub async fn create_location(&self, input: NewLocation) -> AppResult<Location> {
         let normalized = NewLocation {
-            name: require_name("location name", input.name)?,
-            location_type: require_name("location type", input.location_type)?,
+            name: require_name("name", "location name", input.name)?,
+            location_type: require_name("location_type", "location type", input.location_type)?,
             parent_id: normalize_optional(input.parent_id),
             notes: normalize_optional(input.notes),
         };
@@ -592,7 +592,11 @@ impl WardrobeService {
 
     pub async fn register_physical_tag(&self, input: NewPhysicalTag) -> AppResult<PhysicalTag> {
         let tag_type = normalize_tag_type(&input.tag_type)?;
-        let external_identifier = require_name("external identifier", input.external_identifier)?;
+        let external_identifier = require_name(
+            "external_identifier",
+            "external identifier",
+            input.external_identifier,
+        )?;
         let bound_entity_type = normalize_bound_entity_type(&input.bound_entity_type)?;
         let bound_entity_id =
             require_identifier("bound entity id", &input.bound_entity_id)?.to_string();
@@ -664,7 +668,11 @@ impl WardrobeService {
         }
 
         let tag_type = normalize_tag_type(&input.tag_type)?;
-        let external_identifier = require_name("external identifier", input.external_identifier)?;
+        let external_identifier = require_name(
+            "external_identifier",
+            "external identifier",
+            input.external_identifier,
+        )?;
         let bound_entity_type = normalize_bound_entity_type(&input.bound_entity_type)?;
         let bound_entity_id =
             require_identifier("bound entity id", &input.bound_entity_id)?.to_string();
@@ -753,7 +761,11 @@ impl WardrobeService {
     ) -> AppResult<Option<ResolvedPhysicalTag>> {
         let normalized = ResolvePhysicalTagInput {
             tag_type: normalize_tag_type(&input.tag_type)?,
-            external_identifier: require_name("external identifier", input.external_identifier)?,
+            external_identifier: require_name(
+                "external_identifier",
+                "external identifier",
+                input.external_identifier,
+            )?,
         };
 
         let resolved = self.repository.resolve_physical_tag(&normalized).await?;
@@ -807,8 +819,9 @@ impl WardrobeService {
         &self,
         input: CompletePairingInput,
     ) -> AppResult<TrustedDeviceBundle> {
-        let pairing_code = require_name("pairing code", input.pairing_code)?.to_uppercase();
-        let display_name = require_name("device display name", input.display_name)?;
+        let pairing_code =
+            require_name("pairing_code", "pairing code", input.pairing_code)?.to_uppercase();
+        let display_name = require_name("display_name", "device display name", input.display_name)?;
 
         let approval = self
             .repository
@@ -873,7 +886,8 @@ impl WardrobeService {
         } else {
             input.certificate_pem
         };
-        let transport_kind = require_name("transport kind", input.transport_kind)?;
+        let transport_kind =
+            require_name("transport_kind", "transport kind", input.transport_kind)?;
         let transport_address = normalize_optional(input.transport_address);
 
         let device = self
@@ -941,7 +955,7 @@ impl WardrobeService {
         input: RefreshDeviceSessionInput,
     ) -> AppResult<DeviceSession> {
         let session_id = require_identifier("session id", session_id)?;
-        let session_token = require_name("session token", input.session_token)?;
+        let session_token = require_name("session_token", "session token", input.session_token)?;
 
         self.repository.expire_stale_sessions().await?;
         let existing = self
@@ -970,7 +984,7 @@ impl WardrobeService {
 
     pub async fn close_device_session(&self, session_id: &str, reason: &str) -> AppResult<()> {
         let session_id = require_identifier("session id", session_id)?;
-        let reason = require_name("session close reason", reason.to_string())?;
+        let reason = require_name("reason", "session close reason", reason.to_string())?;
         self.repository
             .close_device_session(session_id, &reason)
             .await?;
@@ -986,7 +1000,7 @@ impl WardrobeService {
 
     pub async fn create_trip(&self, input: NewTrip) -> AppResult<Trip> {
         let normalized = NewTrip {
-            name: require_name("trip name", input.name)?,
+            name: require_name("name", "trip name", input.name)?,
             destination: normalize_optional(input.destination),
             start_date: normalize_optional(input.start_date),
             end_date: normalize_optional(input.end_date),
@@ -1028,7 +1042,7 @@ impl WardrobeService {
         }
 
         let normalized = UpdateTripInput {
-            name: require_name("trip name", input.name)?,
+            name: require_name("name", "trip name", input.name)?,
             destination: normalize_optional(input.destination),
             start_date: normalize_optional(input.start_date),
             end_date: normalize_optional(input.end_date),
@@ -1161,12 +1175,13 @@ fn audit(event: &str, fields: serde_json::Value) {
     log_audit(event, fields);
 }
 
-fn require_name(field: &str, value: String) -> AppResult<String> {
+fn require_name(field: &'static str, label: &str, value: String) -> AppResult<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        Err(AppError::invalid_argument(format!(
-            "{field} cannot be empty"
-        )))
+        Err(AppError::invalid_field(
+            field,
+            format!("{label} cannot be empty"),
+        ))
     } else {
         Ok(trimmed.to_string())
     }
@@ -1229,12 +1244,9 @@ fn extract_first_code_block(raw_content: &str) -> Option<String> {
 
 fn normalize_pasted_json_text(raw_content: &str) -> String {
     raw_content
-        .replace('\u{201C}', "\"")
-        .replace('\u{201D}', "\"")
+        .replace(['\u{201C}', '\u{201D}'], "\"")
         .replace('\u{00A0}', " ")
-        .replace('\u{200B}', "")
-        .replace('\u{200C}', "")
-        .replace('\u{200D}', "")
+        .replace(['\u{200B}', '\u{200C}', '\u{200D}'], "")
         .trim()
         .to_string()
 }
@@ -1271,7 +1283,8 @@ fn normalize_usage_contexts(
     }
 
     if normalized.len() > 24 {
-        return Err(AppError::invalid_argument(
+        return Err(AppError::invalid_field(
+            "usage_contexts",
             "usage contexts are limited to 24 values per item",
         ));
     }
@@ -1291,7 +1304,7 @@ fn derive_primary_season(usage_contexts: &[String]) -> Option<String> {
 fn normalize_recorded_use_dates(values: Vec<String>) -> AppResult<Vec<String>> {
     let mut normalized = Vec::new();
     for value in normalize_string_list(values) {
-        let date = validate_iso_date("recorded use date", &value)?.to_string();
+        let date = validate_iso_date("recorded_use_dates", &value)?.to_string();
         if !normalized.iter().any(|existing| existing == &date) {
             normalized.push(date);
         }
@@ -1308,13 +1321,17 @@ fn normalize_production_date(value: Option<String>) -> AppResult<Option<String>>
     if is_iso_year(&value) || is_iso_date(&value) {
         Ok(Some(value))
     } else {
-        Err(AppError::invalid_argument(
+        Err(AppError::invalid_field(
+            "production_date",
             "production date must use YYYY or YYYY-MM-DD",
         ))
     }
 }
 
-fn normalize_date_optional(field: &str, value: Option<String>) -> AppResult<Option<String>> {
+fn normalize_date_optional(
+    field: &'static str,
+    value: Option<String>,
+) -> AppResult<Option<String>> {
     let Some(value) = normalize_optional(value) else {
         return Ok(None);
     };
@@ -1324,10 +1341,12 @@ fn normalize_date_optional(field: &str, value: Option<String>) -> AppResult<Opti
 
 fn normalize_price_optional(value: Option<f64>) -> AppResult<Option<f64>> {
     match value {
-        Some(value) if !value.is_finite() => Err(AppError::invalid_argument(
+        Some(value) if !value.is_finite() => Err(AppError::invalid_field(
+            "purchase_price",
             "purchase price must be a finite number",
         )),
-        Some(value) if value < 0.0 => Err(AppError::invalid_argument(
+        Some(value) if value < 0.0 => Err(AppError::invalid_field(
+            "purchase_price",
             "purchase price cannot be negative",
         )),
         Some(value) => Ok(Some(value)),
@@ -1337,7 +1356,7 @@ fn normalize_price_optional(value: Option<f64>) -> AppResult<Option<f64>> {
 
 fn normalize_lifecycle_state(value: Option<String>) -> AppResult<Option<String>> {
     normalize_choice(
-        "lifecycle state",
+        "lifecycle_state",
         value,
         &[
             "active", "archive", "for-sale", "donate", "repair", "lent-out",
@@ -1347,7 +1366,7 @@ fn normalize_lifecycle_state(value: Option<String>) -> AppResult<Option<String>>
 
 fn normalize_provenance_type(value: Option<String>) -> AppResult<Option<String>> {
     normalize_choice(
-        "provenance type",
+        "provenance_type",
         value,
         &["bought-new", "second-hand", "gifted", "handmade", "other"],
     )
@@ -1355,14 +1374,14 @@ fn normalize_provenance_type(value: Option<String>) -> AppResult<Option<String>>
 
 fn normalize_condition_level(value: Option<String>) -> AppResult<Option<String>> {
     normalize_choice(
-        "condition level",
+        "condition_level",
         value,
         &["excellent", "good", "fair", "poor"],
     )
 }
 
 fn normalize_choice(
-    field: &str,
+    field: &'static str,
     value: Option<String>,
     allowed: &[&str],
 ) -> AppResult<Option<String>> {
@@ -1374,10 +1393,14 @@ fn normalize_choice(
     if allowed.iter().any(|allowed| *allowed == lowered) {
         Ok(Some(lowered))
     } else {
-        Err(AppError::invalid_argument(format!(
-            "{field} must be one of: {}",
-            allowed.join(", ")
-        )))
+        Err(AppError::invalid_field(
+            field,
+            format!(
+                "{} must be one of: {}",
+                field.replace('_', " "),
+                allowed.join(", ")
+            ),
+        ))
     }
 }
 
@@ -1394,13 +1417,14 @@ fn normalize_string_list(values: Vec<String>) -> Vec<String> {
     normalized
 }
 
-fn validate_iso_date<'a>(field: &str, value: &'a str) -> AppResult<&'a str> {
+fn validate_iso_date<'a>(field: &'static str, value: &'a str) -> AppResult<&'a str> {
     if is_iso_date(value) {
         Ok(value)
     } else {
-        Err(AppError::invalid_argument(format!(
-            "{field} must use YYYY-MM-DD"
-        )))
+        Err(AppError::invalid_field(
+            field,
+            format!("{} must use YYYY-MM-DD", field.replace('_', " ")),
+        ))
     }
 }
 
@@ -1742,7 +1766,10 @@ mod tests {
             .await
             .expect_err("empty item name should fail");
 
-        assert!(matches!(error, AppError::InvalidArgument(_)));
+        assert!(matches!(
+            error,
+            AppError::InvalidField { ref field, .. } if field == "name"
+        ));
     }
 
     #[tokio::test]

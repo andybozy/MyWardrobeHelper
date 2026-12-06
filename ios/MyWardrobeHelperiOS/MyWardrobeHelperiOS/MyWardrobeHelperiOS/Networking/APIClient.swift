@@ -6,10 +6,25 @@ enum APIClientError: LocalizedError {
     case deviceLoopbackAddress
     case invalidResponse
     case badStatusCode(Int)
-    case serverMessage(String)
+    case server(status: Int, body: ServerErrorBody)
     case decoding(Error)
     case encoding(Error)
     case transport(Error)
+
+    static func rejection(_ data: Data, response: HTTPURLResponse) -> APIClientError {
+        guard var body = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data).error else {
+            return .badStatusCode(response.statusCode)
+        }
+        if body.requestID == nil {
+            body.requestID = response.value(forHTTPHeaderField: "X-Request-ID")
+        }
+        return .server(status: response.statusCode, body: body)
+    }
+
+    var serverBody: ServerErrorBody? {
+        if case let .server(_, body) = self { return body }
+        return nil
+    }
 
     var errorDescription: String? {
         switch self {
@@ -23,8 +38,8 @@ enum APIClientError: LocalizedError {
             return "The backend returned an unexpected response."
         case let .badStatusCode(code):
             return "The backend returned HTTP \(code)."
-        case let .serverMessage(message):
-            return message
+        case let .server(_, body):
+            return body.message
         case let .decoding(error):
             return "The backend response could not be decoded: \(error.localizedDescription)"
         case let .encoding(error):
@@ -157,7 +172,7 @@ struct APIClient {
         let bodyData: Data
         do {
             bodyData = try JSONEncoder().encode(
-                OpenDeviceSessionRequest(
+                LegacyOpenDeviceSessionRequest(
                     deviceID: deviceID,
                     certificatePEM: certificatePEM,
                     transportKind: transportKind,
@@ -185,7 +200,7 @@ struct APIClient {
         let bodyData: Data
         do {
             bodyData = try JSONEncoder().encode(
-                RefreshDeviceSessionRequest(sessionToken: sessionToken)
+                LegacyRefreshDeviceSessionRequest(sessionToken: sessionToken)
             )
         } catch {
             throw APIClientError.encoding(error)
@@ -259,7 +274,7 @@ struct APIClient {
 
     func updateItem(
         id: String,
-        requestBody: CreateItemRequest,
+        requestBody: ItemPatchRequest,
         baseURL: URL
     ) async throws -> WardrobeItem {
         let bodyData: Data
@@ -300,10 +315,7 @@ struct APIClient {
             }
 
             guard 200 ..< 300 ~= httpResponse.statusCode else {
-                if let serverError = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data) {
-                    throw APIClientError.serverMessage(serverError.error.message)
-                }
-                throw APIClientError.badStatusCode(httpResponse.statusCode)
+                throw APIClientError.rejection(data, response: httpResponse)
             }
 
             do {
@@ -416,12 +428,7 @@ struct APIClient {
             }
 
             guard 200 ..< 300 ~= httpResponse.statusCode else {
-                if
-                    let serverError = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data)
-                {
-                    throw APIClientError.serverMessage(serverError.error.message)
-                }
-                throw APIClientError.badStatusCode(httpResponse.statusCode)
+                throw APIClientError.rejection(data, response: httpResponse)
             }
 
             do {
@@ -463,12 +470,7 @@ struct APIClient {
             }
 
             guard 200 ..< 300 ~= httpResponse.statusCode else {
-                if
-                    let serverError = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data)
-                {
-                    throw APIClientError.serverMessage(serverError.error.message)
-                }
-                throw APIClientError.badStatusCode(httpResponse.statusCode)
+                throw APIClientError.rejection(data, response: httpResponse)
             }
         } catch let error as APIClientError {
             throw error

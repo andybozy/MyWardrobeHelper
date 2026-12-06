@@ -121,6 +121,8 @@ The current Swift files are organized under:
 
 ## Build and run
 
+The project targets iPhone and iPad from version 26.5 and uses the same SwiftUI application target for native macOS. The [Apple support matrix](MACOS.md) records the required features, platform boundaries and validation destinations.
+
 1. Open `ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj` in Xcode.
 2. Choose an iPhone simulator or a physical iPhone/iPad.
 3. Build and run the app.
@@ -134,6 +136,8 @@ cargo run --release
 If you only need same-Mac simulator testing, `cargo run -- serve` is still enough.
 
 ## Base URL configuration
+
+The [v1 connection contract](V1_CONTRACT.md#trust-and-sessions) defines server verification, origin-scoped storage, signed session opens and the re-pair flow for the security upgrade. IOS-002 owns the client implementation.
 
 Recommended examples:
 
@@ -171,8 +175,7 @@ Displayed information:
 - health status
 - item/location/trip counts
 - backend version
-- bind URL, local URL, and optional LAN URL
-- backend data directory path
+- backend application name
 
 The same screen also exposes:
 
@@ -220,32 +223,27 @@ Import behavior notes:
 
 ## Verification note
 
-If full Xcode is installed but not the active developer directory, you can still build with an explicit `DEVELOPER_DIR`, for example:
+Run from the repository root. Discover the installed Xcode, SDKs and destinations before selecting a simulator for tests. An unsigned compile uses a generic destination and a fresh build directory.
 
 ```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
-  -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj \
-  -scheme MyWardrobeHelperiOS \
-  -destination 'id=<device-id>' \
-  build
+xcodebuild -version
+xcrun swiftc --version
+xcrun simctl list devices available
+(
+  set -eu
+  project=ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj
+  xcodebuild -project "$project" -scheme MyWardrobeHelperiOS -showdestinations
+  derived_data="$(mktemp -d /tmp/mywardrobehelper-ios.XXXXXX)"
+  trap 'rm -r -- "$derived_data"' EXIT
+  xcodebuild -project "$project" -scheme MyWardrobeHelperiOS -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived_data" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+)
 ```
 
-If signing is not available in the current shell session, compile-only validation against the iPhoneOS SDK still works with:
+The [repository build instructions](../AGENTS.md#required-baseline-commands) also cover workspace discovery, project and XML validation, and compile-only Swift checking when the simulator SDK is installed. If full Xcode is installed outside the active developer directory, set `DEVELOPER_DIR` to its `Contents/Developer` directory for these commands.
 
-```bash
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
-  -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj \
-  -scheme MyWardrobeHelperiOS \
-  -destination 'id=<device-id>' \
-  CODE_SIGNING_ALLOWED=NO \
-  CODE_SIGNING_REQUIRED=NO \
-  build
-```
-
-When full Xcode is genuinely unavailable, fall back to:
-
-- `plutil -lint ios/.../project.pbxproj`
-- `swiftc -typecheck ios/.../*.swift`
+The shared scheme also runs Foundation model and networking tests with a mocked URL session and the JSON fixtures under `tests/fixtures/contracts/`. Run the [two unsigned contract test commands](../TASKS.md#v-contract) on an installed iOS simulator and on native macOS.
 
 ## Next steps
 

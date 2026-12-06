@@ -21,6 +21,8 @@ The JSON API foundation is available under `/api/v1`. It currently covers:
 
 ## Versioning
 
+- The [shared v1 contract](V1_CONTRACT.md) defines route roles, nullable PATCH fields, error codes, media limits and the device enrollment upgrade. OpenAPI operations with `x-runtime-task` reserve a method for its named implementation task. Check the [task ledger](../TASKS.md) for runtime enforcement status.
+- Run `cargo test --locked --all-features contract_` for the HTTP route, Rust serialization, OpenAPI and MCP declaration checks. Apple tests use the same examples in `tests/fixtures/contracts/`.
 - Base path: `/api/v1`
 - Content type: `application/json`
 - Multipart uploads: `multipart/form-data`
@@ -109,10 +111,7 @@ Trusted device pairing and session primitives:
 
 ```json
 {
-  "status": "ok",
-  "item_count": 3,
-  "location_count": 2,
-  "trip_count": 1
+  "status": "ok"
 }
 ```
 
@@ -129,11 +128,9 @@ Trusted device pairing and session primitives:
 {
   "application": "MyWardrobeHelper",
   "version": "0.1.0",
-  "bind_url": "http://127.0.0.1:8787",
-  "local_url": "http://127.0.0.1:8787",
-  "lan_url": null,
-  "data_dir": "/path/to/.data",
-  "database_file": "/path/to/.data/wardrobe.sqlite3"
+  "item_count": 3,
+  "location_count": 2,
+  "trip_count": 1
 }
 ```
 
@@ -797,4 +794,4 @@ Current limitations:
 
 ## OpenAPI
 
-The hand-authored OpenAPI document for the current API surface lives at [openapi/openapi.json](/Users/andreabozzato/PycharmProjects/MyWardrobeHelper/openapi/openapi.json).
+The hand-authored OpenAPI document for the current API surface lives at [openapi/openapi.json](../openapi/openapi.json).

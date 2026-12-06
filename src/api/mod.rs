@@ -1,4 +1,4 @@
-use axum::extract::{Multipart, Path, Query, State};
+use axum::extract::{FromRequest, Multipart, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::AppContext;
+use crate::domain::patch::{
+    PatchItemRequest, PatchPhysicalTagRequest, PatchTripItemRequest, PatchTripRequest,
+};
 use crate::domain::{
     AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, DeviceSessionLease, Item,
     ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location, MoveItemInput, Movement, NewItem,
@@ -27,20 +30,15 @@ struct ApiState {
 #[derive(Debug, Serialize)]
 struct HealthResponse {
     status: &'static str,
-    item_count: i64,
-    location_count: i64,
-    trip_count: i64,
 }
 
 #[derive(Debug, Serialize)]
 struct ServerInfoResponse {
     application: &'static str,
     version: &'static str,
-    bind_url: String,
-    local_url: String,
-    lan_url: Option<String>,
-    data_dir: String,
-    database_file: String,
+    item_count: i64,
+    location_count: i64,
+    trip_count: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -108,12 +106,18 @@ struct ResolvedPhysicalTagResponse {
 #[derive(Debug, Serialize)]
 struct PairingApprovalResponse {
     id: String,
-    pairing_code: String,
     requested_device_name: Option<String>,
     status: String,
     expires_at: String,
     consumed_at: Option<String>,
     created_at: String,
+}
+
+#[derive(Debug, Serialize)]
+struct IssuedPairingApprovalResponse {
+    #[serde(flatten)]
+    approval: PairingApprovalResponse,
+    pairing_code: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -347,54 +351,9 @@ struct CreateTripRequest {
 }
 
 #[derive(Debug, Deserialize)]
-struct PatchItemRequest {
-    name: Option<String>,
-    category: Option<String>,
-    subcategory: Option<String>,
-    brand: Option<String>,
-    size: Option<String>,
-    color_primary: Option<String>,
-    color_secondary: Option<String>,
-    material: Option<String>,
-    season: Option<String>,
-    usage_contexts: Option<Vec<String>>,
-    formality: Option<String>,
-    status: Option<String>,
-    lifecycle_state: Option<String>,
-    current_location_id: Option<String>,
-    remembered_last_used: Option<String>,
-    recorded_use_dates: Option<Vec<String>>,
-    production_date: Option<String>,
-    acquired_on: Option<String>,
-    purchase_price: Option<f64>,
-    acquisition_source: Option<String>,
-    provenance_type: Option<String>,
-    care_instructions: Option<String>,
-    last_cleaned_on: Option<String>,
-    last_repaired_on: Option<String>,
-    needs_repair: Option<bool>,
-    condition_level: Option<String>,
-    condition_issues: Option<Vec<String>>,
-    fit_notes: Option<String>,
-    alteration_notes: Option<String>,
-    notes: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 struct MoveItemRequest {
     to_location_id: Option<String>,
     reason: Option<String>,
-    notes: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PatchTripRequest {
-    name: Option<String>,
-    destination: Option<String>,
-    start_date: Option<String>,
-    end_date: Option<String>,
-    trip_type: Option<String>,
-    luggage_type: Option<String>,
     notes: Option<String>,
 }
 
@@ -413,23 +372,6 @@ struct CreatePhysicalTagRequest {
     label: Option<String>,
     bound_entity_type: String,
     bound_entity_id: String,
-    notes: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PatchPhysicalTagRequest {
-    tag_type: Option<String>,
-    external_identifier: Option<String>,
-    label: Option<String>,
-    bound_entity_type: Option<String>,
-    bound_entity_id: Option<String>,
-    notes: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PatchTripItemRequest {
-    planned_day: Option<String>,
-    status: Option<String>,
     notes: Option<String>,
 }
 
@@ -456,7 +398,7 @@ struct CompletePairingRequest {
 }
 
 #[derive(Debug, Deserialize)]
-struct OpenDeviceSessionRequest {
+struct LegacyOpenDeviceSessionRequest {
     device_id: String,
     certificate_pem: String,
     transport_kind: String,
@@ -464,7 +406,7 @@ struct OpenDeviceSessionRequest {
 }
 
 #[derive(Debug, Deserialize)]
-struct RefreshDeviceSessionRequest {
+struct LegacyRefreshDeviceSessionRequest {
     session_token: String,
 }
 
@@ -482,6 +424,7 @@ struct ErrorEnvelope {
 struct ErrorBody {
     code: &'static str,
     message: String,
+    request_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     details: Option<Value>,
 }
@@ -491,6 +434,48 @@ struct ApiError {
     code: &'static str,
     message: String,
     details: Option<Value>,
+}
+
+struct ApiJson<T>(T);
+
+impl<S, T> FromRequest<S> for ApiJson<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        use std::error::Error;
+        Json::<T>::from_request(request, state)
+            .await
+            .map(|Json(value)| Self(value))
+            .map_err(|error| {
+                let mut cause = error.source();
+                let mut details = None;
+                while let Some(source) = cause {
+                    if let Some(path) =
+                        source.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>()
+                        && let Some(serde_path_to_error::Segment::Map { key }) =
+                            path.path().iter().next()
+                    {
+                        details = Some(json!({ "field": key }));
+                        break;
+                    }
+                    cause = source.source();
+                }
+                if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                    ApiError {
+                        status: error.status(),
+                        code: "REQUEST_TOO_LARGE",
+                        message: "Request body is too large".into(),
+                        details: None,
+                    }
+                } else {
+                    ApiError::bad_request("INVALID_REQUEST", "Invalid JSON request".into(), details)
+                }
+            })
+    }
 }
 
 pub fn router(context: AppContext) -> Router {
@@ -569,33 +554,25 @@ pub fn router(context: AppContext) -> Router {
         .with_state(ApiState { context })
 }
 
-async fn health_handler(State(state): State<ApiState>) -> Result<Json<HealthResponse>, ApiError> {
+async fn health_handler() -> Json<HealthResponse> {
+    Json(HealthResponse { status: "ok" })
+}
+
+async fn server_info_handler(
+    State(state): State<ApiState>,
+) -> Result<Json<ServerInfoResponse>, ApiError> {
     let health = state
         .context
         .service
         .health()
         .await
         .map_err(ApiError::from)?;
-
-    Ok(Json(HealthResponse {
-        status: "ok",
-        item_count: health.item_count,
-        location_count: health.location_count,
-        trip_count: health.trip_count,
-    }))
-}
-
-async fn server_info_handler(
-    State(state): State<ApiState>,
-) -> Result<Json<ServerInfoResponse>, ApiError> {
     Ok(Json(ServerInfoResponse {
         application: "MyWardrobeHelper",
         version: env!("CARGO_PKG_VERSION"),
-        bind_url: state.context.config.bind_url(),
-        local_url: state.context.config.local_url(),
-        lan_url: state.context.config.lan_url(),
-        data_dir: state.context.layout.root.display().to_string(),
-        database_file: state.context.layout.database_file.display().to_string(),
+        item_count: health.item_count,
+        location_count: health.location_count,
+        trip_count: health.trip_count,
     }))
 }
 
@@ -624,7 +601,7 @@ async fn list_items_handler(
 
 async fn create_item_handler(
     State(state): State<ApiState>,
-    Json(request): Json<CreateItemRequest>,
+    ApiJson(request): ApiJson<CreateItemRequest>,
 ) -> Result<(StatusCode, Json<ItemResponse>), ApiError> {
     let item = state
         .context
@@ -691,9 +668,9 @@ async fn get_item_handler(
 async fn update_item_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Json(request): Json<PatchItemRequest>,
+    ApiJson(request): ApiJson<PatchItemRequest>,
 ) -> Result<Json<ItemResponse>, ApiError> {
-    if request.current_location_id.is_some() {
+    if !request.current_location_id.is_missing() {
         return Err(ApiError::bad_request(
             "USE_MOVE_ENDPOINT",
             "Use POST /api/v1/items/:id/move to change an item's location.".to_string(),
@@ -722,41 +699,45 @@ async fn update_item_handler(
             &id,
             UpdateItemInput {
                 name: request.name.unwrap_or(existing.name),
-                category: request.category.or(existing.category),
-                subcategory: request.subcategory.or(existing.subcategory),
-                brand: request.brand.or(existing.brand),
-                size: request.size.or(existing.size),
-                color_primary: request.color_primary.or(existing.color_primary),
-                color_secondary: request.color_secondary.or(existing.color_secondary),
-                material: request.material.or(existing.material),
-                season: request.season.or(existing.season),
+                category: request.category.apply(existing.category),
+                subcategory: request.subcategory.apply(existing.subcategory),
+                brand: request.brand.apply(existing.brand),
+                size: request.size.apply(existing.size),
+                color_primary: request.color_primary.apply(existing.color_primary),
+                color_secondary: request.color_secondary.apply(existing.color_secondary),
+                material: request.material.apply(existing.material),
+                season: request.season.apply(existing.season),
                 usage_contexts: request.usage_contexts.unwrap_or(existing.usage_contexts),
-                formality: request.formality.or(existing.formality),
-                status: request.status.or(existing.status),
-                lifecycle_state: request.lifecycle_state.or(existing.lifecycle_state),
-                current_location_id: request.current_location_id.or(existing.current_location_id),
+                formality: request.formality.apply(existing.formality),
+                status: request.status.apply(existing.status),
+                lifecycle_state: request.lifecycle_state.apply(existing.lifecycle_state),
+                current_location_id: request
+                    .current_location_id
+                    .apply(existing.current_location_id),
                 remembered_last_used: request
                     .remembered_last_used
-                    .or(existing.remembered_last_used),
+                    .apply(existing.remembered_last_used),
                 recorded_use_dates: request
                     .recorded_use_dates
                     .unwrap_or(existing.recorded_use_dates),
-                production_date: request.production_date.or(existing.production_date),
-                acquired_on: request.acquired_on.or(existing.acquired_on),
-                purchase_price: request.purchase_price.or(existing.purchase_price),
-                acquisition_source: request.acquisition_source.or(existing.acquisition_source),
-                provenance_type: request.provenance_type.or(existing.provenance_type),
-                care_instructions: request.care_instructions.or(existing.care_instructions),
-                last_cleaned_on: request.last_cleaned_on.or(existing.last_cleaned_on),
-                last_repaired_on: request.last_repaired_on.or(existing.last_repaired_on),
+                production_date: request.production_date.apply(existing.production_date),
+                acquired_on: request.acquired_on.apply(existing.acquired_on),
+                purchase_price: request.purchase_price.apply(existing.purchase_price),
+                acquisition_source: request
+                    .acquisition_source
+                    .apply(existing.acquisition_source),
+                provenance_type: request.provenance_type.apply(existing.provenance_type),
+                care_instructions: request.care_instructions.apply(existing.care_instructions),
+                last_cleaned_on: request.last_cleaned_on.apply(existing.last_cleaned_on),
+                last_repaired_on: request.last_repaired_on.apply(existing.last_repaired_on),
                 needs_repair: request.needs_repair.unwrap_or(existing.needs_repair),
-                condition_level: request.condition_level.or(existing.condition_level),
+                condition_level: request.condition_level.apply(existing.condition_level),
                 condition_issues: request
                     .condition_issues
                     .unwrap_or(existing.condition_issues),
-                fit_notes: request.fit_notes.or(existing.fit_notes),
-                alteration_notes: request.alteration_notes.or(existing.alteration_notes),
-                notes: request.notes.or(existing.notes),
+                fit_notes: request.fit_notes.apply(existing.fit_notes),
+                alteration_notes: request.alteration_notes.apply(existing.alteration_notes),
+                notes: request.notes.apply(existing.notes),
             },
         )
         .await
@@ -782,7 +763,7 @@ async fn delete_item_handler(
 async fn move_item_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Json(request): Json<MoveItemRequest>,
+    ApiJson(request): ApiJson<MoveItemRequest>,
 ) -> Result<Json<MovementResponse>, ApiError> {
     let result = state
         .context
@@ -949,7 +930,7 @@ async fn item_suggestion_bootstrap_handler(
 
 async fn import_item_suggestion_handler(
     State(state): State<ApiState>,
-    Json(request): Json<ImportItemSuggestionRequest>,
+    ApiJson(request): ApiJson<ImportItemSuggestionRequest>,
 ) -> Result<Json<ItemPhotoAnalysisResponse>, ApiError> {
     let suggestion = state
         .context
@@ -977,7 +958,7 @@ async fn list_locations_handler(
 
 async fn create_location_handler(
     State(state): State<ApiState>,
-    Json(request): Json<CreateLocationRequest>,
+    ApiJson(request): ApiJson<CreateLocationRequest>,
 ) -> Result<(StatusCode, Json<LocationResponse>), ApiError> {
     let location = state
         .context
@@ -1032,7 +1013,7 @@ async fn list_trips_handler(
 
 async fn create_trip_handler(
     State(state): State<ApiState>,
-    Json(request): Json<CreateTripRequest>,
+    ApiJson(request): ApiJson<CreateTripRequest>,
 ) -> Result<(StatusCode, Json<TripResponse>), ApiError> {
     let trip = state
         .context
@@ -1076,7 +1057,7 @@ async fn get_trip_handler(
 async fn update_trip_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Json(request): Json<PatchTripRequest>,
+    ApiJson(request): ApiJson<PatchTripRequest>,
 ) -> Result<Json<TripResponse>, ApiError> {
     let existing = state
         .context
@@ -1099,12 +1080,12 @@ async fn update_trip_handler(
             &id,
             UpdateTripInput {
                 name: request.name.unwrap_or(existing.name),
-                destination: request.destination.or(existing.destination),
-                start_date: request.start_date.or(existing.start_date),
-                end_date: request.end_date.or(existing.end_date),
-                trip_type: request.trip_type.or(existing.trip_type),
-                luggage_type: request.luggage_type.or(existing.luggage_type),
-                notes: request.notes.or(existing.notes),
+                destination: request.destination.apply(existing.destination),
+                start_date: request.start_date.apply(existing.start_date),
+                end_date: request.end_date.apply(existing.end_date),
+                trip_type: request.trip_type.apply(existing.trip_type),
+                luggage_type: request.luggage_type.apply(existing.luggage_type),
+                notes: request.notes.apply(existing.notes),
             },
         )
         .await
@@ -1132,7 +1113,7 @@ async fn list_trip_items_handler(
 async fn add_trip_item_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Json(request): Json<CreateTripItemRequest>,
+    ApiJson(request): ApiJson<CreateTripItemRequest>,
 ) -> Result<(StatusCode, Json<TripItemResponse>), ApiError> {
     let trip_item = state
         .context
@@ -1155,7 +1136,7 @@ async fn add_trip_item_handler(
 async fn update_trip_item_handler(
     State(state): State<ApiState>,
     Path((id, trip_item_id)): Path<(String, String)>,
-    Json(request): Json<PatchTripItemRequest>,
+    ApiJson(request): ApiJson<PatchTripItemRequest>,
 ) -> Result<Json<TripItemResponse>, ApiError> {
     let trip_item = state
         .context
@@ -1164,9 +1145,9 @@ async fn update_trip_item_handler(
             &id,
             &trip_item_id,
             UpdateTripItemInput {
-                planned_day: request.planned_day,
-                status: request.status,
-                notes: request.notes,
+                planned_day: request.planned_day.apply(None),
+                status: request.status.apply(None),
+                notes: request.notes.apply(None),
             },
         )
         .await
@@ -1206,7 +1187,7 @@ async fn list_tags_handler(
 
 async fn create_tag_handler(
     State(state): State<ApiState>,
-    Json(request): Json<CreatePhysicalTagRequest>,
+    ApiJson(request): ApiJson<CreatePhysicalTagRequest>,
 ) -> Result<(StatusCode, Json<PhysicalTagResponse>), ApiError> {
     let tag = state
         .context
@@ -1249,7 +1230,7 @@ async fn get_tag_handler(
 async fn update_tag_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Json(request): Json<PatchPhysicalTagRequest>,
+    ApiJson(request): ApiJson<PatchPhysicalTagRequest>,
 ) -> Result<Json<PhysicalTagResponse>, ApiError> {
     let existing = state
         .context
@@ -1275,12 +1256,12 @@ async fn update_tag_handler(
                 external_identifier: request
                     .external_identifier
                     .unwrap_or(existing.external_identifier),
-                label: request.label.or(existing.label),
+                label: request.label.apply(existing.label),
                 bound_entity_type: request
                     .bound_entity_type
                     .unwrap_or(existing.bound_entity_type),
                 bound_entity_id: request.bound_entity_id.unwrap_or(existing.bound_entity_id),
-                notes: request.notes.or(existing.notes),
+                notes: request.notes.apply(existing.notes),
             },
         )
         .await
@@ -1305,7 +1286,7 @@ async fn delete_tag_handler(
 
 async fn resolve_tag_handler(
     State(state): State<ApiState>,
-    Json(request): Json<ResolvePhysicalTagRequest>,
+    ApiJson(request): ApiJson<ResolvePhysicalTagRequest>,
 ) -> Result<Json<ResolvedPhysicalTagResponse>, ApiError> {
     let tag_type = request.tag_type.clone();
     let external_identifier = request.external_identifier.clone();
@@ -1352,9 +1333,9 @@ async fn list_pairing_approvals_handler(
 
 async fn create_pairing_approval_handler(
     State(state): State<ApiState>,
-    Json(request): Json<CreatePairingApprovalRequest>,
-) -> Result<(StatusCode, Json<PairingApprovalResponse>), ApiError> {
-    let approval = state
+    ApiJson(request): ApiJson<CreatePairingApprovalRequest>,
+) -> Result<(StatusCode, Json<IssuedPairingApprovalResponse>), ApiError> {
+    let mut approval = state
         .context
         .service
         .create_pairing_approval(NewPairingApproval {
@@ -1365,13 +1346,16 @@ async fn create_pairing_approval_handler(
 
     Ok((
         StatusCode::CREATED,
-        Json(PairingApprovalResponse::from(approval)),
+        Json(IssuedPairingApprovalResponse {
+            pairing_code: std::mem::take(&mut approval.pairing_code),
+            approval: approval.into(),
+        }),
     ))
 }
 
 async fn complete_pairing_handler(
     State(state): State<ApiState>,
-    Json(request): Json<CompletePairingRequest>,
+    ApiJson(request): ApiJson<CompletePairingRequest>,
 ) -> Result<(StatusCode, Json<TrustedDeviceBundleResponse>), ApiError> {
     let bundle = state
         .context
@@ -1448,7 +1432,7 @@ async fn list_device_sessions_handler(
 
 async fn open_device_session_handler(
     State(state): State<ApiState>,
-    Json(request): Json<OpenDeviceSessionRequest>,
+    ApiJson(request): ApiJson<LegacyOpenDeviceSessionRequest>,
 ) -> Result<(StatusCode, Json<DeviceSessionLeaseResponse>), ApiError> {
     let lease = state
         .context
@@ -1471,7 +1455,7 @@ async fn open_device_session_handler(
 async fn refresh_device_session_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Json(request): Json<RefreshDeviceSessionRequest>,
+    ApiJson(request): ApiJson<LegacyRefreshDeviceSessionRequest>,
 ) -> Result<Json<DeviceSessionResponse>, ApiError> {
     let session = state
         .context
@@ -1491,7 +1475,7 @@ async fn refresh_device_session_handler(
 async fn close_device_session_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Json(request): Json<CloseDeviceSessionRequest>,
+    ApiJson(request): ApiJson<CloseDeviceSessionRequest>,
 ) -> Result<StatusCode, ApiError> {
     state
         .context
@@ -1646,7 +1630,6 @@ impl From<PairingApproval> for PairingApprovalResponse {
     fn from(value: PairingApproval) -> Self {
         Self {
             id: value.id,
-            pairing_code: value.pairing_code,
             requested_device_name: value.requested_device_name,
             status: value.status,
             expires_at: value.expires_at,
@@ -1730,15 +1713,6 @@ impl ApiError {
             code,
             message,
             details,
-        }
-    }
-
-    fn internal(code: &'static str, message: &'static str) -> Self {
-        Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            code,
-            message: message.to_string(),
-            details: None,
         }
     }
 
@@ -1853,19 +1827,19 @@ fn trip_related_error(trip_id: &str) -> impl Fn(AppError) -> ApiError + '_ {
 
 impl From<AppError> for ApiError {
     fn from(value: AppError) -> Self {
-        match value {
-            AppError::InvalidArgument(message) => {
-                Self::bad_request("INVALID_REQUEST", message, None)
-            }
-            AppError::NotInitialized { .. } => Self {
-                status: StatusCode::SERVICE_UNAVAILABLE,
-                code: "SERVICE_NOT_READY",
-                message: "The local wardrobe backend is not initialized yet.".to_string(),
-                details: None,
-            },
+        let status = match &value {
+            AppError::InvalidArgument(_) | AppError::InvalidField { .. } => StatusCode::BAD_REQUEST,
+            AppError::NotInitialized { .. } => StatusCode::SERVICE_UNAVAILABLE,
             AppError::Config(_) | AppError::Io { .. } | AppError::Database { .. } => {
-                Self::internal("INTERNAL_ERROR", "Internal server error")
+                StatusCode::INTERNAL_SERVER_ERROR
             }
+        };
+        let (code, message, details) = value.public_parts();
+        Self {
+            status,
+            code,
+            message,
+            details,
         }
     }
 }
@@ -1873,12 +1847,15 @@ impl From<AppError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let error_message = self.message.clone();
+        let request_id = crate::infra::next_request_id("http");
         let mut response = (
             self.status,
+            [("x-request-id", request_id.clone())],
             Json(ErrorEnvelope {
                 error: ErrorBody {
                     code: self.code,
                     message: self.message,
+                    request_id,
                     details: self.details,
                 },
             }),
@@ -1915,7 +1892,101 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn health_endpoint_returns_counts() {
+    async fn contract_router_matches_declared_operations() {
+        let sandbox = ApiSandbox::new();
+        let app = router(sandbox.context().await);
+        let spec: Value = serde_json::from_str(include_str!("../../openapi/openapi.json")).unwrap();
+        let mut reserved = std::collections::BTreeMap::new();
+        for (path, operations) in spec["paths"].as_object().unwrap() {
+            let uri = path
+                .replace("{id}", "example")
+                .replace("{media_id}", "media-example")
+                .replace("{trip_item_id}", "entry-example");
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("OPTIONS")
+                        .uri(uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            for (method, op) in operations.as_object().unwrap() {
+                if let Some(task) = op.get("x-runtime-task") {
+                    reserved.insert(
+                        format!("{} {path}", method.to_uppercase()),
+                        task.as_str().unwrap(),
+                    );
+                }
+            }
+            let mut methods: Vec<_> = operations
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, op)| op.get("x-runtime-task").is_none())
+                .map(|(method, _)| method.to_uppercase())
+                .collect();
+            if methods.is_empty() {
+                assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+                continue;
+            }
+            assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "{path}");
+            let mut allowed: Vec<_> = response.headers()["allow"]
+                .to_str()
+                .unwrap()
+                .split(',')
+                .map(str::trim)
+                .filter(|m| *m != "HEAD")
+                .collect();
+            methods.sort();
+            allowed.sort();
+            assert_eq!(allowed, methods, "{path}");
+        }
+        assert_eq!(
+            reserved,
+            std::collections::BTreeMap::from([
+                ("POST /device-sessions/challenge".into(), "AUTH-002"),
+                ("DELETE /trusted-devices/{id}".into(), "AUTH-002"),
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn contract_validation_error_has_field_and_correlation_id() {
+        let sandbox = ApiSandbox::new();
+        let app = router(sandbox.context().await);
+        for (method, path, body) in [
+            ("POST", "/items", r#"{"name":" "}"#),
+            ("PATCH", "/items/example", r#"{"name":null}"#),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let id = response.headers()["x-request-id"]
+                .to_str()
+                .unwrap()
+                .to_string();
+            let body = to_json(response.into_body()).await;
+            assert_eq!(body["error"]["request_id"], id);
+            assert_eq!(body["error"]["code"], "INVALID_REQUEST");
+            assert_eq!(body["error"]["details"]["field"], "name");
+        }
+    }
+
+    #[tokio::test]
+    async fn public_health_contains_only_liveness() {
         let sandbox = ApiSandbox::new();
         let app = router(sandbox.context().await);
 
@@ -1932,8 +2003,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
 
         let body = to_json(response.into_body()).await;
-        assert_eq!(body["status"], "ok");
-        assert_eq!(body["item_count"], 0);
+        assert_eq!(body, json!({ "status": "ok" }));
     }
 
     #[tokio::test]
@@ -1955,12 +2025,16 @@ mod tests {
 
         let body = to_json(response.into_body()).await;
         assert_eq!(body["application"], "MyWardrobeHelper");
-        assert!(
-            body["data_dir"]
-                .as_str()
-                .unwrap()
-                .contains("mywardrobehelper-api-test")
-        );
+        assert_eq!(body["item_count"], 0);
+        for internal in [
+            "data_dir",
+            "database_file",
+            "bind_url",
+            "local_url",
+            "lan_url",
+        ] {
+            assert!(body.get(internal).is_none());
+        }
     }
 
     #[tokio::test]

@@ -23,6 +23,8 @@ Current transport:
 
 The server supports initialization, `tools/list`, `tools/call`, and `ping`.
 
+Shared create and update tools publish the property types from the [v1 OpenAPI document](../openapi/openapi.json), plus the resource IDs supplied by an MCP caller. A tool failure returns a machine code, message, optional details and a request ID in `structuredContent.error`. Protocol errors use JSON-RPC error responses. Run `cargo test --locked --all-features contract_` to check the advertised tools and the HTTP/Apple contract fixtures.
+
 Operational note:
 
 - MCP requests and tool calls are now logged to `.data/logs/operations.log`
@@ -150,6 +152,6 @@ Call a tool:
 
 ## Related files
 
-- MCP transport: [src/mcp/mod.rs](/Users/andreabozzato/PycharmProjects/MyWardrobeHelper/src/mcp/mod.rs)
-- Shared service layer: [src/services/mod.rs](/Users/andreabozzato/PycharmProjects/MyWardrobeHelper/src/services/mod.rs)
-- Codex setup: [docs/CODEX_SETUP.md](/Users/andreabozzato/PycharmProjects/MyWardrobeHelper/docs/CODEX_SETUP.md)
+- MCP transport: [src/mcp/mod.rs](../src/mcp/mod.rs)
+- Shared service layer: [src/services/mod.rs](../src/services/mod.rs)
+- Codex setup: [docs/CODEX_SETUP.md](CODEX_SETUP.md)

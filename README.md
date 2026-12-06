@@ -178,9 +178,17 @@ SQLite migrations live in `migrations/` and are applied during `init`. The curre
 
 ## Checks
 
-- `cargo fmt --all`
-- `cargo clippy --all-targets --all-features -- -D warnings`
-- `cargo test --all-features`
+Use Rust 1.95.0 with Clippy and rustfmt. Rustup selects the repository toolchain automatically. Run the following from the repository root.
+
+```bash
+rustup show active-toolchain
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all-features
+cargo build --locked --release --all-features
+```
+
+For Apple builds, discover the installed Xcode, Swift compiler and available destinations on the build Mac. Use unsigned generic destinations for compilation and a locally available simulator for tests. The [iOS guide](docs/IOS.md#verification-note) has the commands. Run CLI and HTTP checks with temporary data and a loopback listener as described in the [verification instructions](AGENTS.md#required-baseline-commands).
 
 ## Workflow
 

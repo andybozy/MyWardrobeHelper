@@ -1,5 +1,7 @@
 # Trusted Device Connections
 
+The [v1 trust and session contract](V1_CONTRACT.md#trust-and-sessions) defines the security upgrade for the LAN API, browser and MCP bridge. AUTH-001 through AUTH-003 track runtime enforcement. The historical pairing primitives described below still permit anonymous wardrobe requests until enforcement lands. For local testing, use a throwaway data directory and bind to `127.0.0.1`.
+
 ## Current status
 
 The iOS companion app now talks to the backend over the ordinary local JSON API plus a certificate-backed trusted-device pairing and keepalive session flow.

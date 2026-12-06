@@ -2,6 +2,8 @@
 
 ## Current stage
 
+Use `tools/list` to discover the current MCP inputs. For an update, omit unchanged properties, and use JSON null only for a clearable property. A failed tool call includes a structured error and request ID. The [shared contract](V1_CONTRACT.md) and [implementation ledger](../TASKS.md) record the security and media rollout.
+
 This repository has active lifecycle and schema initialization support. The durable workflow files are active now:
 
 - `AGENTS.md` defines repository rules and architecture constraints.

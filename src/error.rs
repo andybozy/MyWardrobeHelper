@@ -2,6 +2,7 @@ use std::fmt::{Display, Formatter};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde_json::{Value, json};
 use sqlx::Error as SqlxError;
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -9,6 +10,7 @@ pub type AppResult<T> = Result<T, AppError>;
 #[derive(Debug)]
 pub enum AppError {
     InvalidArgument(String),
+    InvalidField { field: String, message: String },
     Config(String),
     Io { context: String, source: io::Error },
     Database { context: String, source: SqlxError },
@@ -16,6 +18,30 @@ pub enum AppError {
 }
 
 impl AppError {
+    pub fn invalid_field(field: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::InvalidField {
+            field: field.into(),
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn public_parts(self) -> (&'static str, String, Option<Value>) {
+        match self {
+            Self::InvalidField { field, message } => {
+                ("INVALID_REQUEST", message, Some(json!({ "field": field })))
+            }
+            Self::InvalidArgument(message) => ("INVALID_REQUEST", message, None),
+            Self::NotInitialized { .. } => (
+                "SERVICE_NOT_READY",
+                "The local wardrobe backend is not initialized yet.".into(),
+                None,
+            ),
+            Self::Config(_) | Self::Io { .. } | Self::Database { .. } => {
+                ("INTERNAL_ERROR", "Internal server error".into(), None)
+            }
+        }
+    }
+
     pub fn invalid_argument(message: impl Into<String>) -> Self {
         Self::InvalidArgument(message.into())
     }
@@ -58,7 +84,9 @@ pub fn io_error_path(action: &str, path: &Path) -> impl FnOnce(io::Error) -> App
 impl Display for AppError {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidArgument(message) => write!(f, "invalid argument: {message}"),
+            Self::InvalidArgument(message) | Self::InvalidField { message, .. } => {
+                write!(f, "invalid argument: {message}")
+            }
             Self::Config(message) => write!(f, "configuration error: {message}"),
             Self::Io { context, source } => write!(f, "{context}: {source}"),
             Self::Database { context, source } => write!(f, "{context}: {source}"),

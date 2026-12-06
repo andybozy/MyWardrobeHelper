@@ -1,0 +1,138 @@
+{
+  "health": {
+    "status": "ok"
+  },
+  "legacy_health": {
+    "status": "ok",
+    "item_count": 2,
+    "location_count": 1,
+    "trip_count": 0
+  },
+  "items": {
+    "items": []
+  },
+  "suggestion": {
+    "suggestion": {
+      "name": "Sample coat",
+      "brand": null,
+      "usage_contexts": [
+        "winter"
+      ],
+      "lifecycle_state": "active",
+      "recorded_use_dates": [
+        "2024-02-29"
+      ],
+      "production_date": "2023",
+      "acquired_on": "2024-01-03",
+      "purchase_price": 24.5,
+      "provenance_type": "second-hand",
+      "needs_repair": false,
+      "condition_level": "good",
+      "condition_issues": [],
+      "summary": "Sample suggestion",
+      "warnings": []
+    }
+  },
+  "error": {
+    "error": {
+      "code": "INVALID_REQUEST",
+      "message": "Nome richiesto.",
+      "details": {
+        "field": "name"
+      },
+      "request_id": "example-request"
+    }
+  },
+  "legacy_error": {
+    "error": {
+      "code": "ITEM_NOT_FOUND",
+      "message": "Missing item"
+    }
+  },
+  "patch": {
+    "notes": null,
+    "purchase_price": 0.0,
+    "needs_repair": false,
+    "usage_contexts": []
+  },
+  "media": {
+    "media": []
+  },
+  "server_info": {
+    "application": "MyWardrobeHelper",
+    "version": "0.1.0",
+    "item_count": 2,
+    "location_count": 1,
+    "trip_count": 0
+  },
+  "item_before_edit": {
+    "id": "item-example",
+    "name": "Sample coat",
+    "brand": "Sample brand",
+    "notes": "Reference note",
+    "usage_contexts": [
+      "winter"
+    ],
+    "wear_count": 0,
+    "recorded_use_dates": [],
+    "condition_issues": [],
+    "needs_repair": true,
+    "created_at": "2024-01-03 00:00:00",
+    "updated_at": "2024-01-03 00:00:00"
+  },
+  "edited_item": {
+    "name": "Sample coat",
+    "brand": "Sample brand",
+    "purchase_price": 0.0,
+    "usage_contexts": [],
+    "condition_issues": [],
+    "recorded_use_dates": [],
+    "needs_repair": false
+  },
+  "challenge_request": {
+    "device_id": "device-example"
+  },
+  "challenge_response": {
+    "challenge": "0000000000000000000000000000000000000000000000000000000000000000",
+    "expires_in_seconds": 60
+  },
+  "open_request": {
+    "device_id": "device-example",
+    "challenge": "0000000000000000000000000000000000000000000000000000000000000000",
+    "signature_der_hex": "3006020101020101",
+    "transport_kind": "https"
+  },
+  "lease": {
+    "session": {
+      "id": "session-example",
+      "device_id": "device-example",
+      "status": "active",
+      "transport_kind": "https",
+      "transport_address": null,
+      "started_at": "2024-01-03 00:00:00",
+      "last_heartbeat_at": "2024-01-03 00:00:00",
+      "expires_at": "2024-01-03 00:01:30",
+      "ended_at": null,
+      "end_reason": null
+    },
+    "session_token": "fixture-only"
+  },
+  "heartbeat": {},
+  "invalid_heartbeat": { "unexpected": true },
+  "media_policy": {
+    "max_files": 8,
+    "image_bytes": 20971520,
+    "video_bytes": 134217728,
+    "file_bytes_per_request": 268435456,
+    "body_bytes": 269484032,
+    "analysis_body_bytes": 22020096,
+    "types": [
+      "image/jpeg",
+      "image/png",
+      "image/heic",
+      "image/heif",
+      "video/mp4",
+      "video/quicktime"
+    ]
+  }
+}

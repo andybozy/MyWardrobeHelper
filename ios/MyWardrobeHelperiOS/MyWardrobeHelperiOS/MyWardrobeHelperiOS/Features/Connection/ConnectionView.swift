@@ -162,9 +162,6 @@ struct ConnectionView: View {
                 Section("Backend Health") {
                     if let health = viewModel.healthResponse {
                         LabeledContent("API status", value: health.status)
-                        LabeledContent("Items", value: "\(health.itemCount)")
-                        LabeledContent("Locations", value: "\(health.locationCount)")
-                        LabeledContent("Trips", value: "\(health.tripCount)")
                     } else {
                         Text("Run a connection test to load health details.")
                             .foregroundStyle(.secondary)
@@ -175,12 +172,15 @@ struct ConnectionView: View {
                     if let serverInfo = viewModel.serverInfoResponse {
                         LabeledContent("Application", value: serverInfo.application)
                         LabeledContent("Version", value: serverInfo.version)
-                        LabeledContent("Bind URL", value: serverInfo.bindURL)
-                        LabeledContent("Local URL", value: serverInfo.localURL)
-                        if let lanURL = serverInfo.lanURL {
-                            LabeledContent("LAN URL", value: lanURL)
+                        if let count = serverInfo.itemCount {
+                            LabeledContent("Items", value: String(count))
                         }
-                        LabeledContent("Data directory", value: serverInfo.dataDirectory)
+                        if let count = serverInfo.locationCount {
+                            LabeledContent("Locations", value: String(count))
+                        }
+                        if let count = serverInfo.tripCount {
+                            LabeledContent("Trips", value: String(count))
+                        }
                     } else {
                         Text("The iOS app is a client. It reads details from the backend after a successful test.")
                             .foregroundStyle(.secondary)

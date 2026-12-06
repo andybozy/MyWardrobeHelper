@@ -1,3 +1,5 @@
+pub mod patch;
+
 use serde::{Deserialize, Serialize};
 
 pub const EXTERNAL_ITEM_SUGGESTION_FORMAT: &str = "MWH_ITEM_SUGGESTION_V1";
@@ -458,6 +460,31 @@ pub struct DeviceSession {
     pub expires_at: String,
     pub ended_at: Option<String>,
     pub end_reason: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefreshDeviceSessionRequest {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionChallengeRequest {
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionChallengeResponse {
+    pub challenge: String,
+    pub expires_in_seconds: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenDeviceSessionRequest {
+    pub device_id: String,
+    pub challenge: String,
+    pub signature_der_hex: String,
+    pub transport_kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport_address: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

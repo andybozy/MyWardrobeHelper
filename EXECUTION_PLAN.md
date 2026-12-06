@@ -1,11 +1,11 @@
 # Repository completion execution plan
 
-- Status: `READY`
+- Status: `IN PROGRESS`
 - Tasks: all non-deferred tasks in `TASKS.md`
 - Owner: completion coordinator; milestone owners are assigned below
 - Branch/worktree: integration on `completion/integration`; later component worktrees branch only where this plan permits
 - Created: 2026-07-15
-- Last updated: 2026-07-15
+- Last updated: 2026-12-06
 - First implementation unit: `SEC-045 — Stabilize shared API contracts`
 
 ## Purpose and observable result
@@ -49,43 +49,46 @@ M0 AUD-001 documentation checkpoint
         v
 M1 SEC-045 shared contracts
    BASE-001 -> BASE-002 -> PLAT-001 -> CON-001 -> TEST-APPLE-001 -> CON-002
-                                                                         |
-                                                                         v
-M2 AUTH-001 -> AUTH-002
-                  |
-        +---------+---------+
-        |                   |
-        v                   v
-   AUTH-003              SAFE-001
-        +---------+---------+
-                  |
-                  v
+        |
+        +----------------------+----------------------+----------------------+
+        |                      |                      |                      |
+        v                      v                      v                      v
+M2 server                M2 iOS                M2 macOS              M2 quality
+AUTH-001 -> AUTH-002      IOS-002                MAC-001               QA-001
+              |
+      +-------+-------+
+      |               |
+      v               v
+ AUTH-003          SAFE-001
+      +-------+-------+
+              |
+              v
 M3 PATCH-001 -> MEDIA-001
-                  |
-   +--------------+-----------------------------------------------+
-   |                              |                                |
-   v                              v                                v
-M4 MAC-001 -> M6 IOS-002       M5 DATA-001 -> DATA-002         BACKUP-001
-                  |                                |                |
-        +---------+---------+                      v                |
-        |         |         |                   DATA-003             |
-        v         v         v                      |                |
-    IOS-001   IOS-003   MAC-002                     v                |
-        +---------+---------+                   DATA-004             |
-                  |                                |                |
-                  v                                v                |
-           M7 REL-001                         WEB-001               |
-                                                   |                |
-                                                   v                |
-                                              ANALYZE-001            |
-                  |                                |                |
-                  +----------------+---------------+----------------+
-                                   |
-                                   v
-                             CI-001 -> DOC-001
+              |
+      +-------+-------------------------+-------------------------+
+      |                                 |                         |
+      v                                 v                         v
+M4 server                        M5 Apple features           M4 quality
+DATA-001 -> DATA-002          IOS-001  IOS-003  MAC-002      BACKUP-001
+              |                    \      |      /                 |
+              v                     \     |     /                  |
+          DATA-003                   M6 REL-001                     |
+              |                         |                          |
+              v                         |                          |
+          DATA-004                     |                          |
+              |                         |                          |
+              v                         |                          |
+           WEB-001                      |                          |
+              |                         |                          |
+              v                         |                          |
+         ANALYZE-001                    |                          |
+              +-------------------------+--------------------------+
+                                        |
+                                        v
+                                M7 CI-001 -> DOC-001
 ```
 
-No dependent Apple feature branch starts from a merely documented contract. CON-002, AUTH-002, PATCH-001, and MEDIA-001 must pass their shared fixtures before those consumers split.
+M2 is the Prompt-3 handoff immediately after M1: all four worktrees start from the same committed CON-002 revision and edit only the paths below. Runtime feature work that depends on authorization or media still waits for AUTH-002 and MEDIA-001; a frozen contract is not mistaken for implemented security.
 
 ### Single-owner paths
 
@@ -104,18 +107,27 @@ No dependent Apple feature branch starts from a merely documented contract. CON-
 
 An owner may delegate read-only review, but only the named owner edits these paths in that milestone. During M1, “M1 shared-contract owner” is one owner across every Rust, OpenAPI, MCP, fixture, Swift model/transport, and Apple test-metadata path in the table; the later role names apply only after the documented handoff.
 
-Shared-path handoff is sequential: the M1 contract owner exclusively owns OpenAPI, Rust/MCP wire declarations, fixtures, `APIModels.swift`, `APIClient.swift`, and Apple test metadata until SEC-045 integrates. M2's security integrator may then edit only the authenticated runtime portions of `APIClient.swift` against the frozen fixtures; model/schema changes reopen M1. M3's PATCH/media runtime owner implements the frozen shapes without changing them. After M3, IOS-002's shared Apple transport owner receives `APIClient.swift`; feature worktrees receive only platform-specific/view-model paths. The Xcode project remains with the Apple project integrator throughout.
+Shared-path handoff is sequential. The M1 contract owner exclusively owns OpenAPI, Rust/MCP wire declarations, fixtures, `Models/APIModels.swift`, `Networking/APIClient.swift`, and Apple test metadata until SEC-045 integrates. In M2 the server security owner edits no Apple source; the iOS worktree exclusively receives `Networking/APIClient.swift` plus Keychain/profile/session services; the macOS worktree exclusively receives `ConnectionViewModel.swift`, `CreateItemView.swift`, and new platform adapters. Models/schemas stay frozen and coordinator-owned, and the Xcode project remains coordinator-owned. M2 integrates before M3 receives update/media runtime paths. Any model/schema change stops all worktrees and reopens M1.
 
 ### Safe worktrees
 
 - M0 is documentation-only on `completion/integration`.
 - M1 is single-owner. Contract, fixture, shared Swift, and Xcode test-target paths must not be split across worktrees.
-- M2 after AUTH-002: `SAFE-001` filesystem-mode work confined to `src/app/` and `src/infra/` may run beside web-template CSRF work, but API redaction is a sequential contract-owner substep; `src/api/mod.rs`, `src/services/mod.rs`, and migrations remain with the auth integrator.
+- M2 is explicitly worktree-safe immediately after M1 under the branch/path table below. Within the server branch, `SAFE-001` filesystem-mode work confined to `src/app/` and `src/infra/` may run beside web-template CSRF work after AUTH-002, but API redaction remains a sequential server-owner substep.
 - M3 PATCH and media touch the same large API/service/Swift transport files. Execute them sequentially against the frozen M1 interface.
-- M4 and M5 may start from the same post-M3 integration commit because Apple platform paths and the server correctness chain are disjoint. BACKUP-001 may also branch only if confined to `src/app/` and a new disjoint helper.
-- M5 DATA-001 through DATA-004, WEB-001, and ANALYZE-001 run sequentially because service/repository/API/web paths can overlap. If BACKUP-001 needs repository/service files, serialize it with that chain.
-- M6 after MAC-001: shared transport/profile work (IOS-002) completes first. Then iOS-only item/media files and newly isolated macOS-only UI/adapters may run in separate worktrees. The Apple integrator alone edits frozen shared models, app navigation, schemes, entitlements, and `project.pbxproj`.
-- M7 begins with REL-001 after M6. CI-001 runs only after REL-001, server analysis, and backup branches integrate; DOC-001 runs last.
+- M4 and M5 may start from the same post-M3 integration commit because Apple feature paths and the server correctness chain are disjoint. BACKUP-001 may also branch only if confined to `src/app/` and a new disjoint helper.
+- M4 DATA-001 through DATA-004, WEB-001, and ANALYZE-001 run sequentially because service/repository/API/web paths can overlap. If BACKUP-001 needs repository/service files, serialize it with that chain.
+- M5 iOS item/media files and isolated macOS-only UI may run separately only after their listed M2/M3 dependencies. The coordinator alone edits frozen models, shared app navigation, schemes, entitlements, and `project.pbxproj`.
+- M6 REL-001 begins after every required Apple feature task. M7 CI-001 runs only after QA-001, REL-001, server analysis, and backup integrate; DOC-001 runs last.
+
+Prospective Prompt-3 mapping (actual sibling paths are recorded before creation and never guessed):
+
+| Branch | First eligible tasks after M1 | Exclusive worktree paths | Central/request-only paths |
+|---|---|---|---|
+| `completion/server` | AUTH-001, then AUTH-002; AUTH-003/SAFE-001 after their dependency | server auth/service/repository/API/web/infra paths named by those tasks | schemas/models, lockfile, migrations ordering, ledgers |
+| `completion/ios` | IOS-002 | `Networking/APIClient.swift`, Keychain/profile/session services, iOS-owned tests | `Models/APIModels.swift`, MAC-001 view files, `project.pbxproj`, ledgers |
+| `completion/macos` | MAC-001 | `ConnectionViewModel.swift`, `CreateItemView.swift`, new platform adapters and Mac tests | API client/models, `project.pbxproj`, schemes/entitlements, ledgers |
+| `completion/quality` | QA-001 | new local verification script and its focused validation/docs only | CI workflows, root config, lockfile, contracts, production source, ledgers |
 
 Every worktree begins from the same milestone integration commit and records its exact base. If a frozen contract changes, dependent worktrees stop and rebase only after the contract owner updates fixtures and the decision log.
 
@@ -171,13 +183,13 @@ M1 acceptance:
 - all shared contract paths remain single-owner and all deferred runtime tasks remain open;
 - no signing identity, real Keychain item, production credential/service, or real data is used.
 
-### M2 — Establish the trust and local security boundary
+### M2 — Execute the post-contract parallel foundations
 
-Tasks: AUTH-001, AUTH-002, AUTH-003, SAFE-001.
+Tasks by Prompt-3 worktree: server owns AUTH-001, AUTH-002, AUTH-003, and SAFE-001; iOS owns IOS-002; macOS owns MAC-001; quality owns QA-001.
 
-First add a fail-closed route/tool classification and local-operator pairing boundary. Then implement proof-of-possession and a revocable session extractor used by ordinary protected JSON operations and the Apple shared transport. Migrate or require re-pairing for existing credentials according to M1. Once that shared session boundary is stable, web authentication/CSRF work and local file/diagnostic hardening may run in parallel in their non-overlapping paths.
+All four branches start from the committed M1 revision. The server first adds a fail-closed route/tool classification and local-operator pairing boundary, then proof-of-possession and revocable session enforcement. Once AUTH-002 is stable, web CSRF work and disjoint local file/diagnostic hardening may proceed. In parallel, iOS implements the frozen profile/credential/session transport, macOS removes shared-view platform assumptions and establishes the native build, and quality adds only the fail-fast local gate runner. Shared schemas/models, project metadata, and ledgers remain central.
 
-M2 is complete only when negative tests demonstrate that anonymous, replayed, expired, closed, revoked, cross-site, and wrong-scope requests cannot mutate or read protected wardrobe state. A UI showing “connected” is not evidence.
+M2 is complete only after all four branches are integrated and their cross-branch fixtures rerun. Negative tests must demonstrate that anonymous, replayed, expired, closed, revoked, cross-site, and wrong-scope requests cannot mutate or read protected wardrobe state. A UI showing “connected” is not evidence.
 
 M2 acceptance:
 
@@ -187,7 +199,9 @@ M2 acceptance:
 - pairing initiation and device/session inventories are no longer anonymous;
 - web mutation CSRF and auth tests pass;
 - sensitive file modes and diagnostic redaction pass on throwaway data;
-- shared Swift/iOS transport fixtures exercise expiry/revocation; MAC-001 repeats them natively once the Mac target compiles.
+- iOS transport fixtures exercise URL/profile isolation, expiry/revocation, retry, and cancellation against the frozen contract;
+- unsigned native Mac Debug/Release builds and platform-adapter tests pass without regressing iOS;
+- the local quality harness propagates failures, cleans temporary state, and reruns all frozen M1 gates.
 
 ### M3 — Implement frozen update and media behavior
 
@@ -204,27 +218,13 @@ M3 acceptance:
 - client does not aggregate unbounded media bytes and errors are per-file/actionable;
 - all contract fixtures remain green.
 
-### M4 — Make native macOS a real supported build target
-
-Task: MAC-001.
-
-Create minimal platform adapters for device identity/name, clipboard, loopback rules, media picker behavior, lifecycle, and transport labels. Remove unconditional UIKit dependencies from the Mac compilation path. Correct the shared target's platform settings and least-privilege outgoing-network sandbox entitlement. Preserve iOS behavior and avoid a parallel business layer.
-
-M4 acceptance:
-
-- unsigned Debug and Release native Mac builds pass;
-- shared and Mac-specific tests pass;
-- a Mac app connects to a loopback throwaway backend with the authenticated session flow;
-- built entitlements and Info.plist match the approved platform matrix;
-- no iOS-only terminology remains in observable Mac behavior.
-
-### M5 — Close server correctness, operability, and durability gaps
+### M4 — Close server correctness, operability, and durability gaps
 
 Tasks: DATA-001, DATA-002, DATA-003, DATA-004, WEB-001, ANALYZE-001, and BACKUP-001.
 
 The server service/persistence owner fixes reference validation, nested ownership/row counts, and calendar dates against frozen error semantics. The media integrity owner adds transaction/compensation/reconciliation behavior after MEDIA-001. The web owner preserves actionable expected failures and redacts operator-only details. The analysis owner then adds process timeout/concurrency/cancellation, untrusted-image threat controls, and scratch cleanup. A separate backup owner may implement supported SQLite snapshot backup and export consistency concurrently only when its exact path claim stays outside repository/service files.
 
-M5 acceptance:
+M4 acceptance:
 
 - malformed/missing/foreign resources never leak generic database errors;
 - wrong-parent/missing/repeated nested mutations cannot falsely succeed;
@@ -235,31 +235,42 @@ M5 acceptance:
 - fresh, prior-schema upgrade, active-WAL, and concurrent-backup fixtures pass integrity/content checks;
 - no existing migration is edited and no real data is used.
 
-### M6 — Complete required Apple-client behavior
+### M5 — Complete required Apple-client behavior
 
-Tasks: IOS-002 first, then IOS-001 and IOS-003; MAC-002 may run beside iOS-only work after shared boundaries are stable.
+Tasks: IOS-001, IOS-003, and MAC-002 after their M2/M3 dependencies.
 
-The Apple transport owner finishes strict URL/profile identity, per-server credential storage, cancellation, bounded retry, and stable error-code handling for both platforms. Then the iOS feature owner fixes detail/list/navigation state and media UX in iOS-only paths. The Mac owner implements the approved companion subset using Mac-specific views/adapters, without editing shared transport or Xcode project files directly.
+The iOS feature owner fixes detail/list/navigation state and media UX in iOS-only paths. The Mac owner implements the approved companion subset and authenticated loopback integration using Mac-specific views/adapters, without editing frozen transport/models or Xcode project files directly.
 
-M6 acceptance:
+M5 acceptance:
 
-- rapid profile edits, multiple servers, expiry/reconnect, revoke/forget, and cancellation have deterministic tests;
 - item state refresh and item-versus-media failure separation pass;
 - media picker/transfer errors and progress are honest and bounded;
+- authenticated throwaway-loopback behavior passes on both Apple platforms;
 - every required capability in the platform matrix is reachable on iOS and Mac;
 - all Apple unit/UI tests and Debug/Release builds pass.
 
-### M7 — Release, automation, and documentation closure
+### M6 — Establish Apple release readiness without deploying
 
-Tasks: REL-001, CI-001, DOC-001.
+Task: REL-001.
 
-The Apple project owner resolves deployment policy, generated Info.plist/ATS behavior, app icons, names/identifiers, entitlements, signing-neutral configuration, and privacy checklist without uploading or requesting credentials. The tooling owner enables pinned non-deploying CI/security/dependency/coverage/contract/migration gates after REL-001, ANALYZE-001, and BACKUP-001 pass. Triggering or observing a hosted run requires explicit user authorization to push or execute externally. The documentation integrator runs last and reconciles every command and product statement with the final artifacts.
+The Apple project owner resolves deployment policy, generated Info.plist/ATS behavior, app icons, names/identifiers, entitlements, signing-neutral configuration, and privacy checklist without uploading or requesting credentials.
+
+M6 acceptance:
+
+- built Info.plists, entitlements, icons, and unsigned Release products match the approved policy;
+- support/deployment destinations and privacy/signing boundaries are documented and verified;
+- no deployment, notarization, production access, upload, or credential change occurred.
+
+### M7 — Automation and documentation closure
+
+Tasks: CI-001, DOC-001.
+
+The tooling owner enables pinned non-deploying CI/security/dependency/coverage/contract/migration gates after QA-001, REL-001, ANALYZE-001, and BACKUP-001 pass. Triggering or observing a hosted run requires explicit user authorization to push or execute externally. The documentation integrator runs last and reconciles every command and product statement with the final artifacts.
 
 M7 acceptance:
 
 - full local gates below pass on a clean revision;
 - a hosted CI run passes on the supported runners;
-- built Info.plists, entitlements, icons, and unsigned Release products match policy;
 - docs contain no placeholder path, machine-local link, stale anonymous-trust claim, or undocumented required feature;
 - every P0/P1 task is DONE with evidence and each completion commit has one SEC section;
 - no deployment, notarization, production access, or credential change occurred.
@@ -275,11 +286,18 @@ The explicitly deferred P2 tasks are DEP-001, DISC-001, SCAN-001, PARITY-001, CA
 - [x] 2026-07-15 — Ran the safe baseline checks and reproduced Clippy, PATCH, upload-size, Apple-test, and native-Mac failures.
 - [x] 2026-07-15 — Classified security blockers, required gaps, correctness defects, tooling gaps, and optional work in `PROJECT_AUDIT.md` and `TASKS.md`.
 - [x] Complete final audit-document consistency review and mark AUD-001 DONE.
-- [ ] Begin `SEC-045 — Stabilize shared API contracts` only after the AUD-001 checkpoint commit exists and all shared paths are claimed by one owner.
-
-No production implementation task has started.
+- [x] 2026-12-06 16:14 CET — Started SEC-045 on `completion/integration` at audit checkpoint `08b056f`. The completion coordinator holds the M1 contract, Apple project and tracking paths in the single integration worktree. The five existing audit-document edits predate this work.
+- [x] 2026-12-06 16:20 CET — BASE-001 passed V-RUST and V-DOC-DIFF. The user approved coordinated P0/P1 changes across backend, contract and Apple paths, including documented client migration.
+- [x] 2026-12-06 16:22 CET — BASE-002 passed using the pinned compiler. Verified both iOS configurations and the backend CLI, HTTP and MCP entry points.
+- [x] 2026-12-06 16:24 CET — PLAT-001 recorded the Apple support matrix and removed visionOS. macOS application validation remains with MAC-001.
+- [x] 2026-12-06 16:30 CET — CON-001 completed the v1 decision record. The user chose in-process TLS and approved the required dependencies.
+- [x] 2026-12-06 16:35 CET — TEST-APPLE-001 added a shared hostless test bundle to the existing scheme. All three tests passed on iOS and macOS.
+- [x] 2026-12-06 16:55 CET — CON-002 synchronized OpenAPI, MCP, Rust and Swift and added executable fixture parity. SEC-045 is the common base for the four M2 worktrees. Their exclusive roots will be /private/tmp/mywardrobehelper-08b056f-m2/{server,ios,macos,quality}.
+- [ ] Complete CON-002 and commit SEC-045 before the M2 handoff.
 
 ## Surprises and discoveries
+
+- 2026-12-06 — A fresh Rust 1.95.0 Release target on macOS 27 with Xcode 27.2 reproduced an unaligned Mach-O string table when loading `sqlx-macros` (exit 101). Keeping symbols only in that host macro made the normal Release build pass. The shipped executable retains its existing profile. To revisit on a newer linker, remove the package-specific profile override and rerun a fresh Release build.
 
 - The repository has a real, tested Rust application and a broad iOS client despite an empty `TODO.md`; tracking emptiness was not completion evidence.
 - The only Apple target already advertises native macOS, but repository documentation mentions only iOS and the target does not compile on Mac.
@@ -291,29 +309,41 @@ No production implementation task has started.
 
 ## Decision log
 
+### 2026-12-06 — Shared v1 protocol
+
+`docs/V1_CONTRACT.md` records route policies, P-256 challenge proof, operator-mediated enrollment, TLS server verification and re-pairing, lease expiry and revocation, CSRF, PATCH, media and errors. The operator selected HTTPS in the single backend binary over a separate local proxy. Legacy credentials require re-enrollment because their original channel cannot be authenticated retrospectively. AUTH-001 and AUTH-002 implement and verify this boundary. The single M1 owner must reopen the contract before any incompatible change.
+
+### 2026-12-06 — M1 and M2 Apple verification ownership
+
+The original verification table required the native app build before MAC-001 could start, and required the Apple tests before TEST-APPLE-001 could create them. The task cards and milestone criteria already assign each result to an owner. PLAT-001 verifies settings and iOS builds. CON-001 verifies the interface decisions. TEST-APPLE-001 and CON-002 must run the shared model/transport tests on both operating systems. MAC-001 must pass native app Debug and Release, and final integration must repeat all four app builds and both test runs. Native app compilation remains an open release blocker until MAC-001 passes.
+
 ### 2026-07-15 — PLAN-D01: API/security before client feature parallelism
 
-Stabilize the v1 interface, executable fixtures, and authenticated-session behavior before dependent iOS/macOS work splits. Alternative rejected: fix visible client screens first and adapt later; it would encode the current insecure/drifting interface twice.
+Stabilize the v1 interface and executable fixtures before platform worktrees split, and enforce authenticated-session behavior before dependent product features. Evidence is the audited Rust/OpenAPI/Swift drift plus ordinary anonymous routes. Alternative rejected: fix visible client screens first and adapt later; it would encode the current insecure/drifting interface twice. The completion coordinator may revisit only if M1 evidence invalidates the shared-contract boundary.
 
 ### 2026-07-15 — PLAN-D02: Existing target is the Mac starting point
 
-Treat the existing native-macOS-declared SwiftUI target as the intended Mac client, while limiting required capability to the PLAT-001 matrix. Alternative rejected for now: invent a separate AppKit target or full web-parity product without evidence.
+Treat the existing native-macOS-declared SwiftUI target as the intended Mac client, while limiting required capability to the PLAT-001 matrix. Evidence is `SUPPORTED_PLATFORMS` plus the absence of another Mac target or product definition. Alternative rejected for now: invent a separate AppKit target or full web-parity product without evidence. The Apple architecture owner may revisit during PLAT-001 only if a tested shared-target constraint prevents the accepted subset.
 
 ### 2026-07-15 — PLAN-D03: Proof/session outcome, not mandated transport technology
 
-Require credential possession, server authenticity, confidentiality within the accepted LAN threat model, replay resistance, expiry, revocation, and protected requests, but let M1 select the smallest compatible design. Full mTLS and on-device key generation remain alternatives because current docs call them future refinements. If M1 cannot protect hostile-LAN enrollment/session traffic compatibly, keep the supported interim loopback-only and document the residual risk.
+Require credential possession, server authenticity, confidentiality within the accepted LAN threat model, replay resistance, expiry, revocation, and protected requests, but let M1 select the smallest compatible design. Evidence is plaintext enrollment/session flow and certificate-text fingerprint comparison. Full mTLS, on-device key generation, and a loopback-only interim are the considered alternatives; current docs call the first two future refinements. If M1 cannot protect hostile-LAN enrollment/session traffic compatibly, keep the supported interim loopback-only and document the residual risk. The M1 security owner may revisit when the threat model and migration fixtures are reviewed.
 
 ### 2026-07-15 — PLAN-D04: Single owner for shared contracts and Xcode metadata
 
-Do not allow parallel edits to the central Rust API/service files, OpenAPI, Swift transport/models, or Xcode project. Parallel speed is recovered after platform and contract boundaries exist.
+Do not allow parallel edits to the central Rust API/service files, OpenAPI, Swift transport/models, or Xcode project. Evidence is the current monolithic service/shared-target layout and cross-language drift. Alternative rejected: broad concurrent ownership with merge-time reconciliation. Parallel speed is recovered after platform and contract boundaries exist. The completion coordinator may relax one path only after an integrated boundary and ownership table prove it disjoint.
 
 ### 2026-07-15 — PLAN-D05: Conservative backup scope
 
-Require a snapshot-consistent SQLite backup and honest export boundary, while preserving the documented separate media-tree backup. A new restore/archive product remains P2.
+Require a snapshot-consistent SQLite backup and honest export boundary, while preserving the documented separate media-tree backup. Evidence is the current `fs::copy` implementation, the successful active-server probe, and documentation that media is separate. Alternatives are a full archive/restore product or leaving snapshot behavior unproved; both are rejected for required scope, with the former remaining P2. The persistence owner may revisit only after a product decision promotes BACKUP-002.
 
 ### 2026-07-15 — PLAN-D06: First implementation unit is contract stabilization
 
-Use SEC-045 for BASE-001, BASE-002, PLAT-001, CON-001, TEST-APPLE-001, and CON-002 as one bounded shared-contract milestone. The three mechanical Clippy corrections are its explicit gate prerequisite and the only non-contract source edits allowed. Runtime authorization, PATCH behavior, media implementation, persistence, and UI remain later tasks.
+Use SEC-045 for BASE-001, BASE-002, PLAT-001, CON-001, TEST-APPLE-001, and CON-002 as one bounded shared-contract milestone. Evidence is Prompt 2's required first-milestone scope and the dependency of every client/security branch on frozen fixtures. Alternatives were a standalone Clippy milestone or runtime auth first; both leave dependent interfaces unstable. The three mechanical Clippy corrections are its explicit gate prerequisite and the only non-contract source edits allowed. Runtime authorization, PATCH behavior, media implementation, persistence, and UI remain later tasks. The completion coordinator may revisit only if SEC-045 cannot produce a green contract-test boundary without broader product behavior.
+
+### 2026-07-15 — PLAN-D07: Four disjoint Prompt-3 lanes immediately after contracts
+
+Start server AUTH-001, iOS IOS-002, macOS MAC-001, and quality QA-001 from the same integrated M1 commit under the explicit path table. Evidence is Prompt 3's immediate post-contract worktree precondition and the audited separable runtime/view/tooling paths. Alternative rejected: delay every Apple/quality branch until after PATCH/media, which would make Prompt 3 non-executable as written. The completion coordinator may revisit if a branch discovers that its claimed path requires a frozen model/schema or another lane's exclusive file; that branch stops and records a central change request.
 
 ## Exact commands
 
@@ -455,12 +485,21 @@ Expected at final completion: all exit 0. At baseline the iOS commands pass and 
   ios_tests="$(mktemp -d /tmp/mywardrobehelper-ios-tests.XXXXXX)"
   mac_tests="$(mktemp -d /tmp/mywardrobehelper-macos-tests.XXXXXX)"
   trap 'rm -rf "$ios_tests" "$mac_tests"' EXIT
-  xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' -derivedDataPath "$ios_tests" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test
-  xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$mac_tests" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test
+  xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -derivedDataPath "$ios_tests" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -parallel-testing-enabled NO test
+  xcodebuild -project ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj -scheme MyWardrobeHelperiOS -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$mac_tests" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -parallel-testing-enabled NO test
 )
 ```
 
 Expected after TEST-APPLE-001 inside SEC-045: both contract/model commands exit 0 without requiring unrelated UI behavior. MAC-001 later makes the complete native app build and its platform-adapter tests pass. At baseline both test commands exit 66 because the scheme has no test action, and the ordinary Mac app build separately exits 65. Before a future run, rediscover destinations and update this living plan if iPhone 17 Pro / iOS 26.5 is no longer installed.
+
+### Prompt-3 quality harness after QA-001
+
+```bash
+bash -n scripts/verify_local.sh
+scripts/verify_local.sh
+```
+
+Expected after QA-001: both exit 0, the second command runs the frozen Rust/contract/Apple-model gates with fresh temporary state, and a focused self-test proves that a failing child gate returns nonzero and still cleans up. The script does not exist at baseline; QA-001 creates it without editing CI workflows or production source.
 
 ### Final diff and SEC packaging
 
@@ -499,6 +538,14 @@ Evidence format follows `PLANS.md`, for example:
 
 The milestone owner appends actual evidence after execution. This plan does not pre-mark expected future commands as passing.
 
+- 2026-12-06 16:20 CET | exit 0 | `cargo test --locked --all-features imported_external_item_suggestion` (4 passed), `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features` (83 unit + 2 integration), `cargo build --locked --release --all-features`, `cargo run --locked -- help`, and V-DOC-DIFF. The latter also required correcting four old absolute links and replacing placeholder Xcode commands with the repository's unsigned build procedure.
+- 2026-12-06 16:22 CET | exit 0 | `rustup show active-toolchain`, `cargo metadata --no-deps --format-version 1`, V-RUST (including a second Release build in a fresh temporary `CARGO_TARGET_DIR`), CLI help and V-DOC-DIFF. The pinned compiler is 1.95.0. Temporary-data commands in the Fresh data and Loopback sections passed, including three migrations, SQLite integrity, backup, export, logs, HTTP health/home/server-info and MCP initialize/list/health. The optional Codex executable was excluded from the smoke process.
+- 2026-12-06 16:22 CET | exit 0 | Xcode project/workspace discovery and syntax checks from `AGENTS.md`; Xcode 27.2 (27B52), Swift 6.4.2. The two iOS commands in “Unsigned Apple builds” passed with clean temporary DerivedData, scheme `MyWardrobeHelperiOS`, Debug `generic/platform=iOS Simulator`, Release `generic/platform=iOS`, and both code signing flags set to NO.
+- 2026-12-06 16:24 CET | exit 0 | Repeated project/workspace discovery, plist/XML checks and unsigned iOS Debug/Release on the PLAT-001 settings. The destination list contains no visionOS; `platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0` resolves. Both native application commands in “Unsigned Apple builds” exit 65 on `ConnectionViewModel.swift:3` (UIKit) as tracked by MAC-001.
+- 2026-12-06 16:35 CET | exit 0 | V-CONTRACT's two Xcode test commands on Xcode 27.2 (27B52), scheme `MyWardrobeHelperiOS`, Debug, with unsigned settings and fresh temporary DerivedData. Three XCTest cases passed on each of `platform=macOS,arch=arm64` and `platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0`. Generic iOS Simulator Debug and iOS device Release app builds, `plutil -lint`, scheme `xmllint --noout`, and discovery also passed.
+
+- 2026-12-06 16:55 CET | exit 0 | `cargo test --locked --all-features contract_` (7), the V-RUST commands (86 unit and 6 integration tests), `cargo run --locked -- help`, `jq empty openapi/openapi.json`, V-DOC-DIFF and Xcode project lint. V-CONTRACT passed seven XCTest cases each on native arm64 and the iPhone 18 Pro iOS 27 simulator. The unsigned iOS device Release and simulator Debug builds passed. Roll back the direct serde_path_to_error declaration and matching lockfile entry with SEC-045; the selected crate version was already present transitively.
+
 ## Rollback and recovery
 
 General rollback is path-scoped and commit-scoped. Preserve unrelated changes; use a normal revert of the single SEC completion commit or an explicit inverse patch. Never use `git reset --hard`, delete `.data`, overwrite Keychain contents, or edit an already-shipped migration.
@@ -531,6 +578,6 @@ Do not mark a task complete because the change seems correct, a subset passes, o
 
 ## Outcomes and retrospective
 
-Current outcome: the repository has an evidence-based completion architecture and ordered task graph, but no production completion milestone has been implemented. AUD-001 is complete once the Prompt 1 documentation checkpoint commit exists on `completion/integration`. `SEC-045 — Stabilize shared API contracts` is then the only authorized first implementation unit.
+AUD-001 and the six SEC-045 tasks have passed. The v1 interface and cross-platform tests are available to the server, iOS, macOS and verification owners. Session enforcement and the native Mac application baseline are the next implementation steps.
 
 At final product completion, replace this section with delivered behavior, deviations from decisions, final command evidence, remaining P2 work, and links to the matching SEC commits.

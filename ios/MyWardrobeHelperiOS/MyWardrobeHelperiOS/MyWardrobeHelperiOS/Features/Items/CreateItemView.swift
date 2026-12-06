@@ -219,7 +219,7 @@ struct CreateItemView: View {
                             if created {
                                 dismiss()
                             } else {
-                                let mappedErrors = ItemFormValidator.fieldErrors(fromServerMessage: itemsViewModel.statusMessage)
+                                let mappedErrors = ItemFormValidator.fieldErrors(from: itemsViewModel.lastFormError)
                                 if !mappedErrors.isEmpty {
                                     validationErrors = mappedErrors
                                 }

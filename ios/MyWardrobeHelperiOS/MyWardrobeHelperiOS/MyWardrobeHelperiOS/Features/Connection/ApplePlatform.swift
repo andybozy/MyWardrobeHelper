@@ -42,9 +42,7 @@ enum ApplePlatform {
     @MainActor
     static func copyToClipboard(_ text: String) {
         #if os(macOS)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        MacClipboard.copy(text, to: .general)
         #elseif os(iOS)
         UIPasteboard.general.string = text
         #endif

@@ -54,7 +54,7 @@ struct CreateItemView: View {
     @State private var manualImportContent = ""
     @State private var manualImportMessage = "Copy the reusable bootstrap prompt into your own ChatGPT chat, upload one item photo there, then paste the JSON response here."
     @State private var isImportingSuggestion = false
-    @State private var createMessage = "Fill the item fields and tap Create."
+    @State private var createMessage = "Fill the item fields and choose Create."
     @State private var validationErrors: [ItemFormField: String] = [:]
     @FocusState private var focusedField: FocusField?
 
@@ -267,6 +267,7 @@ struct CreateItemView: View {
                     analysisWarnings = []
                 }
             }
+            .fileDialogDefaultDirectory(URL.documentsDirectory)
             #endif
             .onChange(of: selectedAnalysisImage) { _, item in
                 guard let item else { return }

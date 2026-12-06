@@ -773,3 +773,7 @@ Notes:
 ## SEC-055 — Validate referenced wardrobe records
 
 - DATA-001. Validate reference IDs and resource compatibility in the backend. Return the same 400, 404 or 409 outcomes in REST and MCP for missing, malformed, incompatible or concurrently deleted records.
+
+## SEC-064 — Complete the native Mac companion workflows
+
+- MAC-002. Provide the accepted native Mac window, navigation, keyboard, clipboard, file and manual tag workflows. Verify the supported operations against an authenticated local test backend.

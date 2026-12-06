@@ -28,8 +28,14 @@ struct MyWardrobeHelperiOSApp: App {
     }
 
     var body: some Scene {
+        #if os(macOS)
+        MacCompanionScene {
+            ContentView(viewModel: connectionViewModel, apiClient: apiClient)
+        }
+        #else
         WindowGroup {
             ContentView(viewModel: connectionViewModel, apiClient: apiClient)
         }
+        #endif
     }
 }

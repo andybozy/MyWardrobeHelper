@@ -2,7 +2,19 @@ import SwiftUI
 
 struct TagsView: View {
     @ObservedObject var connectionViewModel: ConnectionViewModel
-    @StateObject private var viewModel = TagsViewModel()
+    @StateObject private var viewModel: TagsViewModel
+
+    init(connectionViewModel: ConnectionViewModel, apiClient: APIClient) {
+        self.connectionViewModel = connectionViewModel
+        _viewModel = StateObject(wrappedValue: TagsViewModel(
+            apiClient: apiClient,
+            scannerService: UnsupportedTagScannerService()
+        ))
+    }
+
+    init(connectionViewModel: ConnectionViewModel) {
+        self.init(connectionViewModel: connectionViewModel, apiClient: APIClient())
+    }
 
     var body: some View {
         NavigationStack {
@@ -17,12 +29,11 @@ struct TagsView: View {
 
                     TextField("External Identifier", text: $viewModel.externalIdentifier)
                         .autocorrectionDisabled()
+                        #if os(macOS)
+                        .onSubmit(resolveTag)
+                        #endif
 
-                    Button {
-                        Task {
-                            await viewModel.resolveTag(baseURLString: connectionViewModel.profile.baseURLString)
-                        }
-                    } label: {
+                    Button(action: resolveTag) {
                         if viewModel.isResolving {
                             ProgressView()
                         } else {
@@ -31,19 +42,23 @@ struct TagsView: View {
                     }
                     .disabled(viewModel.isResolving)
 
+                    #if os(iOS)
                     Button("Try Scanner Placeholder") {
                         Task {
                             await viewModel.beginScannerPlaceholder()
                         }
                     }
+                    #endif
                 }
 
                 Section("Status") {
                     Text(viewModel.statusMessage)
                         .foregroundStyle(.secondary)
+                    #if os(iOS)
                     Text("Scanner boundary: \(viewModel.scannerDisplayName)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    #endif
                 }
 
                 Section("Resolved Result") {
@@ -60,13 +75,22 @@ struct TagsView: View {
                     }
                 }
 
+                #if os(iOS)
                 Section("Honest Status") {
                     Label("The backend can already register and resolve tags.", systemImage: "tag")
                     Label("Live iPhone scanning is still future work.", systemImage: "wave.3.right.circle")
                     Label("This screen establishes the scanner abstraction without faking NFC support.", systemImage: "checkmark.seal")
                 }
+                #endif
             }
             .navigationTitle("Tags")
+        }
+    }
+
+    private func resolveTag() {
+        guard !viewModel.isResolving else { return }
+        Task {
+            await viewModel.resolveTag(baseURLString: connectionViewModel.profile.baseURLString)
         }
     }
 }

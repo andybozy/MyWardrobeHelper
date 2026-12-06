@@ -39,7 +39,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | MEDIA-001 | P0 | Reproduced defect | DONE | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
 | DATA-001 | P1 | Correctness defect | DONE | Server | MEDIA-001 | Stable FK/not-found validation semantics |
-| DATA-002 | P1 | Correctness defect | READY | Server | DATA-001 | Nested mutations verify ownership and affected rows |
+| DATA-002 | P1 | Correctness defect | IN PROGRESS | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | BLOCKED | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
 | DATA-004 | P1 | Correctness defect | BLOCKED | Server | DATA-003 | Real calendar-date validation |
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
@@ -48,7 +48,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | IOS-002 | P1 | Required behavior | DONE | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
 | IOS-001 | P1 | Required behavior | DONE | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
 | IOS-003 | P1 | Required behavior | IN PROGRESS | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
-| MAC-002 | P1 | Required behavior | IN PROGRESS | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
+| MAC-002 | P1 | Required behavior | DONE | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | BLOCKED | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
 | CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
@@ -489,7 +489,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### DATA-002 — Enforce nested-resource ownership and affected rows
 
-- Status: `READY`
+- Status: `IN PROGRESS` in SEC-056
 - Owner: server repository owner
 - Affected paths: `src/repositories/sqlite.rs`, service/API/MCP tests
 - Dependencies: DATA-001
@@ -584,13 +584,14 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### MAC-002 — Complete the documented Mac companion subset
 
-- Status: `IN PROGRESS` in SEC-064
+- Status: `DONE` in SEC-064
 - Owner: macOS feature owner
 - Affected paths: macOS-specific UI/adapters/tests/docs; shared files only through Apple integrator
 - Dependencies: MAC-001, IOS-002, MEDIA-001
 - Acceptance criteria: every PLAT-001 required capability is reachable and platform-appropriate; keyboard/window/clipboard behavior is tested; no iOS-only label appears; backend remains canonical.
 - Verification: Mac unit/UI tests plus manual throwaway loopback checklist recorded in the plan.
 - Baseline evidence: no functioning or documented Mac surface exists today.
+- Completion evidence: 2026-12-06. All four unsigned Apple builds and hostless XCTest passed, 43 native Mac and 38 iOS. The private AppKit window rendered each of the three real tabs in both connection states. Nineteen operations including signed session, both suggestion paths, media, tag and item actions succeeded against a disposable Rust loopback server. Dedicated menu, window and clipboard tests passed.
 
 ### QA-001 — Add a fail-fast local verification harness
 

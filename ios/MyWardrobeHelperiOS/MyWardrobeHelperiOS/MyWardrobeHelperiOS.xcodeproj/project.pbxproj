@@ -10,6 +10,8 @@
 		C04500000000000000000014 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000A /* APIModels.swift */; };
 		C04500000000000000000015 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000B /* APIClient.swift */; };
 		C04500000000000000000016 /* MediaUploadClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000C /* MediaUploadClient.swift */; };
+		C04500000000000000000063 /* MacClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000062 /* MacClipboard.swift */; };
+		C04500000000000000000061 /* MacCompanionScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000060 /* MacCompanionScene.swift */; };
 		C0450000000000000000005D /* ItemsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000005C /* ItemsViewModel.swift */; };
 		C0450000000000000000005B /* ItemDetailViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000005A /* ItemDetailViewModel.swift */; };
 		C04500000000000000000059 /* PickerMediaImports.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000058 /* PickerMediaImports.swift */; };
@@ -27,6 +29,8 @@
 		C0450000000000000000000A /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = APIModels.swift; path = MyWardrobeHelperiOS/Models/APIModels.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000B /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = APIClient.swift; path = MyWardrobeHelperiOS/Networking/APIClient.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000C /* MediaUploadClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaUploadClient.swift; path = MyWardrobeHelperiOS/Networking/MediaUploadClient.swift; sourceTree = SOURCE_ROOT; };
+		C04500000000000000000062 /* MacClipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacClipboard.swift; path = MyWardrobeHelperiOS/Features/Mac/MacClipboard.swift; sourceTree = SOURCE_ROOT; };
+		C04500000000000000000060 /* MacCompanionScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacCompanionScene.swift; path = MyWardrobeHelperiOS/Features/Mac/MacCompanionScene.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000005C /* ItemsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ItemsViewModel.swift; path = MyWardrobeHelperiOS/Features/Items/ItemsViewModel.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000005A /* ItemDetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ItemDetailViewModel.swift; path = MyWardrobeHelperiOS/Features/Items/ItemDetailViewModel.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000058 /* PickerMediaImports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PickerMediaImports.swift; path = MyWardrobeHelperiOS/Features/Items/PickerMediaImports.swift; sourceTree = SOURCE_ROOT; };
@@ -102,6 +106,8 @@
 				C0450000000000000000000A /* APIModels.swift */,
 				C0450000000000000000000B /* APIClient.swift */,
 				C0450000000000000000000C /* MediaUploadClient.swift */,
+				C04500000000000000000062 /* MacClipboard.swift */,
+				C04500000000000000000060 /* MacCompanionScene.swift */,
 				C0450000000000000000005C /* ItemsViewModel.swift */,
 				C0450000000000000000005A /* ItemDetailViewModel.swift */,
 				C04500000000000000000058 /* PickerMediaImports.swift */,
@@ -271,6 +277,8 @@
 				C04500000000000000000014 /* APIModels.swift in Sources */,
 				C04500000000000000000015 /* APIClient.swift in Sources */,
 				C04500000000000000000016 /* MediaUploadClient.swift in Sources */,
+				C04500000000000000000063 /* MacClipboard.swift in Sources */,
+				C04500000000000000000061 /* MacCompanionScene.swift in Sources */,
 				C0450000000000000000005D /* ItemsViewModel.swift in Sources */,
 				C0450000000000000000005B /* ItemDetailViewModel.swift in Sources */,
 				C04500000000000000000059 /* PickerMediaImports.swift in Sources */,

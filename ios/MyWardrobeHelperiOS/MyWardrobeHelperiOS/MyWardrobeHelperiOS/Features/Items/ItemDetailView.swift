@@ -221,6 +221,7 @@ struct ItemDetailView: View {
                 mediaPickerError = error.localizedDescription
             }
         }
+        .fileDialogDefaultDirectory(URL.documentsDirectory)
         #endif
         .onChange(of: selectedMediaItems) { _, items in
             guard !items.isEmpty else { return }

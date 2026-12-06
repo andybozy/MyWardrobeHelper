@@ -6,7 +6,7 @@ final class TagsViewModel: ObservableObject {
     @Published var tagType = "nfc"
     @Published var externalIdentifier = ""
     @Published var isResolving = false
-    @Published var statusMessage = "Resolve a backend tag manually or use the scanner placeholder."
+    @Published var statusMessage = "Enter a tag identifier to look it up."
     @Published var resolvedTag: ResolvedPhysicalTagResponse?
 
     private let apiClient: APIClient
@@ -29,6 +29,7 @@ final class TagsViewModel: ObservableObject {
     }
 
     func resolveTag(baseURLString: String) async {
+        guard !isResolving else { return }
         let trimmedIdentifier = externalIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedIdentifier.isEmpty else {
             statusMessage = "Enter a tag identifier first."

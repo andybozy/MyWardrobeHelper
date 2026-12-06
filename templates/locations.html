@@ -13,6 +13,7 @@
     <article class="panel">
         <h3>Create Location</h3>
         <form method="post" action="/locations" class="item-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label>
                 <span>Name</span>
                 <input type="text" name="name" required>

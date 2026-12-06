@@ -1,20 +1,26 @@
+mod operator_sessions;
+
 use askama::Template;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::Router;
+use axum::body::{Body, to_bytes};
 use axum::extract::Request;
-use axum::extract::{ConnectInfo, Form, Multipart, OriginalUri, Path, Query, State};
+use axum::extract::rejection::FormRejection;
+use axum::extract::{
+    ConnectInfo, Extension, Form, FromRequest, Multipart, OriginalUri, Path, Query, State,
+};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use mime_guess::MimeGuess;
-use ring::rand::SecureRandom;
 use serde::Deserialize;
 use tokio::net::TcpListener;
+
+use operator_sessions::{CsrfToken, OperatorSessions};
 
 use crate::api;
 use crate::app::{self, AppContext};
@@ -36,92 +42,21 @@ struct WebState {
 }
 
 const OPERATOR_COOKIE: &str = "mwh_operator";
-
-#[derive(Clone, Default)]
-struct OperatorSessions {
-    sessions: Arc<Mutex<HashMap<String, OperatorSession>>>,
-}
-
-#[derive(Clone, Copy)]
-struct OperatorSession {
-    created_at: Instant,
-    last_seen_at: Instant,
-}
-
-impl OperatorSessions {
-    fn create(&self, replace: Option<&str>) -> AppResult<String> {
-        let mut token_bytes = [0u8; 32];
-        ring::rand::SystemRandom::new()
-            .fill(&mut token_bytes)
-            .map_err(|_| AppError::config("operating system randomness is unavailable"))?;
-        let token = token_bytes
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        let digest = hex_sha256(token.as_bytes());
-        let mut sessions = self.sessions.lock().expect("operator session lock");
-        let now = Instant::now();
-        sessions.retain(|_, session| session.is_live(now));
-        if let Some(token) = replace {
-            sessions.remove(&hex_sha256(token.as_bytes()));
-        }
-        if sessions.len() >= 256 {
-            return Err(AppError::config("too many active local operator sessions"));
-        }
-        sessions.insert(
-            digest,
-            OperatorSession {
-                created_at: now,
-                last_seen_at: now,
-            },
-        );
-        Ok(token)
-    }
-
-    fn revoke(&self, token: &str) {
-        self.sessions
-            .lock()
-            .expect("operator session lock")
-            .remove(&hex_sha256(token.as_bytes()));
-    }
-
-    fn authorize(&self, token: &str) -> bool {
-        let mut sessions = self.sessions.lock().expect("operator session lock");
-        let now = Instant::now();
-        sessions.retain(|_, session| session.is_live(now));
-        let Some(session) = sessions.get_mut(&hex_sha256(token.as_bytes())) else {
-            return false;
-        };
-        session.last_seen_at = now;
-        true
-    }
-}
-
-impl OperatorSession {
-    fn is_live(&self, now: Instant) -> bool {
-        now.duration_since(self.last_seen_at).as_secs() < 30 * 60
-            && now.duration_since(self.created_at).as_secs() < 8 * 60 * 60
-    }
-}
-
-fn hex_sha256(value: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-
-    Sha256::digest(value)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
+const LOGIN_COOKIE: &str = "mwh_login";
+const CSRF_FIELD: &str = "csrf_token";
+const MAX_FORM_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Template)]
 #[template(path = "login.html")]
 struct OperatorLoginTemplate {
+    csrf_token: String,
     error_message: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct OperatorLoginForm {
     credential: String,
+    csrf_token: String,
 }
 
 #[derive(Debug, Clone)]
@@ -432,6 +367,7 @@ struct ItemsTemplate {
 #[derive(Template)]
 #[template(path = "item_form.html")]
 struct ItemFormTemplate {
+    csrf_token: String,
     page_title: &'static str,
     nav_home_active: bool,
     nav_items_active: bool,
@@ -452,6 +388,7 @@ struct ItemFormTemplate {
 #[derive(Template)]
 #[template(path = "item_detail.html")]
 struct ItemDetailTemplate {
+    csrf_token: String,
     page_title: String,
     nav_home_active: bool,
     nav_items_active: bool,
@@ -472,6 +409,7 @@ struct ItemDetailTemplate {
 #[derive(Template)]
 #[template(path = "locations.html")]
 struct LocationsTemplate {
+    csrf_token: String,
     page_title: &'static str,
     nav_home_active: bool,
     nav_items_active: bool,
@@ -487,6 +425,7 @@ struct LocationsTemplate {
 #[derive(Template)]
 #[template(path = "trips.html")]
 struct TripsTemplate {
+    csrf_token: String,
     page_title: &'static str,
     nav_home_active: bool,
     nav_items_active: bool,
@@ -501,6 +440,7 @@ struct TripsTemplate {
 #[derive(Template)]
 #[template(path = "trip_detail.html")]
 struct TripDetailTemplate {
+    csrf_token: String,
     page_title: String,
     nav_home_active: bool,
     nav_items_active: bool,
@@ -602,7 +542,10 @@ pub fn loopback_router(context: AppContext, pairing: api::PairingRateLimit) -> R
     };
 
     let browser = public_browser_routes()
-        .merge(operator_browser_routes().route_layer(middleware::from_fn(require_operator)));
+        .merge(
+            operator_browser_routes().route_layer(middleware::from_fn(require_operator_form_csrf)),
+        )
+        .merge(operator_multipart_routes().route_layer(middleware::from_fn(require_operator)));
     browser
         .with_state(WebState {
             context: context.clone(),
@@ -616,6 +559,7 @@ pub fn loopback_router(context: AppContext, pairing: api::PairingRateLimit) -> R
         )
         .nest("/api/v1", api::loopback_router(context, pairing))
         .layer(middleware::from_fn_with_state(boundary, loopback_boundary))
+        .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(request_logging_middleware))
 }
 
@@ -645,7 +589,6 @@ fn operator_browser_routes() -> Router<WebState> {
             "/items/{id}/edit",
             get(item_edit_handler).post(item_update_handler),
         )
-        .route("/items/{id}/media", post(item_media_upload_handler))
         .route(
             "/items/{id}/media/{media_id}/delete",
             post(item_media_delete_handler),
@@ -671,6 +614,67 @@ fn operator_browser_routes() -> Router<WebState> {
             "/devices/pairing",
             get(operator_pairing_page).post(operator_pairing_handler),
         )
+}
+
+fn operator_multipart_routes() -> Router<WebState> {
+    Router::new().route("/items/{id}/media", post(item_media_upload_handler))
+}
+
+fn safe_method(method: &Method) -> bool {
+    matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+#[derive(Deserialize)]
+struct CsrfForm {
+    csrf_token: String,
+}
+
+async fn require_operator_form_csrf(request: Request, next: Next) -> Response {
+    if safe_method(request.method())
+        || request
+            .extensions()
+            .get::<api::OperatorPrincipal>()
+            .is_none()
+    {
+        return require_operator(request, next).await;
+    }
+    let Some(token) = request.extensions().get::<CsrfToken>().cloned() else {
+        return csrf_denial(&request);
+    };
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = to_bytes(body, MAX_FORM_BYTES).await else {
+        return no_store(StatusCode::PAYLOAD_TOO_LARGE.into_response());
+    };
+    let mut proof = Request::new(Body::from(bytes.clone()));
+    *proof.method_mut() = parts.method.clone();
+    *proof.headers_mut() = parts.headers.clone();
+    let valid = Form::<CsrfForm>::from_request(proof, &())
+        .await
+        .is_ok_and(|Form(form)| token.matches(&form.csrf_token));
+    let request = Request::from_parts(parts, Body::from(bytes));
+    if !valid {
+        return csrf_denial(&request);
+    }
+    require_operator(request, next).await
+}
+
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (
+            "content-security-policy",
+            "default-src 'self'; base-uri 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'",
+        ),
+        ("referrer-policy", "same-origin"),
+        ("x-frame-options", "DENY"),
+        ("x-content-type-options", "nosniff"),
+    ] {
+        headers
+            .entry(name)
+            .or_insert(HeaderValue::from_static(value));
+    }
+    response
 }
 
 async fn require_operator(request: Request, next: Next) -> Response {
@@ -738,26 +742,31 @@ async fn loopback_boundary(
     }
 
     let operator =
-        operator_cookie(request.headers()).is_some_and(|token| boundary.sessions.authorize(token));
-    let safe = matches!(
-        *request.method(),
-        Method::GET | Method::HEAD | Method::OPTIONS
-    );
-    if !safe
-        && (operator || original_uri.path() == "/login")
-        && !has_exact_header(request.headers(), header::ORIGIN, &boundary.origin)
-    {
-        return boundary_denial(
-            &request,
-            "CSRF_INVALID",
-            "The request origin does not match the local browser.",
-        );
+        operator_cookie(request.headers()).and_then(|token| boundary.sessions.authorize(token));
+    if !safe_method(request.method()) {
+        if (operator.is_some() || original_uri.path() == "/login")
+            && !has_exact_header(request.headers(), header::ORIGIN, &boundary.origin)
+        {
+            return boundary_denial(
+                &request,
+                "CSRF_INVALID",
+                "The request origin does not match the local browser.",
+            );
+        }
+        if let Some(token) = &operator
+            && original_uri.path().starts_with("/api/v1/")
+            && !header_csrf_matches(request.headers(), token)
+        {
+            return csrf_denial(&request);
+        }
     }
 
-    if operator {
+    if let Some(token) = operator {
         request.extensions_mut().insert(api::OperatorPrincipal);
+        request.extensions_mut().insert(token);
     } else {
         request.extensions_mut().remove::<api::OperatorPrincipal>();
+        request.extensions_mut().remove::<CsrfToken>();
     }
     next.run(request).await
 }
@@ -771,42 +780,69 @@ fn has_exact_header(headers: &HeaderMap, name: header::HeaderName, expected: &st
         && values.next().is_none()
 }
 
+fn header_csrf_matches(headers: &HeaderMap, token: &CsrfToken) -> bool {
+    let mut proofs = headers.get_all("x-csrf-token").iter();
+    proofs
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|proof| token.matches(proof))
+        && proofs.next().is_none()
+}
+
+fn csrf_denial(request: &Request) -> Response {
+    boundary_denial(
+        request,
+        "CSRF_INVALID",
+        "The form token is missing or invalid. Reload the page and try again.",
+    )
+}
+
 fn boundary_denial(request: &Request, code: &'static str, message: &'static str) -> Response {
     let uri = request
         .extensions()
         .get::<OriginalUri>()
         .map_or(request.uri(), |value| &value.0);
-    if uri.path().starts_with("/api/v1/") {
+    let response = if uri.path().starts_with("/api/v1/") {
         api::forbidden_response(code, message)
     } else {
         (StatusCode::FORBIDDEN, message).into_response()
-    }
+    };
+    no_store(response)
 }
 
 fn operator_cookie(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| cookie_value(value, OPERATOR_COOKIE))
+    browser_cookie_value(headers, OPERATOR_COOKIE)
+}
+
+fn browser_cookie_value<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
+    let mut values = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(|header| header.split(';'))
+        .filter_map(|cookie| {
+            let (name, value) = cookie.trim().split_once('=')?;
+            (name == key).then_some(value)
+        });
+    let token = values.next()?;
+    values.next().is_none().then_some(token)
 }
 
 #[cfg(test)]
 fn router(context: AppContext) -> Router {
     let media = media_routes(&context);
+    let sessions = OperatorSessions::default();
+    let cookie = sessions.create(None).unwrap();
+    let csrf = sessions.authorize(&cookie).unwrap();
     public_browser_routes()
         .merge(operator_browser_routes())
+        .merge(operator_multipart_routes())
         .with_state(WebState {
             context,
-            operator_sessions: OperatorSessions::default(),
+            operator_sessions: sessions,
         })
         .merge(media)
-}
-
-fn cookie_value<'a>(cookie_header: &'a str, key: &str) -> Option<&'a str> {
-    cookie_header.split(';').find_map(|cookie| {
-        let (name, value) = cookie.trim().split_once('=')?;
-        (name == key).then_some(value)
-    })
+        .layer(Extension(csrf))
 }
 
 fn no_store(mut response: Response) -> Response {
@@ -816,58 +852,100 @@ fn no_store(mut response: Response) -> Response {
     response
 }
 
-async fn operator_login_page() -> Response {
-    no_store(
-        Html(
-            OperatorLoginTemplate {
-                error_message: None,
-            }
-            .render()
-            .expect("render operator login template"),
-        )
-        .into_response(),
+fn encode_browser_cookie(name: &str, value: &str, path: &str, max_age: u32) -> HeaderValue {
+    // The operator listener is HTTP on loopback. HTTPS is scoped to the separate device router.
+    HeaderValue::from_str(&format!(
+        "{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Strict"
+    ))
+    .expect("generated cookie values contain only ASCII hex")
+}
+
+fn render_login(
+    sessions: &OperatorSessions,
+    replace: Option<&str>,
+    status: StatusCode,
+    error_message: Option<String>,
+) -> Result<Response, StatusCode> {
+    let (id, csrf) = sessions
+        .create_login(replace)
+        .map_err(internal_error_status)?;
+    let html = OperatorLoginTemplate {
+        error_message,
+        csrf_token: csrf.as_str().to_owned(),
+    }
+    .render()
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut response = (status, Html(html)).into_response();
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        encode_browser_cookie(LOGIN_COOKIE, &id, "/login", 600),
+    );
+    Ok(no_store(response))
+}
+
+async fn operator_login_page(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+) -> Result<Response, StatusCode> {
+    render_login(
+        &state.operator_sessions,
+        browser_cookie_value(&headers, LOGIN_COOKIE),
+        StatusCode::OK,
+        None,
     )
 }
 
 async fn operator_login_handler(
     State(state): State<WebState>,
     headers: HeaderMap,
-    Form(form): Form<OperatorLoginForm>,
-) -> Result<impl IntoResponse, StatusCode> {
+    form: Result<Form<OperatorLoginForm>, FormRejection>,
+) -> Result<Response, StatusCode> {
+    let csrf_denial = || {
+        no_store(
+            (
+                StatusCode::FORBIDDEN,
+                "The sign-in token is missing or invalid. Reload the page and try again.",
+            )
+                .into_response(),
+        )
+    };
+    let Ok(Form(form)) = form else {
+        return Ok(csrf_denial());
+    };
+    let verified = browser_cookie_value(&headers, LOGIN_COOKIE)
+        .is_some_and(|id| state.operator_sessions.consume_login(id, &form.csrf_token));
+    if !verified {
+        return Ok(csrf_denial());
+    }
+
     let valid = crate::services::operator_login::consume(
         &state.context.layout.database_file,
         &form.credential,
     )
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(internal_error_status)?;
     if !valid {
-        return Ok(no_store(
-            (
-                StatusCode::UNAUTHORIZED,
-                Html(
-                    OperatorLoginTemplate {
-                        error_message: Some(
-                            "The one-time local credential is invalid or expired.".to_string(),
-                        ),
-                    }
-                    .render()
-                    .expect("render operator login template"),
-                ),
-            )
-                .into_response(),
-        ));
+        return render_login(
+            &state.operator_sessions,
+            None,
+            StatusCode::UNAUTHORIZED,
+            Some("The one-time local credential is invalid or expired.".to_string()),
+        );
     }
 
     let token = state
         .operator_sessions
         .create(operator_cookie(&headers))
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(internal_error_status)?;
     let mut response = Redirect::to("/").into_response();
-    let cookie = HeaderValue::from_str(&format!(
-        "{OPERATOR_COOKIE}={token}; Path=/; Max-Age=28800; HttpOnly; SameSite=Strict"
-    ))
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    response.headers_mut().insert(header::SET_COOKIE, cookie);
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        encode_browser_cookie(OPERATOR_COOKIE, &token, "/", 28_800),
+    );
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        encode_browser_cookie(LOGIN_COOKIE, "", "/login", 0),
+    );
     Ok(no_store(response))
 }
 
@@ -881,7 +959,7 @@ async fn operator_logout_handler(
     let mut response = Redirect::to("/login").into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
-        HeaderValue::from_static("mwh_operator=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"),
+        encode_browser_cookie(OPERATOR_COOKIE, "", "/", 0),
     );
     no_store(response)
 }
@@ -889,6 +967,7 @@ async fn operator_logout_handler(
 #[derive(Template)]
 #[template(path = "pairing.html")]
 struct OperatorPairingTemplate {
+    csrf_token: String,
     code: Option<String>,
     expires_at: Option<String>,
 }
@@ -898,12 +977,13 @@ struct OperatorPairingForm {
     requested_device_name: Option<String>,
 }
 
-async fn operator_pairing_page() -> Response {
-    render_pairing(None, None)
+async fn operator_pairing_page(Extension(csrf): Extension<CsrfToken>) -> Response {
+    render_pairing(&csrf, None, None)
 }
 
 async fn operator_pairing_handler(
     State(state): State<WebState>,
+    Extension(csrf): Extension<CsrfToken>,
     Form(form): Form<OperatorPairingForm>,
 ) -> Result<Response, StatusCode> {
     let approval = state
@@ -915,15 +995,20 @@ async fn operator_pairing_handler(
         .await
         .map_err(invalid_form_status)?;
     Ok(render_pairing(
+        &csrf,
         Some(approval.pairing_code),
         Some(approval.expires_at),
     ))
 }
 
-fn render_pairing(code: Option<String>, expires_at: Option<String>) -> Response {
-    let html = OperatorPairingTemplate { code, expires_at }
-        .render()
-        .expect("render operator pairing template");
+fn render_pairing(csrf: &CsrfToken, code: Option<String>, expires_at: Option<String>) -> Response {
+    let html = OperatorPairingTemplate {
+        csrf_token: csrf.as_str().to_owned(),
+        code,
+        expires_at,
+    }
+    .render()
+    .expect("render operator pairing template");
     ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
 }
 
@@ -1122,8 +1207,12 @@ async fn items_list_handler(
     render_template(&template)
 }
 
-async fn item_new_handler(State(state): State<WebState>) -> Result<Html<String>, StatusCode> {
+async fn item_new_handler(
+    State(state): State<WebState>,
+    Extension(csrf): Extension<CsrfToken>,
+) -> Result<Html<String>, StatusCode> {
     let template = ItemFormTemplate {
+        csrf_token: csrf.as_str().to_owned(),
         page_title: "New Item",
         nav_home_active: false,
         nav_items_active: true,
@@ -1164,6 +1253,7 @@ async fn item_create_handler(
 
 async fn item_detail_handler(
     State(state): State<WebState>,
+    Extension(csrf): Extension<CsrfToken>,
     Path(id): Path<String>,
 ) -> Result<Html<String>, StatusCode> {
     let item = state
@@ -1194,6 +1284,7 @@ async fn item_detail_handler(
     let location_paths = build_location_path_map(&locations);
 
     let template = ItemDetailTemplate {
+        csrf_token: csrf.as_str().to_owned(),
         page_title: format!("Item · {}", item.name),
         nav_home_active: false,
         nav_items_active: true,
@@ -1230,6 +1321,7 @@ async fn item_detail_handler(
 
 async fn item_edit_handler(
     State(state): State<WebState>,
+    Extension(csrf): Extension<CsrfToken>,
     Path(id): Path<String>,
 ) -> Result<Html<String>, StatusCode> {
     let item = state
@@ -1241,6 +1333,7 @@ async fn item_edit_handler(
         .ok_or(StatusCode::NOT_FOUND)?;
 
     let template = ItemFormTemplate {
+        csrf_token: csrf.as_str().to_owned(),
         page_title: "Edit Item",
         nav_home_active: false,
         nav_items_active: true,
@@ -1292,11 +1385,41 @@ async fn item_update_handler(
     Ok(Redirect::to(&format!("/items/{id}")))
 }
 
+async fn verify_multipart_csrf(
+    multipart: &mut Multipart,
+    csrf: &CsrfToken,
+) -> Result<(), StatusCode> {
+    let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| StatusCode::BAD_REQUEST)?
+    else {
+        return Err(StatusCode::FORBIDDEN);
+    };
+    if field.name() != Some(CSRF_FIELD) || field.file_name().is_some() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let proof_length = csrf.as_str().len();
+    let mut proof = Vec::with_capacity(proof_length);
+    while let Some(chunk) = field.chunk().await.map_err(|_| StatusCode::BAD_REQUEST)? {
+        if chunk.len() > proof_length - proof.len() {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        proof.extend_from_slice(&chunk);
+    }
+    if std::str::from_utf8(&proof).is_ok_and(|value| csrf.matches(value)) {
+        return Ok(());
+    }
+    Err(StatusCode::FORBIDDEN)
+}
+
 async fn item_media_upload_handler(
     State(state): State<WebState>,
     Path(id): Path<String>,
+    Extension(csrf): Extension<CsrfToken>,
     mut multipart: Multipart,
 ) -> Result<Redirect, StatusCode> {
+    verify_multipart_csrf(&mut multipart, &csrf).await?;
     let mut caption: Option<String> = None;
     let mut uploads = Vec::new();
 
@@ -1306,6 +1429,9 @@ async fn item_media_upload_handler(
         .map_err(|_| StatusCode::BAD_REQUEST)?
     {
         let field_name = field.name().unwrap_or_default().to_string();
+        if field_name == CSRF_FIELD {
+            return Err(StatusCode::FORBIDDEN);
+        }
         if field_name == "caption" {
             caption = field.text().await.ok();
             continue;
@@ -1400,7 +1526,10 @@ async fn item_move_handler(
     Ok(Redirect::to(&format!("/items/{id}")))
 }
 
-async fn locations_handler(State(state): State<WebState>) -> Result<Html<String>, StatusCode> {
+async fn locations_handler(
+    State(state): State<WebState>,
+    Extension(csrf): Extension<CsrfToken>,
+) -> Result<Html<String>, StatusCode> {
     let locations = state
         .context
         .service
@@ -1410,6 +1539,7 @@ async fn locations_handler(State(state): State<WebState>) -> Result<Html<String>
     let location_paths = build_location_path_map(&locations);
 
     let template = LocationsTemplate {
+        csrf_token: csrf.as_str().to_owned(),
         page_title: "Locations",
         nav_home_active: false,
         nav_items_active: false,
@@ -1459,7 +1589,10 @@ async fn location_create_handler(
     Ok(Redirect::to("/locations"))
 }
 
-async fn trips_handler(State(state): State<WebState>) -> Result<Html<String>, StatusCode> {
+async fn trips_handler(
+    State(state): State<WebState>,
+    Extension(csrf): Extension<CsrfToken>,
+) -> Result<Html<String>, StatusCode> {
     let trips = state
         .context
         .service
@@ -1468,6 +1601,7 @@ async fn trips_handler(State(state): State<WebState>) -> Result<Html<String>, St
         .map_err(internal_error_status)?;
 
     let template = TripsTemplate {
+        csrf_token: csrf.as_str().to_owned(),
         page_title: "Trips",
         nav_home_active: false,
         nav_items_active: false,
@@ -1519,6 +1653,7 @@ async fn trip_create_handler(
 
 async fn trip_detail_handler(
     State(state): State<WebState>,
+    Extension(csrf): Extension<CsrfToken>,
     Path(id): Path<String>,
 ) -> Result<Html<String>, StatusCode> {
     let trip = state
@@ -1542,6 +1677,7 @@ async fn trip_detail_handler(
         .map_err(internal_error_status)?;
 
     let template = TripDetailTemplate {
+        csrf_token: csrf.as_str().to_owned(),
         page_title: format!("Trip · {}", trip.name),
         nav_home_active: false,
         nav_items_active: false,
@@ -2272,36 +2408,96 @@ mod tests {
             ))
     }
 
-    async fn test_login(
+    async fn browser_form(
         app: &Router,
-        layout: &app::AppLayout,
-        prior_cookie: Option<&str>,
-    ) -> String {
-        let credential = crate::services::operator_login::issue(&layout.database_file)
-            .await
-            .expect("issue a throwaway login credential");
-        let mut request = local_request(Method::POST, "/login")
-            .header(header::ORIGIN, TEST_ORIGIN)
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-        if let Some(cookie) = prior_cookie {
+        path: &str,
+        cookie: Option<&str>,
+    ) -> (Option<String>, String) {
+        let mut request = local_request(Method::GET, path);
+        if let Some(cookie) = cookie {
             request = request.header(header::COOKIE, cookie);
         }
         let response = app
             .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            response.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .contains("frame-ancestors 'none'")
+        );
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let cookie = response.headers().get(header::SET_COOKIE).map(|cookie| {
+            let cookie = cookie.to_str().unwrap();
+            assert!(cookie.contains("; HttpOnly"));
+            assert!(cookie.contains("; SameSite=Strict"));
+            assert!(!cookie.contains("Domain="));
+            assert!(!cookie.contains("; Secure"));
+            cookie.split_once(';').unwrap().0.to_owned()
+        });
+        let bytes = to_bytes(response.into_body(), 262_144).await.unwrap();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        let token = html
+            .split_once(r#"name="csrf_token" value=""#)
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0;
+        assert_eq!(token.len(), 64);
+        (cookie, token.to_owned())
+    }
+
+    async fn test_login(
+        app: &Router,
+        layout: &app::AppLayout,
+        previous: Option<&str>,
+    ) -> (String, String) {
+        let (login_cookie, token) = browser_form(app, "/login", None).await;
+        let mut cookies = login_cookie.unwrap();
+        if let Some(previous) = previous {
+            cookies.push_str("; ");
+            cookies.push_str(previous);
+        }
+        let credential = crate::services::operator_login::issue(&layout.database_file)
+            .await
+            .unwrap();
+        let response = app
+            .clone()
             .oneshot(
-                request
-                    .body(Body::from(format!("credential={credential}")))
+                local_request(Method::POST, "/login")
+                    .header(header::ORIGIN, TEST_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(header::COOKIE, cookies)
+                    .body(Body::from(format!(
+                        "credential={credential}&csrf_token={token}"
+                    )))
                     .unwrap(),
             )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
         assert_eq!(response.headers()[header::LOCATION], "/");
-        let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        let mut cookies = response.headers().get_all(header::SET_COOKIE).iter();
+        let cookie = cookies.next().unwrap().to_str().unwrap();
         assert!(cookie.contains("; HttpOnly"));
         assert!(cookie.contains("; SameSite=Strict"));
         assert!(!cookie.contains("Domain="));
-        cookie.split_once(';').unwrap().0.to_owned()
+        assert!(
+            cookies
+                .next()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("mwh_login=; Path=/login; Max-Age=0")
+        );
+        let cookie = cookie.split_once(';').unwrap().0.to_owned();
+        let (_, csrf) = browser_form(app, "/devices/pairing", Some(&cookie)).await;
+        (cookie, csrf)
     }
 
     #[tokio::test]
@@ -2427,8 +2623,8 @@ mod tests {
                 .unwrap()
         );
 
-        let first = test_login(&app, &layout, None).await;
-        let cookie = test_login(&app, &layout, Some(&first)).await;
+        let (first, old_csrf) = test_login(&app, &layout, None).await;
+        let (cookie, csrf) = test_login(&app, &layout, Some(&first)).await;
         let stale = app
             .clone()
             .oneshot(
@@ -2441,16 +2637,25 @@ mod tests {
             .unwrap();
         assert_eq!(stale.status(), StatusCode::SEE_OTHER);
 
-        for origin in [None, Some("http://127.0.0.1:9999")] {
+        for origin in [None, Some("http://127.0.0.1:9999"), Some(TEST_ORIGIN)] {
             let mut request = local_request(Method::POST, "/devices/pairing")
                 .header(header::COOKIE, &cookie)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
             if let Some(origin) = origin {
                 request = request.header(header::ORIGIN, origin);
             }
+            let supplied_token = if origin == Some(TEST_ORIGIN) {
+                &old_csrf
+            } else {
+                &csrf
+            };
             let response = app
                 .clone()
-                .oneshot(request.body(Body::empty()).unwrap())
+                .oneshot(
+                    request
+                        .body(Body::from(format!("csrf_token={supplied_token}")))
+                        .unwrap(),
+                )
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -2471,7 +2676,9 @@ mod tests {
                     .header(header::COOKIE, &cookie)
                     .header(header::ORIGIN, TEST_ORIGIN)
                     .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                    .body(Body::from("requested_device_name=Fixture"))
+                    .body(Body::from(format!(
+                        "csrf_token={csrf}&requested_device_name=Fixture"
+                    )))
                     .unwrap(),
             )
             .await
@@ -2530,7 +2737,8 @@ mod tests {
                 local_request(Method::POST, "/logout")
                     .header(header::COOKIE, &cookie)
                     .header(header::ORIGIN, TEST_ORIGIN)
-                    .body(Body::empty())
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("csrf_token={csrf}")))
                     .unwrap(),
             )
             .await
@@ -2552,6 +2760,266 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after.status(), StatusCode::SEE_OTHER);
+    }
+
+    #[tokio::test]
+    async fn csrf_login_checks_prelogin_cookie_origin_and_single_use() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = browser_form(&app, "/login", None).await;
+        let (other, _) = browser_form(&app, "/login", None).await;
+        let cookie = cookie.unwrap();
+        let other = other.unwrap();
+        let database = &context.layout.database_file;
+        let credential = crate::services::operator_login::issue(database)
+            .await
+            .unwrap();
+
+        for (request_cookie, origin, proof) in [
+            (Some(cookie.as_str()), TEST_ORIGIN, None),
+            (Some(other.as_str()), TEST_ORIGIN, Some(csrf.as_str())),
+            (
+                Some(cookie.as_str()),
+                "https://example.invalid",
+                Some(csrf.as_str()),
+            ),
+            (None, TEST_ORIGIN, Some(csrf.as_str())),
+        ] {
+            let mut request = local_request(Method::POST, "/login")
+                .header(header::ORIGIN, origin)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            let mut form = format!("credential={credential}");
+            if let Some(request_cookie) = request_cookie {
+                request = request.header(header::COOKIE, request_cookie);
+            }
+            if let Some(proof) = proof {
+                form.push_str(&format!("&csrf_token={proof}"));
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::from(form)).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        }
+
+        let sign_in = |credential: &str| {
+            local_request(Method::POST, "/login")
+                .header(header::ORIGIN, TEST_ORIGIN)
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "credential={credential}&csrf_token={csrf}"
+                )))
+                .unwrap()
+        };
+        let response = app.clone().oneshot(sign_in(&credential)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let fresh = crate::services::operator_login::issue(database)
+            .await
+            .unwrap();
+        let response = app.oneshot(sign_in(&fresh)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(
+            crate::services::operator_login::consume(database, &fresh)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn csrf_browser_and_cookie_api_mutations_fail_before_wardrobe_changes() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let item = context
+            .service
+            .create_item(blank_new_item("Protected fixture"))
+            .await
+            .unwrap();
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = test_login(&app, &context.layout, None).await;
+
+        let paths = [
+            "/items".to_owned(),
+            format!("/items/{}/edit", item.id),
+            format!("/items/{}/move", item.id),
+            format!("/items/{}/delete", item.id),
+            format!("/items/{}/media/example/delete", item.id),
+            "/locations".into(),
+            "/trips".into(),
+            "/trips/example/edit".into(),
+            "/trips/example/items".into(),
+            "/trips/example/items/entry/edit".into(),
+            "/trips/example/items/entry/delete".into(),
+            "/devices/pairing".into(),
+            "/logout".into(),
+        ];
+        for path in &paths {
+            for (origin, body) in [
+                (TEST_ORIGIN, "name=Changed&location_type=Closet".into()),
+                (
+                    TEST_ORIGIN,
+                    "csrf_token=invalid&name=Changed&location_type=Closet".into(),
+                ),
+                (
+                    "https://example.invalid",
+                    format!("csrf_token={csrf}&name=Changed&location_type=Closet"),
+                ),
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        local_request(Method::POST, path)
+                            .header(header::COOKIE, &cookie)
+                            .header(header::ORIGIN, origin)
+                            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                            .body(Body::from(body))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+                assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            }
+        }
+
+        for (method, path) in [
+            (Method::POST, "/api/v1/items/analyze-photo"),
+            (Method::POST, "/api/v1/items/import-suggestion"),
+            (Method::POST, "/api/v1/pairing-approvals"),
+            (Method::DELETE, "/api/v1/trusted-devices/example"),
+        ] {
+            for (origin, proof) in [
+                (TEST_ORIGIN, None),
+                (TEST_ORIGIN, Some("invalid")),
+                ("https://example.invalid", Some(csrf.as_str())),
+            ] {
+                let mut request = local_request(method.clone(), path)
+                    .header(header::COOKIE, &cookie)
+                    .header(header::ORIGIN, origin)
+                    .header(header::CONTENT_TYPE, "application/json");
+                if let Some(proof) = proof {
+                    request = request.header("x-csrf-token", proof);
+                }
+                let response = app
+                    .clone()
+                    .oneshot(request.body(Body::from("{}")).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+                let request_id = response.headers()["x-request-id"].clone();
+                let body = to_bytes(response.into_body(), 2048).await.unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["error"]["code"], "CSRF_INVALID");
+                assert_eq!(body["error"]["request_id"], request_id.to_str().unwrap());
+            }
+        }
+
+        let current = context.service.get_item(&item.id).await.unwrap().unwrap();
+        assert_eq!(current.name, "Protected fixture");
+        assert_eq!(context.service.list_items().await.unwrap().len(), 1);
+        assert!(context.service.list_locations().await.unwrap().is_empty());
+        assert!(context.service.list_trips().await.unwrap().is_empty());
+        assert!(
+            context
+                .service
+                .list_pairing_approvals()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let new_item = app
+            .clone()
+            .oneshot(
+                local_request(Method::POST, "/items")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::ORIGIN, TEST_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("csrf_token={csrf}&name=Valid+fixture")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(new_item.status(), StatusCode::SEE_OTHER);
+        let approval = app
+            .oneshot(
+                local_request(Method::POST, "/api/v1/pairing-approvals")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::ORIGIN, TEST_ORIGIN)
+                    .header("x-csrf-token", &csrf)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(approval.status(), StatusCode::CREATED);
+        assert_eq!(context.service.list_items().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn csrf_multipart_checks_first_part_then_preserves_upload_stream() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let item = context
+            .service
+            .create_item(blank_new_item("Media fixture"))
+            .await
+            .unwrap();
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = test_login(&app, &context.layout, None).await;
+        let path = format!("/items/{}/media", item.id);
+        let part = |proof: &str| {
+            format!(
+                "--fixture\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\n{proof}\r\n"
+            )
+        };
+        let file = "--fixture\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nsynthetic image content\r\n";
+        let upload = |origin: &str, body: String| {
+            local_request(Method::POST, &path)
+                .header(header::COOKIE, &cookie)
+                .header(header::ORIGIN, origin)
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=fixture",
+                )
+                .body(Body::from(format!("{body}--fixture--\r\n")))
+                .unwrap()
+        };
+
+        for (origin, body) in [
+            (TEST_ORIGIN, file.to_owned()),
+            (TEST_ORIGIN, format!("{}{file}", part("invalid"))),
+            (TEST_ORIGIN, format!("{file}{}", part(&csrf))),
+            (TEST_ORIGIN, format!("{}{file}{}", part(&csrf), part(&csrf))),
+            ("https://example.invalid", format!("{}{file}", part(&csrf))),
+        ] {
+            let response = app.clone().oneshot(upload(origin, body)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert!(
+                context
+                    .service
+                    .list_item_media(&item.id)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        let response = app
+            .oneshot(upload(TEST_ORIGIN, format!("{}{file}", part(&csrf))))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let files = context.service.list_item_media(&item.id).await.unwrap();
+        assert_eq!(files.len(), 1);
+        let bytes = MediaStorage::new(context.layout.root)
+            .read_relative(&files[0].relative_file_path)
+            .await
+            .unwrap();
+        assert!(bytes.as_slice() == b"synthetic image content");
     }
 
     fn blank_new_item(name: &str) -> NewItem {

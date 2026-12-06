@@ -8,6 +8,7 @@
   const status = document.getElementById("item-photo-analysis-status");
   const warnings = document.getElementById("item-photo-analysis-warnings");
   const endpoint = form.dataset.analysisEndpoint;
+  const analysisCsrfToken = form.dataset.csrfToken;
   const bootstrapPrompt = document.getElementById(
     "item-suggestion-bootstrap-prompt",
   );
@@ -15,6 +16,7 @@
   const importForm = document.getElementById("item-suggestion-import-form");
   const importInput = document.getElementById("item-suggestion-import-input");
   const importEndpoint = importForm ? importForm.dataset.importEndpoint : "";
+  const importCsrfToken = importForm ? importForm.dataset.csrfToken : "";
 
   const fieldMap = {
     name: "input[name='name']",
@@ -100,6 +102,11 @@
       return;
     }
 
+    if (!analysisCsrfToken) {
+      status.textContent = "Reload the page to continue.";
+      return;
+    }
+
     const file = input.files && input.files[0];
     if (!file) {
       status.textContent = "Choose an image first.";
@@ -116,6 +123,8 @@
     try {
       const response = await fetch(endpoint, {
         method: "POST",
+        mode: "same-origin",
+        headers: { "X-CSRF-Token": analysisCsrfToken },
         body,
       });
 
@@ -171,6 +180,11 @@
       return;
     }
 
+    if (!importCsrfToken) {
+      status.textContent = "Reload the page to continue.";
+      return;
+    }
+
     const content = importInput && typeof importInput.value === "string"
       ? importInput.value.trim()
       : "";
@@ -186,8 +200,10 @@
     try {
       const response = await fetch(importEndpoint, {
         method: "POST",
+        mode: "same-origin",
         headers: {
           "Content-Type": "application/json",
+          "X-CSRF-Token": importCsrfToken,
         },
         body: JSON.stringify({ content }),
       });

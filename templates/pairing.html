@@ -21,11 +21,13 @@
         <p>Generate a one-time code for the Apple companion app. It expires in ten minutes.</p>
         {% endif %}
         <form method="post" action="/devices/pairing">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label for="device-name">Device name (optional)</label>
             <input id="device-name" name="requested_device_name" type="text">
             <button type="submit">Generate pairing code</button>
         </form>
         <form method="post" action="/logout">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button type="submit">Sign out</button>
         </form>
     </section>

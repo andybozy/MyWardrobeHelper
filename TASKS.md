@@ -33,8 +33,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | CON-002 | P0 | Contract deficiency | DONE | Shared contract | CON-001, TEST-APPLE-001 | Canonical cross-transport contract and fixtures |
 | AUTH-001 | P0 | Security blocker | DONE | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
 | AUTH-002 | P0 | Security blocker | DONE | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
-| AUTH-003 | P0 | Security blocker | READY | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
-| SAFE-001 | P0 | Security blocker | READY | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
+| AUTH-003 | P0 | Security blocker | DONE | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
+| SAFE-001 | P0 | Security blocker | IN PROGRESS | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
 | PATCH-001 | P0 | Reproduced defect | BLOCKED | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
 | MEDIA-001 | P0 | Reproduced defect | BLOCKED | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
@@ -385,7 +385,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### AUTH-003 — Protect server-rendered mutations against CSRF
 
-- Status: `READY` after SEC-047
+- Status: `DONE` in SEC-048
 - Owner: web security owner
 - Affected paths: `src/web/mod.rs`, templates/forms, middleware/session code, web integration tests, security documentation
 - Dependencies: AUTH-002
@@ -396,10 +396,11 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
   - Relevant response security headers are present without breaking local operation.
 - Verification: focused positive/negative HTTP integration tests and browser form smoke once an interactive browser is available.
 - Baseline evidence: no auth/CSRF middleware; browser-controller QA environmentally unavailable during audit.
+- Completion evidence: 2026-12-06, V-RUST passed 129 tests. Twenty web tests verified per-session and pre-login tokens, Host/Origin checks and failure paths before mutation. Real Chrome DOM tests on disposable data passed login, JavaScript suggestion import, creation and PNG upload.
 
 ### SAFE-001 — Secure local storage and diagnostics
 
-- Status: `READY` after SEC-047
+- Status: `IN PROGRESS` in SEC-049
 - Owner: server infrastructure owner
 - Affected paths: `src/app/mod.rs`, `src/infra/trusted_device_authority.rs`, logging/server-info handlers, doctor checks, Unix-specific tests, docs
 - Dependencies: AUTH-002

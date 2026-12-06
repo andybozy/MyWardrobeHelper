@@ -13,7 +13,7 @@
     <article class="panel">
         <h3>Item Suggestions</h3>
         <p class="empty-state">Use either the local Codex photo-analysis path or your own ChatGPT account to prefill this item card before saving.</p>
-        <form id="item-photo-analysis-form" class="upload-form" data-analysis-endpoint="{{ analysis_api_url }}">
+        <form id="item-photo-analysis-form" class="upload-form" data-analysis-endpoint="{{ analysis_api_url }}" data-csrf-token="{{ csrf_token }}">
             <label>
                 <span>Photo</span>
                 <input id="item-photo-analysis-input" type="file" name="file" accept="image/*" required>
@@ -30,10 +30,10 @@
         <div class="form-actions">
             <button id="item-suggestion-copy-button" type="button">Copy ChatGPT bootstrap prompt</button>
         </div>
-        <form id="item-suggestion-import-form" class="item-form" data-import-endpoint="{{ suggestion_import_api_url }}">
+        <form id="item-suggestion-import-form" class="item-form" data-import-endpoint="{{ suggestion_import_api_url }}" data-csrf-token="{{ csrf_token }}">
             <label class="wide-field">
                 <span>Pasted ChatGPT response</span>
-                <textarea id="item-suggestion-import-input" name="content" rows="10" placeholder='Paste JSON that starts with {"format":"{{ suggestion_format }}",...}'></textarea>
+                <textarea id="item-suggestion-import-input" rows="10" placeholder='Paste JSON that starts with {"format":"{{ suggestion_format }}",...}'></textarea>
             </label>
             <div class="form-actions">
                 <button type="submit">Import pasted suggestion</button>
@@ -46,6 +46,7 @@
 
     <article class="panel wide-panel">
         <form method="post" action="{{ action_url }}" class="item-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <div class="form-grid">
                 <label>
                     <span>Name</span>

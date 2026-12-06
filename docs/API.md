@@ -32,6 +32,8 @@ The local listener at `http://127.0.0.1:8787` accepts operator and paired device
 
 Operator cookies authorize approval and device/session inventory and the three browser suggestion operations on the local listener. Wardrobe routes and device media downloads accept the lease via `Authorization: Bearer TOKEN`. The external listener accepts only device calls. Forwarded address and protocol headers do not determine the caller's authority or the listener type.
 
+Cookie-authenticated mutations require the exact configured `Origin` and an `X-CSRF-Token` matching the current session. The first-party suggestion page sends this header on its JSON and multipart requests. A missing or mismatched proof returns `403 CSRF_INVALID` with the correlated API error envelope. Read-only cookie calls and device bearer authentication follow their own scopes.
+
 Operational note:
 
 - HTTP responses now include `x-request-id` for easier correlation with `.data/logs/operations.log`

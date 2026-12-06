@@ -12,6 +12,7 @@
         <p class="endpoint"><a href="{{ item.edit_url }}">Edit item</a></p>
         <p class="endpoint-note"><a href="/items">Back to the full item list</a></p>
         <form method="post" action="{{ item.delete_url }}" class="inline-danger-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button type="submit" class="danger-button">Delete item</button>
         </form>
     </aside>
@@ -34,6 +35,7 @@
     <article class="panel wide-panel">
         <h3>Move Item</h3>
         <form method="post" action="{{ item.move_url }}" class="item-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label>
                 <span>Destination</span>
                 <select name="to_location_id">
@@ -99,6 +101,7 @@
                     <em>{{ entry.caption }}</em>
                     {% endif %}
                     <form method="post" action="{{ entry.delete_url }}" class="inline-danger-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <button type="submit" class="danger-button">Delete media</button>
                     </form>
                 </figcaption>
@@ -110,6 +113,7 @@
         {% endif %}
 
         <form method="post" action="{{ item.upload_url }}" enctype="multipart/form-data" class="upload-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <h4>Upload media</h4>
             <label>
                 <span>Caption</span>

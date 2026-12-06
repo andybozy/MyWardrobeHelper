@@ -17,6 +17,7 @@
     <article class="panel">
         <h3>Edit Trip</h3>
         <form method="post" action="/trips/{{ trip.id }}/edit" class="item-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label>
                 <span>Name</span>
                 <input type="text" name="name" value="{{ trip_form.name }}" required>
@@ -52,6 +53,7 @@
     <article class="panel wide-panel">
         <h3>Add Packing Item</h3>
         <form method="post" action="/trips/{{ trip.id }}/items" class="item-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <label>
                 <span>Item</span>
                 <select name="item_id" required>
@@ -93,6 +95,7 @@
                 <td>{{ trip_item.item_name }}</td>
                 <td>
                     <form method="post" action="{{ trip_item.update_url }}" class="inline-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input type="text" name="planned_day" value="{{ trip_item.planned_day }}">
                 </td>
                 <td>
@@ -105,6 +108,7 @@
                         <button type="submit">Save</button>
                     </form>
                     <form method="post" action="{{ trip_item.delete_url }}" class="inline-form is-delete">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <button type="submit">Remove</button>
                     </form>
                     <code>{{ trip_item.id }}</code>

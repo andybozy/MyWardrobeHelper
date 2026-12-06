@@ -12,9 +12,11 @@ cargo run --locked --release -- --data-dir "$wardrobe_data" operator login
 
 Set `wardrobe_data` to the operator's data directory. Enter the returned credential on the sign-in page. It expires after ten minutes and can be used once. Issuing another replaces the previous credential. The browser session uses a host-only, HttpOnly, SameSite=Strict cookie. It expires after 30 minutes idle or eight hours total.
 
+The browser gets a separate, ten-minute sign-in cookie and matching form token. Successful verification consumes the sign-in token and authenticated sign-in rotates the session cookie. Forms, including sign-out and file upload, use a token tied to that session. If a form token expires, reload the page and try again. A cookie stays on the configured loopback host and uses `HttpOnly` and `SameSite=Strict`. The operator listener uses loopback HTTP. The HTTPS device listener uses bearer authentication.
+
 ## Create and redeem an approval
 
-1. From the signed-in browser, open **Pair a device** to issue an approval. A local operator can also submit `POST /api/v1/pairing-approvals` with that session and the loopback origin.
+1. From the signed-in browser, open **Pair a device** to issue an approval. A local operator can also submit `POST /api/v1/pairing-approvals` with the session cookie, exact loopback `Origin` and `X-CSRF-Token` from the form for that session.
 2. Transfer the displayed 12-character code to the Apple device. The backend displays it once, stores its digest and omits the code from later approval listings.
 3. Enter the code in the companion app. An approval lasts ten minutes. Completing enrollment consumes the approval and creates one trusted device in the same database transaction. The external HTTPS connection delivers the certificate and private key once. The Mac and simulator can enroll through the HTTP loopback server on the same host.
 

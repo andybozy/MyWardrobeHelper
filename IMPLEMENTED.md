@@ -745,3 +745,7 @@ Notes:
 ## SEC-047 — Authenticate devices with proof and HTTPS
 
 - AUTH-002. Verify one-use P-256 challenges, enforce expiring and revocable leases, retire old enrollments, and serve the external device API over pinned HTTPS.
+
+## SEC-048 — Protect local browser mutations
+
+- AUTH-003. Require a session-bound CSRF token for forms, login, logout and browser API mutations.

@@ -38,17 +38,17 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | PATCH-001 | P0 | Reproduced defect | DONE | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
 | MEDIA-001 | P0 | Reproduced defect | DONE | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
-| DATA-001 | P1 | Correctness defect | READY | Server | MEDIA-001 | Stable FK/not-found validation semantics |
+| DATA-001 | P1 | Correctness defect | IN PROGRESS | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | BLOCKED | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | BLOCKED | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
 | DATA-004 | P1 | Correctness defect | BLOCKED | Server | DATA-003 | Real calendar-date validation |
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
-| BACKUP-001 | P1 | Integrity risk | READY | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
+| BACKUP-001 | P1 | Integrity risk | DONE | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
 | IOS-002 | P1 | Required behavior | DONE | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
-| IOS-001 | P1 | Required behavior | READY | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
+| IOS-001 | P1 | Required behavior | IN PROGRESS | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
 | IOS-003 | P1 | Required behavior | READY | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
-| MAC-002 | P1 | Required behavior | READY | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
+| MAC-002 | P1 | Required behavior | IN PROGRESS | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | BLOCKED | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
 | CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
@@ -478,7 +478,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### DATA-001 — Normalize foreign-key and missing-resource errors
 
-- Status: `READY`
+- Status: `IN PROGRESS` in SEC-055
 - Owner: server service owner
 - Affected paths: `src/services/mod.rs`, repository queries as needed, API/MCP error mapping, tests/docs
 - Dependencies: MEDIA-001
@@ -540,17 +540,18 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### BACKUP-001 — Prove snapshot-consistent backup and export
 
-- Status: `READY`
+- Status: `DONE` in SEC-061
 - Owner: server persistence owner
 - Affected paths: `src/app/mod.rs`, repository/export helpers, integration tests, operator docs
 - Dependencies: BASE-002, MEDIA-001
 - Acceptance criteria: backup uses a supported SQLite snapshot/backup mechanism; export has a documented consistency boundary; concurrent-write fixtures remain valid and `doctor`/integrity checks pass; media exclusion remains explicit.
 - Verification: fresh/active-WAL/concurrent-write tests, `PRAGMA integrity_check`, count/content assertions, restore-to-throwaway validation.
 - Baseline evidence: idle one-item copy was intact, so failure is not claimed; implementation uses `fs::copy` and consistency under concurrent writes is unproven.
+- Completion evidence: 2026-12-06, V-RUST passed 177 tests. The four backup/WAL cases passed in five consecutive runs after the descriptor-lock correction. A Release CLI produced validated 0600 database and JSON artifacts during active WAL writes. Restoring to a separate disposable directory passed doctor, foreign-key and integrity checks.
 
 ### IOS-001 — Correct item/detail/navigation state
 
-- Status: `READY`
+- Status: `IN PROGRESS` in SEC-062
 - Owner: iOS feature owner
 - Affected paths: item views/view models/navigation and focused tests
 - Dependencies: IOS-002, MEDIA-001
@@ -581,7 +582,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### MAC-002 — Complete the documented Mac companion subset
 
-- Status: `READY`
+- Status: `IN PROGRESS` in SEC-064
 - Owner: macOS feature owner
 - Affected paths: macOS-specific UI/adapters/tests/docs; shared files only through Apple integrator
 - Dependencies: MAC-001, IOS-002, MEDIA-001

@@ -50,9 +50,10 @@ pub(crate) fn ensure_file(path: &Path) -> io::Result<()> {
     open_read(path).map(drop)
 }
 
-pub(crate) fn ensure_private_file(path: &Path) -> io::Result<()> {
-    let file = open_read(path)?;
-    require_owner(&file.metadata()?, 0o177)
+pub(crate) fn ensure_private_file_metadata(path: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    require_regular_file(&metadata)?;
+    require_owner(&metadata, 0o177)
 }
 
 pub(crate) fn write_new(path: &Path, contents: &[u8]) -> io::Result<()> {
@@ -120,12 +121,14 @@ pub(crate) fn inspect_mode(
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
     let path_metadata = fs::symlink_metadata(path)?;
-    if directory {
-        require_directory(&path_metadata)?;
-    } else {
-        require_regular_file(&path_metadata)?;
+    validate_mode_target(&path_metadata, directory)?;
+    let expected = if directory { 0o700 } else { 0o600 };
+    let observed = path_metadata.mode() & 0o7777;
+    // A diagnostic may run inside the server alongside SQLite connections.
+    // Opening and closing a raw database descriptor would release their POSIX locks.
+    if !repair || observed == expected {
+        return Ok((observed != expected).then_some((observed, expected)));
     }
-    require_owner(&path_metadata, 0)?;
 
     let mut options = open_options();
     if directory {
@@ -133,19 +136,21 @@ pub(crate) fn inspect_mode(
     }
     let file = options.read(true).open(path)?;
     let metadata = file.metadata()?;
-    if directory {
-        require_directory(&metadata)?;
-    } else {
-        require_regular_file(&metadata)?;
-    }
-    require_owner(&metadata, 0)?;
-    let expected = if directory { 0o700 } else { 0o600 };
+    validate_mode_target(&metadata, directory)?;
     let previous = metadata.mode() & 0o7777;
     if previous == expected {
         return Ok(None);
     }
-    if repair {
-        file.set_permissions(fs::Permissions::from_mode(expected))?;
-    }
+    file.set_permissions(fs::Permissions::from_mode(expected))?;
     Ok(Some((previous, expected)))
+}
+
+#[cfg(unix)]
+fn validate_mode_target(metadata: &Metadata, directory: bool) -> io::Result<()> {
+    if directory {
+        require_directory(metadata)?;
+    } else {
+        require_regular_file(metadata)?;
+    }
+    require_owner(metadata, 0)
 }

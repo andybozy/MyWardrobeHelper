@@ -1,5 +1,6 @@
 mod authority;
 mod legacy_authority;
+mod snapshot;
 mod storage_permissions;
 pub use legacy_authority::{repair_legacy_ca, restore_legacy_ca};
 pub(crate) mod device_listener;
@@ -224,6 +225,16 @@ async fn open_context_with_options(
     config: AppConfig,
     apply_pending_migrations: bool,
 ) -> AppResult<AppContext> {
+    let layout = open_layout(&config, apply_pending_migrations).await?;
+    let service = open_wardrobe_service(&layout, &layout.database_file).await?;
+    Ok(AppContext {
+        config,
+        layout,
+        service,
+    })
+}
+
+async fn open_layout(config: &AppConfig, apply_pending_migrations: bool) -> AppResult<AppLayout> {
     let layout = AppLayout::from_data_dir(config.data_dir.clone());
     layout.require_initialized()?;
     private_fs::ensure_directory(&layout.root)
@@ -234,20 +245,19 @@ async fn open_context_with_options(
         db::migrate_database(&layout.database_file).await?;
     }
     ensure_schema_ready(&layout).await?;
+    Ok(layout)
+}
 
-    let repository = SqliteWardrobeRepository::new(layout.database_file.clone());
-    let service = WardrobeService::new(
-        repository,
+async fn open_wardrobe_service(
+    layout: &AppLayout,
+    database_file: &Path,
+) -> AppResult<WardrobeService> {
+    Ok(WardrobeService::new(
+        SqliteWardrobeRepository::new(database_file.to_path_buf()),
         MediaStorage::new(layout.root.clone()),
         CodexItemAnalyzer::new(layout.root.join("codex")),
-        authority::load(&layout).await?,
-    );
-
-    Ok(AppContext {
-        config,
-        layout,
-        service,
-    })
+        authority::load(layout).await?,
+    ))
 }
 
 pub(crate) fn lock_runtime(config: &AppConfig) -> AppResult<fs::File> {
@@ -526,28 +536,9 @@ pub async fn create_backup(config: &AppConfig) -> AppResult<BackupReport> {
     layout.require_initialized()?;
     ensure_schema_ready(&layout).await?;
 
-    let backup_file = layout
-        .backups_root
-        .join(format!("wardrobe-{}.sqlite3", unix_timestamp_millis()));
-    private_fs::ensure_directory(&layout.backups_root).map_err(io_error_path(
-        "validate backup directory",
-        &layout.backups_root,
-    ))?;
-    let mut source = private_fs::open_read(&layout.database_file)
-        .map_err(io_error_path("open SQLite source", &layout.database_file))?;
-    let mut target = private_fs::open_options()
-        .write(true)
-        .create_new(true)
-        .open(&backup_file)
-        .map_err(io_error_path(
-            "create private database backup",
-            &backup_file,
-        ))?;
-    if let Err(error) = std::io::copy(&mut source, &mut target) {
-        drop(target);
-        let _ = fs::remove_file(&backup_file);
-        return Err(io_error_path("write database backup", &backup_file)(error));
-    }
+    let stage = snapshot::SnapshotStage::new(&layout.backups_root)?;
+    stage.copy_database(&layout.database_file).await?;
+    let backup_file = stage.publish_database(unix_timestamp_millis())?;
 
     log_operation(
         LogLevel::Info,
@@ -566,21 +557,12 @@ pub async fn create_backup(config: &AppConfig) -> AppResult<BackupReport> {
 }
 
 pub async fn export_layout(config: &AppConfig) -> AppResult<ExportReport> {
-    let context = open_context(config.clone()).await?;
-    let layout = context.layout.clone();
-
-    let export_file = layout
-        .exports_root
-        .join(format!("wardrobe-export-{}.json", unix_timestamp_millis()));
-    let export_bundle = build_export_bundle(&context).await?;
-    let payload = serde_json::to_vec_pretty(&export_bundle)
-        .map_err(|error| AppError::config(format!("serialize export JSON: {error}")))?;
-    private_fs::ensure_directory(&layout.exports_root).map_err(io_error_path(
-        "validate export directory",
-        &layout.exports_root,
-    ))?;
-    private_fs::write_new(&export_file, &payload)
-        .map_err(io_error_path("write private export file", &export_file))?;
+    let layout = open_layout(config, true).await?;
+    let stage = snapshot::SnapshotStage::new(&layout.exports_root)?;
+    let snapshot_database = stage.copy_database(&layout.database_file).await?;
+    let service = open_wardrobe_service(&layout, &snapshot_database).await?;
+    let export_bundle = build_export_bundle(&layout, &service).await?;
+    let export_file = stage.publish_json(unix_timestamp_millis(), &export_bundle)?;
 
     log_operation(
         LogLevel::Info,
@@ -623,29 +605,32 @@ struct ExportNotes {
     media_files_description: &'static str,
 }
 
-async fn build_export_bundle(context: &AppContext) -> AppResult<ExportBundle> {
-    let items = context.service.list_items().await?;
-    let locations = context.service.list_locations().await?;
-    let trips = context.service.list_trips().await?;
-    let physical_tags = context.service.list_physical_tags().await?;
+async fn build_export_bundle(
+    layout: &AppLayout,
+    service: &WardrobeService,
+) -> AppResult<ExportBundle> {
+    let items = service.list_items().await?;
+    let locations = service.list_locations().await?;
+    let trips = service.list_trips().await?;
+    let physical_tags = service.list_physical_tags().await?;
 
     let mut item_media = Vec::new();
     let mut movements = Vec::new();
     for item in &items {
-        item_media.extend(context.service.list_item_media(&item.id).await?);
-        movements.extend(context.service.get_item_movements(&item.id).await?);
+        item_media.extend(service.list_item_media(&item.id).await?);
+        movements.extend(service.get_item_movements(&item.id).await?);
     }
 
     let mut trip_items = Vec::new();
     for trip in &trips {
-        trip_items.extend(context.service.list_trip_items(&trip.id).await?);
+        trip_items.extend(service.list_trip_items(&trip.id).await?);
     }
 
     Ok(ExportBundle {
         generated_at_unix_seconds: unix_timestamp_secs(),
-        data_dir: context.layout.root.display().to_string(),
-        database_file: context.layout.database_file.display().to_string(),
-        media_root: context.layout.media_root.display().to_string(),
+        data_dir: layout.root.display().to_string(),
+        database_file: layout.database_file.display().to_string(),
+        media_root: layout.media_root.display().to_string(),
         notes: ExportNotes {
             media_files_included: false,
             media_files_description: "This export includes media metadata only. Media files remain on disk under media/items/.",

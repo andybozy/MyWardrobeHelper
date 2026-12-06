@@ -122,8 +122,11 @@ pub(crate) fn sidecars(database_file: &Path) -> [PathBuf; 3] {
 }
 
 pub(crate) fn check_storage(database_file: &Path) -> AppResult<()> {
+    // SQLite owns live database file descriptors. A raw close on the same inode releases
+    // process-wide POSIX locks, even locks held by another connection in this process.
+    check_database_directory(database_file)?;
     for path in sidecars(database_file) {
-        match private_fs::ensure_private_file(&path) {
+        match private_fs::ensure_private_file_metadata(&path) {
             Ok(()) => (),
             Err(error) if error.kind() == ErrorKind::NotFound => (),
             Err(error) => {
@@ -134,21 +137,25 @@ pub(crate) fn check_storage(database_file: &Path) -> AppResult<()> {
             }
         }
     }
-    private_fs::ensure_private_file(database_file).map_err(crate::error::io_error_path(
+    private_fs::ensure_private_file_metadata(database_file).map_err(crate::error::io_error_path(
         "validate private SQLite database; run doctor --fix-permissions",
         database_file,
     ))
 }
 
-async fn connect(database_file: &Path, create_if_missing: bool) -> AppResult<SqliteConnection> {
+fn check_database_directory(database_file: &Path) -> AppResult<()> {
     let parent = database_file
         .parent()
         .ok_or_else(|| AppError::config("SQLite database requires a data directory"))?;
     private_fs::ensure_directory(parent).map_err(crate::error::io_error_path(
         "validate SQLite data directory",
         parent,
-    ))?;
+    ))
+}
+
+async fn connect(database_file: &Path, create_if_missing: bool) -> AppResult<SqliteConnection> {
     if create_if_missing {
+        check_database_directory(database_file)?;
         // SQLite derives WAL, SHM and rollback journal modes from the main file on Unix.
         match private_fs::open_options()
             .write(true)

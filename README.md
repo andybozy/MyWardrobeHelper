@@ -145,7 +145,7 @@ Current command behavior:
 - `run`, `serve`, `mcp serve`, and export-backed flows automatically apply pending migrations on an existing initialized data directory
 - `doctor` checks the resolved config, filesystem layout, writability, and database schema health
 - `serve` starts the local HTTP server, serves the browser UI and `/api/v1`, and prints the operator URL
-- `backup` copies the current SQLite database into `backups/`
+- `backup` writes an integrity-checked SQLite snapshot to `backups/`, including committed writes in the WAL
 - `export` writes a structured JSON snapshot of items, media metadata, locations, movements, trips, trip items, and physical tags
 - `mcp serve` starts the embedded MCP server over STDIO
 - `mcp connect` bridges STDIO to the local MCP listener started by the default `run` mode
@@ -201,10 +201,10 @@ SQLite migrations live in `migrations/` and are applied during `init`. The curre
 
 ## Durability and recovery
 
-- `cargo run -- backup` creates a timestamped copy of `wardrobe.sqlite3` under `backups/`
-- `cargo run -- export` creates a structured JSON snapshot under `exports/`
+- `cargo run --locked -- backup` writes a standalone, timestamped SQLite snapshot under `backups/` while the server is running
+- `cargo run --locked -- export` reads one consistent database snapshot and writes structured JSON under `exports/`
 - current JSON exports include media metadata but not the media file bytes themselves
-- media files stay on disk under `media/items/`, so a full manual backup should include both the SQLite backup and the media tree
+- media files live under `media/items/`. Keep a separate copy of the media and certificate directories for local recovery. [Backup contents and recovery](docs/BACKUP.md)
 - operational logs and audit logs stay on disk under `logs/`; see [docs/LOGGING.md](docs/LOGGING.md)
 
 ## Checks

@@ -28,8 +28,8 @@ Commands:
   operator ca     Write the public CA certificate in binary DER to standard output.
   logs recent  Show the latest warn/error or failed request/tool records from operations.log.
   serve        Start the local HTTP server for the browser UI and JSON API.
-  backup       Copy the current database file into the backups directory.
-  export       Write a structured JSON export into the exports directory.
+  backup       Create a verified SQLite snapshot in the backups directory.
+  export       Write JSON from a single SQLite snapshot into the exports directory.
   mcp serve    Start the embedded MCP server over STDIO.
   mcp connect  Bridge STDIO to the local embedded MCP listener started by `run`.
   help         Show this message.

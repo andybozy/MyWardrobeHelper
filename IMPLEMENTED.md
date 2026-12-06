@@ -761,3 +761,7 @@ Notes:
 ## SEC-054 — Stream and validate wardrobe media
 
 - MEDIA-001. Enforce the existing upload, analysis and download policy on the server and Apple clients. Keep requests bounded, publish a validated batch together and support seeking in videos.
+
+## SEC-061 — Create consistent SQLite snapshots and exports
+
+- BACKUP-001. Create private, integrity-checked SQLite snapshots and JSON exports from one database state, including active WAL transactions. Keep the backup database-only and verify recovery on throwaway data.

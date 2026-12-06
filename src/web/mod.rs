@@ -1,3 +1,4 @@
+mod error;
 mod operator_sessions;
 
 use askama::Template;
@@ -20,16 +21,17 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
+use error::{WebError, WebResult, browser_error_pages};
 use operator_sessions::{CsrfToken, OperatorSessions};
 
 use crate::api::{self, media_transport};
-use crate::app::{self, AppContext};
+use crate::app::AppContext;
 use crate::domain::patch::{Change, PatchItemRequest, PatchTripItemRequest, PatchTripRequest};
 use crate::domain::{
     HealthSnapshot, Item, ItemFilter, ItemMedia, Location, Movement, NewItem, NewLocation,
     NewPairingApproval, NewTrip, NewTripItem, Trip,
 };
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ITEM_MISSING, TRIP_MISSING};
 use crate::infra::media_storage::MediaStorage;
 use crate::infra::{
     LogLevel, ResponseLogContext, log_operation, next_request_id, with_transport_surface,
@@ -50,6 +52,7 @@ const MAX_FORM_BYTES: usize = 2 * 1024 * 1024;
 struct OperatorLoginTemplate {
     csrf_token: String,
     error_message: Option<String>,
+    request_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,22 +110,6 @@ struct MovementView {
     to_location: String,
     reason: String,
     notes: String,
-}
-
-#[derive(Debug, Clone)]
-struct StatusCheckView {
-    label: &'static str,
-    badge: &'static str,
-    badge_class: &'static str,
-    message: String,
-}
-
-#[derive(Debug, Clone)]
-struct RecentIssueView {
-    level: String,
-    source: String,
-    summary: String,
-    request_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -256,8 +243,8 @@ struct ItemFormData {
 
 #[derive(Debug, Deserialize)]
 struct LocationFormData {
-    name: String,
-    location_type: String,
+    name: Option<String>,
+    location_type: Option<String>,
     parent_id: Option<String>,
     notes: Option<String>,
 }
@@ -293,7 +280,7 @@ struct TripFormData {
 
 #[derive(Debug, Deserialize)]
 struct TripItemFormData {
-    item_id: String,
+    item_id: Option<String>,
     planned_day: Option<String>,
     status: Option<String>,
     notes: Option<String>,
@@ -323,9 +310,6 @@ struct HomeTemplate {
     nav_locations_active: bool,
     nav_trips_active: bool,
     nav_status_active: bool,
-    data_dir: String,
-    local_url: String,
-    lan_url: Option<String>,
     stats: Vec<StatCard>,
     has_recent_items: bool,
     has_recent_locations: bool,
@@ -346,15 +330,7 @@ struct StatusTemplate {
     nav_locations_active: bool,
     nav_trips_active: bool,
     nav_status_active: bool,
-    data_dir: String,
-    bind_url: String,
-    local_url: String,
-    lan_url: Option<String>,
-    database_file: String,
     health: HealthSnapshot,
-    has_recent_issues: bool,
-    recent_issues: Vec<RecentIssueView>,
-    checks: Vec<StatusCheckView>,
 }
 
 #[derive(Template)]
@@ -366,7 +342,6 @@ struct ItemsTemplate {
     nav_locations_active: bool,
     nav_trips_active: bool,
     nav_status_active: bool,
-    data_dir: String,
     has_items: bool,
     items: Vec<ListEntry>,
     filters: ItemFilterQuery,
@@ -384,7 +359,6 @@ struct ItemFormTemplate {
     nav_locations_active: bool,
     nav_trips_active: bool,
     nav_status_active: bool,
-    data_dir: String,
     heading: &'static str,
     submit_label: &'static str,
     action_url: String,
@@ -405,7 +379,6 @@ struct ItemDetailTemplate {
     nav_locations_active: bool,
     nav_trips_active: bool,
     nav_status_active: bool,
-    data_dir: String,
     item: ItemDetailView,
     fields: Vec<ItemField>,
     current_location: String,
@@ -426,7 +399,6 @@ struct LocationsTemplate {
     nav_locations_active: bool,
     nav_trips_active: bool,
     nav_status_active: bool,
-    data_dir: String,
     has_locations: bool,
     locations: Vec<LocationRow>,
     parent_options: Vec<LocationOption>,
@@ -442,7 +414,6 @@ struct TripsTemplate {
     nav_locations_active: bool,
     nav_trips_active: bool,
     nav_status_active: bool,
-    data_dir: String,
     has_trips: bool,
     trips: Vec<TripRow>,
 }
@@ -458,7 +429,6 @@ struct TripDetailTemplate {
     nav_locations_active: bool,
     nav_trips_active: bool,
     nav_status_active: bool,
-    data_dir: String,
     trip: TripDetailView,
     trip_form: TripFormView,
     item_options: Vec<ItemOption>,
@@ -570,6 +540,7 @@ pub fn loopback_router(context: AppContext, pairing: api::PairingRateLimit) -> R
         )
         .nest("/api/v1", api::loopback_router(context, pairing))
         .layer(middleware::from_fn_with_state(boundary, loopback_boundary))
+        .layer(middleware::from_fn(browser_error_pages))
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(request_logging_middleware))
 }
@@ -654,7 +625,12 @@ async fn require_operator_form_csrf(request: Request, next: Next) -> Response {
     };
     let (parts, body) = request.into_parts();
     let Ok(bytes) = to_bytes(body, MAX_FORM_BYTES).await else {
-        return no_store(StatusCode::PAYLOAD_TOO_LARGE.into_response());
+        return WebError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "REQUEST_TOO_LARGE",
+            "The submitted form is too large.",
+        )
+        .into_response();
     };
     let mut proof = Request::new(Body::from(bytes.clone()));
     *proof.method_mut() = parts.method.clone();
@@ -813,10 +789,16 @@ fn boundary_denial(request: &Request, code: &'static str, message: &'static str)
         .extensions()
         .get::<OriginalUri>()
         .map_or(request.uri(), |value| &value.0);
-    let response = if uri.path().starts_with("/api/v1/") {
+    let response = if uri.path() == "/api/v1" || uri.path().starts_with("/api/v1/") {
         api::forbidden_response(code, message)
-    } else {
+    } else if uri.path() == "/media"
+        || uri.path().starts_with("/media/")
+        || uri.path() == "/assets"
+        || uri.path().starts_with("/assets/")
+    {
         (StatusCode::FORBIDDEN, message).into_response()
+    } else {
+        WebError::new(StatusCode::FORBIDDEN, code, message).into_response()
     };
     no_store(response)
 }
@@ -876,17 +858,27 @@ fn render_login(
     replace: Option<&str>,
     status: StatusCode,
     error_message: Option<String>,
-) -> Result<Response, StatusCode> {
-    let (id, csrf) = sessions
-        .create_login(replace)
-        .map_err(internal_error_status)?;
+) -> WebResult<Response> {
+    let (id, csrf) = sessions.create_login(replace)?;
+    let request_id = error_message.as_ref().map(|_| next_request_id("http"));
     let html = OperatorLoginTemplate {
         error_message,
+        request_id: request_id.clone(),
         csrf_token: csrf.as_str().to_owned(),
     }
     .render()
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(|_| WebError::internal("html.template"))?;
     let mut response = (status, Html(html)).into_response();
+    if let Some(request_id) = request_id {
+        response.headers_mut().insert(
+            "x-request-id",
+            HeaderValue::from_str(&request_id).expect("generated request ID is ASCII"),
+        );
+        response.extensions_mut().insert(ResponseLogContext {
+            error_code: "OPERATOR_CREDENTIAL_INVALID".to_owned(),
+            sanitized_cause: None,
+        });
+    }
     response.headers_mut().insert(
         header::SET_COOKIE,
         encode_browser_cookie(LOGIN_COOKIE, &id, "/login", 600),
@@ -897,7 +889,7 @@ fn render_login(
 async fn operator_login_page(
     State(state): State<WebState>,
     headers: HeaderMap,
-) -> Result<Response, StatusCode> {
+) -> WebResult<Response> {
     render_login(
         &state.operator_sessions,
         browser_cookie_value(&headers, LOGIN_COOKIE),
@@ -910,31 +902,28 @@ async fn operator_login_handler(
     State(state): State<WebState>,
     headers: HeaderMap,
     form: Result<Form<OperatorLoginForm>, FormRejection>,
-) -> Result<Response, StatusCode> {
+) -> WebResult<Response> {
     let csrf_denial = || {
-        no_store(
-            (
-                StatusCode::FORBIDDEN,
-                "The sign-in token is missing or invalid. Reload the page and try again.",
-            )
-                .into_response(),
+        WebError::new(
+            StatusCode::FORBIDDEN,
+            "CSRF_INVALID",
+            "The sign-in token is missing or invalid.",
         )
     };
     let Ok(Form(form)) = form else {
-        return Ok(csrf_denial());
+        return Err(csrf_denial());
     };
     let verified = browser_cookie_value(&headers, LOGIN_COOKIE)
         .is_some_and(|id| state.operator_sessions.consume_login(id, &form.csrf_token));
     if !verified {
-        return Ok(csrf_denial());
+        return Err(csrf_denial());
     }
 
     let valid = crate::services::operator_login::consume(
         &state.context.layout.database_file,
         &form.credential,
     )
-    .await
-    .map_err(internal_error_status)?;
+    .await?;
     if !valid {
         return render_login(
             &state.operator_sessions,
@@ -944,10 +933,7 @@ async fn operator_login_handler(
         );
     }
 
-    let token = state
-        .operator_sessions
-        .create(operator_cookie(&headers))
-        .map_err(internal_error_status)?;
+    let token = state.operator_sessions.create(operator_cookie(&headers))?;
     let mut response = Redirect::to("/").into_response();
     response.headers_mut().append(
         header::SET_COOKIE,
@@ -988,7 +974,7 @@ struct OperatorPairingForm {
     requested_device_name: Option<String>,
 }
 
-async fn operator_pairing_page(Extension(csrf): Extension<CsrfToken>) -> Response {
+async fn operator_pairing_page(Extension(csrf): Extension<CsrfToken>) -> WebResult<Response> {
     render_pairing(&csrf, None, None)
 }
 
@@ -996,31 +982,34 @@ async fn operator_pairing_handler(
     State(state): State<WebState>,
     Extension(csrf): Extension<CsrfToken>,
     Form(form): Form<OperatorPairingForm>,
-) -> Result<Response, StatusCode> {
+) -> WebResult<Response> {
     let approval = state
         .context
         .service
         .create_pairing_approval(NewPairingApproval {
             requested_device_name: form.requested_device_name,
         })
-        .await
-        .map_err(invalid_form_status)?;
-    Ok(render_pairing(
+        .await?;
+    render_pairing(
         &csrf,
         Some(approval.pairing_code),
         Some(approval.expires_at),
-    ))
+    )
 }
 
-fn render_pairing(csrf: &CsrfToken, code: Option<String>, expires_at: Option<String>) -> Response {
+fn render_pairing(
+    csrf: &CsrfToken,
+    code: Option<String>,
+    expires_at: Option<String>,
+) -> WebResult<Response> {
     let html = OperatorPairingTemplate {
         csrf_token: csrf.as_str().to_owned(),
         code,
         expires_at,
     }
     .render()
-    .expect("render operator pairing template");
-    ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
+    .map_err(|_| WebError::internal("html.template"))?;
+    Ok(no_store(Html(html).into_response()))
 }
 
 fn http_log_labels(request: &Request) -> (&'static str, String) {
@@ -1082,44 +1071,20 @@ async fn request_logging_middleware(request: Request, next: Next) -> impl IntoRe
             "path": path,
             "status": response.status().as_u16(),
             "duration_ms": duration_ms,
-            "error_code": error_context.as_ref().map(|context| context.error_code.clone()),
+            "error_code": error_context.as_ref().map(|context| context.error_code.as_str()),
+            "sanitized_cause": error_context.as_ref().and_then(|context| context.sanitized_cause.as_deref()),
         }),
     );
 
     response
 }
 
-async fn home_handler(State(state): State<WebState>) -> Result<Html<String>, StatusCode> {
-    let health = state
-        .context
-        .service
-        .health()
-        .await
-        .map_err(internal_error_status)?;
-    let recent_items = state
-        .context
-        .service
-        .list_items()
-        .await
-        .map_err(internal_error_status)?;
-    let recent_locations = state
-        .context
-        .service
-        .list_locations()
-        .await
-        .map_err(internal_error_status)?;
-    let recent_trips = state
-        .context
-        .service
-        .list_trips()
-        .await
-        .map_err(internal_error_status)?;
-    let all_items = state
-        .context
-        .service
-        .list_items()
-        .await
-        .map_err(internal_error_status)?;
+async fn home_handler(State(state): State<WebState>) -> WebResult<Html<String>> {
+    let health = state.context.service.health().await?;
+    let recent_items = state.context.service.list_items().await?;
+    let recent_locations = state.context.service.list_locations().await?;
+    let recent_trips = state.context.service.list_trips().await?;
+    let all_items = state.context.service.list_items().await?;
 
     let template = HomeTemplate {
         page_title: "Dashboard",
@@ -1128,9 +1093,6 @@ async fn home_handler(State(state): State<WebState>) -> Result<Html<String>, Sta
         nav_locations_active: false,
         nav_trips_active: false,
         nav_status_active: false,
-        data_dir: state.context.layout.root.display().to_string(),
-        local_url: state.context.config.local_url(),
-        lan_url: state.context.config.lan_url(),
         stats: vec![
             StatCard {
                 label: "Items",
@@ -1187,13 +1149,8 @@ async fn home_handler(State(state): State<WebState>) -> Result<Html<String>, Sta
 async fn items_list_handler(
     Query(query): Query<ItemFilterQuery>,
     State(state): State<WebState>,
-) -> Result<Html<String>, StatusCode> {
-    let locations = state
-        .context
-        .service
-        .list_locations()
-        .await
-        .map_err(internal_error_status)?;
+) -> WebResult<Html<String>> {
+    let locations = state.context.service.list_locations().await?;
     let items = state
         .context
         .service
@@ -1205,8 +1162,7 @@ async fn items_list_handler(
             current_location_id: optional_form_reference(query.current_location_id.clone()),
             status: query.status.clone(),
         })
-        .await
-        .map_err(internal_error_status)?;
+        .await?;
 
     let template = ItemsTemplate {
         page_title: "Items",
@@ -1215,7 +1171,6 @@ async fn items_list_handler(
         nav_locations_active: false,
         nav_trips_active: false,
         nav_status_active: false,
-        data_dir: state.context.layout.root.display().to_string(),
         has_items: !items.is_empty(),
         items: items
             .into_iter()
@@ -1239,7 +1194,7 @@ async fn items_list_handler(
 async fn item_new_handler(
     State(state): State<WebState>,
     Extension(csrf): Extension<CsrfToken>,
-) -> Result<Html<String>, StatusCode> {
+) -> WebResult<Html<String>> {
     let template = ItemFormTemplate {
         csrf_token: csrf.as_str().to_owned(),
         edit_baseline: None,
@@ -1249,7 +1204,6 @@ async fn item_new_handler(
         nav_locations_active: false,
         nav_trips_active: false,
         nav_status_active: false,
-        data_dir: state.context.layout.root.display().to_string(),
         heading: "Create Item",
         submit_label: "Create item",
         action_url: "/items".to_string(),
@@ -1270,13 +1224,12 @@ async fn item_new_handler(
 async fn item_create_handler(
     State(state): State<WebState>,
     Form(form): Form<ItemFormData>,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     let item = state
         .context
         .service
-        .create_item(new_item_from_form(form).map_err(invalid_form_status)?)
-        .await
-        .map_err(invalid_form_status)?;
+        .create_item(new_item_from_form(form)?)
+        .await?;
 
     Ok(Redirect::to(&format!("/items/{}", item.id)))
 }
@@ -1285,32 +1238,16 @@ async fn item_detail_handler(
     State(state): State<WebState>,
     Extension(csrf): Extension<CsrfToken>,
     Path(id): Path<String>,
-) -> Result<Html<String>, StatusCode> {
+) -> WebResult<Html<String>> {
     let item = state
         .context
         .service
         .get_item(&id)
-        .await
-        .map_err(internal_error_status)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let media = state
-        .context
-        .service
-        .list_item_media(&id)
-        .await
-        .map_err(internal_error_status)?;
-    let locations = state
-        .context
-        .service
-        .list_locations()
-        .await
-        .map_err(internal_error_status)?;
-    let movements = state
-        .context
-        .service
-        .get_item_movements(&id)
-        .await
-        .map_err(internal_error_status)?;
+        .await?
+        .ok_or(ITEM_MISSING)?;
+    let media = state.context.service.list_item_media(&id).await?;
+    let locations = state.context.service.list_locations().await?;
+    let movements = state.context.service.get_item_movements(&id).await?;
     let location_paths = build_location_path_map(&locations);
 
     let template = ItemDetailTemplate {
@@ -1321,7 +1258,6 @@ async fn item_detail_handler(
         nav_locations_active: false,
         nav_trips_active: false,
         nav_status_active: false,
-        data_dir: state.context.layout.root.display().to_string(),
         item: ItemDetailView {
             id: item.id.clone(),
             name: item.name.clone(),
@@ -1353,14 +1289,13 @@ async fn item_edit_handler(
     State(state): State<WebState>,
     Extension(csrf): Extension<CsrfToken>,
     Path(id): Path<String>,
-) -> Result<Html<String>, StatusCode> {
+) -> WebResult<Html<String>> {
     let item = state
         .context
         .service
         .get_item(&id)
-        .await
-        .map_err(internal_error_status)?
-        .ok_or(StatusCode::NOT_FOUND)?;
+        .await?
+        .ok_or(ITEM_MISSING)?;
 
     let view = item_form_view(&item);
     let template = ItemFormTemplate {
@@ -1372,7 +1307,6 @@ async fn item_edit_handler(
         nav_locations_active: false,
         nav_trips_active: false,
         nav_status_active: false,
-        data_dir: state.context.layout.root.display().to_string(),
         heading: "Edit Item",
         submit_label: "Save changes",
         action_url: format!("/items/{}/edit", item.id),
@@ -1394,16 +1328,12 @@ async fn item_update_handler(
     State(state): State<WebState>,
     Path(id): Path<String>,
     Form(form): Form<ItemFormData>,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     state
         .context
         .service
-        .patch_item(
-            &id,
-            patch_item_from_form(form).map_err(invalid_form_status)?,
-        )
-        .await
-        .map_err(invalid_form_status)?;
+        .patch_item(&id, patch_item_from_form(form)?)
+        .await?;
 
     Ok(Redirect::to(&format!("/items/{id}")))
 }
@@ -1413,38 +1343,29 @@ async fn item_media_upload_handler(
     Path(id): Path<String>,
     Extension(csrf): Extension<CsrfToken>,
     request: Request,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     let service = &state.context.service;
-    if service
-        .get_item(&id)
-        .await
-        .map_err(invalid_form_status)?
-        .is_none()
-    {
-        return Err(StatusCode::NOT_FOUND);
+    if service.get_item(&id).await?.is_none() {
+        return Err(ITEM_MISSING.into());
     }
     let storage = MediaStorage::new(state.context.layout.root.clone());
     let verify = |value: &str| csrf.matches(value);
-    let upload = media_transport::item_upload(request, &storage, &id, Some(&verify))
-        .await
-        .map_err(invalid_form_status)?;
+    let upload = media_transport::item_upload(request, &storage, &id, Some(&verify)).await?;
     service
         .attach_staged_media(&id, upload.files, upload.caption)
-        .await
-        .map_err(invalid_form_status)?;
+        .await?;
     Ok(Redirect::to(&format!("/items/{id}")))
 }
 
 async fn item_media_delete_handler(
     State(state): State<WebState>,
     Path((id, media_id)): Path<(String, String)>,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     state
         .context
         .service
         .delete_item_media(&id, &media_id)
-        .await
-        .map_err(internal_error_status)?;
+        .await?;
 
     Ok(Redirect::to(&format!("/items/{id}")))
 }
@@ -1452,13 +1373,8 @@ async fn item_media_delete_handler(
 async fn item_delete_handler(
     State(state): State<WebState>,
     Path(id): Path<String>,
-) -> Result<Redirect, StatusCode> {
-    state
-        .context
-        .service
-        .delete_item(&id)
-        .await
-        .map_err(internal_error_status)?;
+) -> WebResult<Redirect> {
+    state.context.service.delete_item(&id).await?;
 
     Ok(Redirect::to("/items"))
 }
@@ -1467,7 +1383,7 @@ async fn item_move_handler(
     State(state): State<WebState>,
     Path(id): Path<String>,
     Form(form): Form<MoveItemFormData>,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     state
         .context
         .service
@@ -1479,8 +1395,7 @@ async fn item_move_handler(
                 notes: form.notes,
             },
         )
-        .await
-        .map_err(invalid_form_status)?;
+        .await?;
 
     Ok(Redirect::to(&format!("/items/{id}")))
 }
@@ -1488,13 +1403,8 @@ async fn item_move_handler(
 async fn locations_handler(
     State(state): State<WebState>,
     Extension(csrf): Extension<CsrfToken>,
-) -> Result<Html<String>, StatusCode> {
-    let locations = state
-        .context
-        .service
-        .list_locations()
-        .await
-        .map_err(internal_error_status)?;
+) -> WebResult<Html<String>> {
+    let locations = state.context.service.list_locations().await?;
     let location_paths = build_location_path_map(&locations);
 
     let template = LocationsTemplate {
@@ -1505,7 +1415,6 @@ async fn locations_handler(
         nav_locations_active: true,
         nav_trips_active: false,
         nav_status_active: false,
-        data_dir: state.context.layout.root.display().to_string(),
         has_locations: !locations.is_empty(),
         locations: locations
             .iter()
@@ -1532,18 +1441,17 @@ async fn locations_handler(
 async fn location_create_handler(
     State(state): State<WebState>,
     Form(form): Form<LocationFormData>,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     state
         .context
         .service
         .create_location(NewLocation {
-            name: form.name,
-            location_type: form.location_type,
+            name: form.name.unwrap_or_default(),
+            location_type: form.location_type.unwrap_or_default(),
             parent_id: optional_form_reference(form.parent_id),
             notes: form.notes,
         })
-        .await
-        .map_err(invalid_form_status)?;
+        .await?;
 
     Ok(Redirect::to("/locations"))
 }
@@ -1551,13 +1459,8 @@ async fn location_create_handler(
 async fn trips_handler(
     State(state): State<WebState>,
     Extension(csrf): Extension<CsrfToken>,
-) -> Result<Html<String>, StatusCode> {
-    let trips = state
-        .context
-        .service
-        .list_trips()
-        .await
-        .map_err(internal_error_status)?;
+) -> WebResult<Html<String>> {
+    let trips = state.context.service.list_trips().await?;
 
     let template = TripsTemplate {
         csrf_token: csrf.as_str().to_owned(),
@@ -1567,7 +1470,6 @@ async fn trips_handler(
         nav_locations_active: false,
         nav_trips_active: true,
         nav_status_active: false,
-        data_dir: state.context.layout.root.display().to_string(),
         has_trips: !trips.is_empty(),
         trips: trips
             .into_iter()
@@ -1591,12 +1493,14 @@ async fn trips_handler(
 async fn trip_create_handler(
     State(state): State<WebState>,
     Form(form): Form<TripFormData>,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     let trip = state
         .context
         .service
         .create_trip(NewTrip {
-            name: form.name.ok_or(StatusCode::BAD_REQUEST)?,
+            name: form
+                .name
+                .ok_or_else(|| AppError::invalid_field("name", "A trip name is required"))?,
             destination: form.destination,
             start_date: form.start_date,
             end_date: form.end_date,
@@ -1604,8 +1508,7 @@ async fn trip_create_handler(
             luggage_type: form.luggage_type,
             notes: form.notes,
         })
-        .await
-        .map_err(invalid_form_status)?;
+        .await?;
 
     Ok(Redirect::to(&format!("/trips/{}", trip.id)))
 }
@@ -1614,26 +1517,15 @@ async fn trip_detail_handler(
     State(state): State<WebState>,
     Extension(csrf): Extension<CsrfToken>,
     Path(id): Path<String>,
-) -> Result<Html<String>, StatusCode> {
+) -> WebResult<Html<String>> {
     let trip = state
         .context
         .service
         .get_trip(&id)
-        .await
-        .map_err(internal_error_status)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let items = state
-        .context
-        .service
-        .list_items()
-        .await
-        .map_err(internal_error_status)?;
-    let trip_items = state
-        .context
-        .service
-        .list_trip_items(&id)
-        .await
-        .map_err(internal_error_status)?;
+        .await?
+        .ok_or(TRIP_MISSING)?;
+    let items = state.context.service.list_items().await?;
+    let trip_items = state.context.service.list_trip_items(&id).await?;
 
     let form = trip_form_view(&trip);
     let template = TripDetailTemplate {
@@ -1645,7 +1537,6 @@ async fn trip_detail_handler(
         nav_locations_active: false,
         nav_trips_active: true,
         nav_status_active: false,
-        data_dir: state.context.layout.root.display().to_string(),
         trip: TripDetailView {
             id: trip.id.clone(),
             name: trip.name.clone(),
@@ -1676,7 +1567,7 @@ async fn trip_detail_handler(
                     delete_url: format!("/trips/{}/items/{}/delete", id, trip_item.id),
                 })
             })
-            .collect::<Result<_, StatusCode>>()?,
+            .collect::<Result<_, WebError>>()?,
     };
 
     render_template(&template)
@@ -1686,9 +1577,8 @@ async fn trip_update_handler(
     State(state): State<WebState>,
     Path(id): Path<String>,
     Form(form): Form<TripFormData>,
-) -> Result<Redirect, StatusCode> {
-    let baseline: Option<TripFormView> =
-        decode_edit_baseline(form.edit_baseline.as_deref()).map_err(invalid_form_status)?;
+) -> WebResult<Redirect> {
+    let baseline: Option<TripFormView> = decode_edit_baseline(form.edit_baseline.as_deref())?;
     let fields = baseline.as_ref();
     state
         .context
@@ -1708,8 +1598,7 @@ async fn trip_update_handler(
                 notes: changed_text(form.notes, fields.map(|v| v.notes.as_str())),
             },
         )
-        .await
-        .map_err(invalid_form_status)?;
+        .await?;
 
     Ok(Redirect::to(&format!("/trips/{id}")))
 }
@@ -1718,21 +1607,22 @@ async fn trip_item_add_handler(
     State(state): State<WebState>,
     Path(id): Path<String>,
     Form(form): Form<TripItemFormData>,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     state
         .context
         .service
         .add_trip_item(
             &id,
             NewTripItem {
-                item_id: form.item_id,
+                item_id: form
+                    .item_id
+                    .ok_or_else(|| AppError::invalid_field("item_id", "Choose an item"))?,
                 planned_day: form.planned_day,
                 status: form.status,
                 notes: form.notes,
             },
         )
-        .await
-        .map_err(internal_error_status)?;
+        .await?;
 
     Ok(Redirect::to(&format!("/trips/{id}")))
 }
@@ -1741,9 +1631,8 @@ async fn trip_item_update_handler(
     State(state): State<WebState>,
     Path((id, trip_item_id)): Path<(String, String)>,
     Form(form): Form<TripItemUpdateFormData>,
-) -> Result<Redirect, StatusCode> {
-    let baseline: Option<TripItemEditFields> =
-        decode_edit_baseline(form.edit_baseline.as_deref()).map_err(invalid_form_status)?;
+) -> WebResult<Redirect> {
+    let baseline: Option<TripItemEditFields> = decode_edit_baseline(form.edit_baseline.as_deref())?;
     let fields = baseline.as_ref();
     state
         .context
@@ -1757,8 +1646,7 @@ async fn trip_item_update_handler(
                 notes: changed_text(form.notes, fields.map(|v| v.notes.as_str())),
             },
         )
-        .await
-        .map_err(invalid_form_status)?;
+        .await?;
 
     Ok(Redirect::to(&format!("/trips/{id}")))
 }
@@ -1766,33 +1654,18 @@ async fn trip_item_update_handler(
 async fn trip_item_delete_handler(
     State(state): State<WebState>,
     Path((id, trip_item_id)): Path<(String, String)>,
-) -> Result<Redirect, StatusCode> {
+) -> WebResult<Redirect> {
     state
         .context
         .service
         .remove_trip_item(&id, &trip_item_id)
-        .await
-        .map_err(internal_error_status)?;
+        .await?;
 
     Ok(Redirect::to(&format!("/trips/{id}")))
 }
 
-async fn status_handler(State(state): State<WebState>) -> Result<Html<String>, StatusCode> {
-    let health = state
-        .context
-        .service
-        .health()
-        .await
-        .map_err(internal_error_status)?;
-    let recent_issues =
-        app::recent_operational_issues(&state.context.config, 5).map_err(internal_error_status)?;
-    let config = state.context.config.clone();
-    let report = tokio::task::spawn_blocking(move || {
-        tokio::runtime::Handle::current().block_on(app::doctor(&config))
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
+async fn status_handler(State(state): State<WebState>) -> WebResult<Html<String>> {
+    let health = state.context.service.health().await?;
     let template = StatusTemplate {
         page_title: "System Status",
         nav_home_active: false,
@@ -1800,40 +1673,7 @@ async fn status_handler(State(state): State<WebState>) -> Result<Html<String>, S
         nav_locations_active: false,
         nav_trips_active: false,
         nav_status_active: true,
-        data_dir: state.context.layout.root.display().to_string(),
-        bind_url: state.context.config.bind_url(),
-        local_url: state.context.config.local_url(),
-        lan_url: state.context.config.lan_url(),
-        database_file: state.context.layout.database_file.display().to_string(),
         health,
-        has_recent_issues: !recent_issues.is_empty(),
-        recent_issues: recent_issues
-            .into_iter()
-            .map(|issue| RecentIssueView {
-                level: issue.level.to_uppercase(),
-                source: format!("{}:{}", issue.surface, issue.target),
-                summary: issue.summary,
-                request_id: issue.request_id.unwrap_or_else(|| "n/a".to_string()),
-            })
-            .collect(),
-        checks: report
-            .checks
-            .into_iter()
-            .map(|check| StatusCheckView {
-                label: check.label,
-                badge: match check.status {
-                    app::CheckStatus::Pass => "PASS",
-                    app::CheckStatus::Warn => "WARN",
-                    app::CheckStatus::Fail => "FAIL",
-                },
-                badge_class: match check.status {
-                    app::CheckStatus::Pass => "is-pass",
-                    app::CheckStatus::Warn => "is-warn",
-                    app::CheckStatus::Fail => "is-fail",
-                },
-                message: check.message,
-            })
-            .collect(),
     };
 
     render_template(&template)
@@ -1871,11 +1711,11 @@ async fn media_file_handler(
     }
 }
 
-fn render_template<T: Template>(template: &T) -> Result<Html<String>, StatusCode> {
+fn render_template<T: Template>(template: &T) -> WebResult<Html<String>> {
     template
         .render()
         .map(Html)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map_err(|_| WebError::internal("html.template"))
 }
 
 fn item_entry(item: Item) -> ListEntry {
@@ -2342,8 +2182,8 @@ fn patch_item_from_form(form: ItemFormData) -> AppResult<PatchItemRequest> {
     })
 }
 
-fn encode_edit_baseline<T: Serialize>(baseline: &T) -> Result<String, StatusCode> {
-    serde_json::to_string(baseline).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+fn encode_edit_baseline<T: Serialize>(baseline: &T) -> WebResult<String> {
+    serde_json::to_string(baseline).map_err(|_| WebError::internal("html.edit_baseline"))
 }
 
 fn decode_edit_baseline<T: DeserializeOwned>(input: Option<&str>) -> AppResult<Option<T>> {
@@ -2418,7 +2258,7 @@ fn parse_optional_price(value: Option<String>) -> AppResult<Option<f64>> {
     value
         .parse::<f64>()
         .map(Some)
-        .map_err(|_| AppError::invalid_argument("purchase price must be a number"))
+        .map_err(|_| AppError::invalid_field("purchase_price", "Purchase price must be a number"))
 }
 
 fn join_string_list(values: &[String]) -> String {
@@ -2426,20 +2266,6 @@ fn join_string_list(values: &[String]) -> String {
         "Not set".to_string()
     } else {
         values.join(", ")
-    }
-}
-
-fn invalid_form_status(error: AppError) -> StatusCode {
-    match error {
-        AppError::InvalidArgument(_)
-        | AppError::InvalidField { .. }
-        | AppError::UseMoveEndpoint => StatusCode::BAD_REQUEST,
-        AppError::NotFound { .. } => StatusCode::NOT_FOUND,
-        AppError::Media(error) => api::media_error_status(error),
-        AppError::Security(crate::error::SecurityError::Forbidden) => StatusCode::FORBIDDEN,
-        AppError::Conflict { .. } => StatusCode::CONFLICT,
-        AppError::PairingInvalid => StatusCode::UNAUTHORIZED,
-        _ => internal_error_status(error),
     }
 }
 
@@ -2482,10 +2308,6 @@ fn join_optional_parts<'a>(parts: impl IntoIterator<Item = Option<&'a str>>) -> 
     }
 }
 
-fn internal_error_status(_error: AppError) -> StatusCode {
-    StatusCode::INTERNAL_SERVER_ERROR
-}
-
 pub(crate) async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
@@ -2501,7 +2323,7 @@ mod tests {
     use axum::http::Request;
     use tower::ServiceExt;
 
-    use crate::app::{init_app, open_context};
+    use crate::app::{self, init_app, open_context};
     use crate::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
     use crate::domain::{NewItem, NewItemMediaInput, NewLocation, NewTrip, NewTripItem};
 
@@ -4343,7 +4165,135 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn status_page_renders_checks() {
+    async fn browser_fallback_and_extraction_errors_are_html_and_private() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = test_login(&app, &context.layout, None).await;
+
+        for (request, status, code) in [
+            (
+                local_request(Method::GET, "/missing-private-fixture")
+                    .body(Body::empty())
+                    .unwrap(),
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+            ),
+            (
+                local_request(Method::GET, "/logout")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "METHOD_NOT_ALLOWED",
+            ),
+            (
+                local_request(Method::GET, "/items?q=first&q=private-fixture")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+            ),
+            (
+                web_patch_form(
+                    "/items",
+                    &cookie,
+                    &csrf,
+                    &[("name", "first"), ("name", "private-fixture")],
+                ),
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+            ),
+        ] {
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "text/html; charset=utf-8"
+            );
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert!(
+                response
+                    .headers()
+                    .contains_key(header::CONTENT_SECURITY_POLICY)
+            );
+            if status == StatusCode::METHOD_NOT_ALLOWED {
+                assert!(
+                    response.headers()[header::ALLOW]
+                        .to_str()
+                        .unwrap()
+                        .contains("POST")
+                );
+            }
+            let request_id = response.headers()["x-request-id"]
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let body = to_bytes(response.into_body(), 262_144).await.unwrap();
+            let html = std::str::from_utf8(&body).unwrap();
+            assert!(html.contains(&format!("<code>{request_id}</code>")));
+            assert!(html.contains(&format!("<code>{code}</code>")));
+            assert!(!html.contains("private-fixture"));
+        }
+        assert!(context.service.list_items().await.unwrap().is_empty());
+
+        let response = app
+            .oneshot(
+                local_request(Method::GET, "/assets/unknown.css")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(!response.headers().contains_key(header::CONTENT_TYPE));
+    }
+
+    #[tokio::test]
+    async fn failed_login_retains_a_correlated_retry_form_without_echoing_credential() {
+        let sandbox = WebSandbox::new();
+        let app = loopback_router(sandbox.context().await, api::PairingRateLimit::default());
+        let (prelogin, csrf) = browser_form(&app, "/login", None).await;
+        let prelogin = prelogin.unwrap();
+        let response = app
+            .oneshot(web_patch_form(
+                "/login",
+                &prelogin,
+                &csrf,
+                &[("credential", "synthetic-private-input")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(
+            response.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .starts_with("mwh_login=")
+        );
+        assert!(
+            !response.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .starts_with(&prelogin)
+        );
+        let request_id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let body = to_bytes(response.into_body(), 262_144).await.unwrap();
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains(&format!("<code>{request_id}</code>")));
+        assert!(html.contains("invalid or expired"));
+        assert!(html.contains(r#"name="csrf_token" value=""#));
+        assert!(!html.contains("synthetic-private-input"));
+        assert!(!html.contains(&csrf));
+    }
+
+    #[tokio::test]
+    async fn status_page_renders_safe_live_health() {
         let sandbox = WebSandbox::new();
         let context = sandbox.context().await;
 
@@ -4390,9 +4340,11 @@ mod tests {
         let html = String::from_utf8(body.to_vec()).expect("valid utf-8 html");
 
         assert!(html.contains("System Status"));
-        assert!(html.contains("Recent Issues"));
-        assert!(html.contains("service layer can read wardrobe counts"));
-        assert!(html.contains("PASS"));
+        assert!(html.contains("The wardrobe database is available."));
+        assert!(html.contains("mywardrobehelper doctor"));
+        assert_eq!(html.matches(r#"<p class="stat-value">1</p>"#).count(), 2);
+        assert!(!html.contains(sandbox.data_dir.to_str().unwrap()));
+        assert!(!html.contains("Recent Issues"));
     }
 
     struct WebSandbox {

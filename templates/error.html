@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="panel" aria-labelledby="error-title">
+    <p class="panel-label">HTTP {{ status_code }}</p>
+    <h2 id="error-title">{{ page_title }}</h2>
+    <p>{{ message }}</p>
+    {% match field %}
+    {% when Some with (name) %}<p>Check the <strong>{{ name }}</strong> field.</p>
+    {% when None %}{% endmatch %}
+    <p>{{ correction }}</p>
+    <p><a href="/">Return to the dashboard</a></p>
+    <dl class="key-value-list">
+        <div><dt>Error code</dt><dd><code>{{ error_code }}</code></dd></div>
+        <div><dt>Request ID</dt><dd><code>{{ request_id }}</code></dd></div>
+    </dl>
+</section>
+{% endblock %}

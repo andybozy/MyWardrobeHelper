@@ -61,7 +61,7 @@ pub struct AppLogger {
 #[derive(Debug, Clone)]
 pub struct ResponseLogContext {
     pub error_code: String,
-    pub error_message: String,
+    pub sanitized_cause: Option<String>,
 }
 
 impl LogLevel {

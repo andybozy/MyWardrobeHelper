@@ -70,7 +70,7 @@ The repository now has a working local-first stack:
 - Data directory resolution and layout management are implemented
 - SQLite migrations create the initial schema for items, media, locations, movements, trips, trip items, and physical tags
 - Shared domain, repository, service, and app-context layers exist for health, item, location, and trip basics
-- A server-rendered browser UI now ships with a dashboard and status page
+- The browser dashboard and status page show wardrobe counts. Failed forms show corrective guidance and a request ID that the operator can match to the local log.
 - A versioned JSON API foundation now ships under `/api/v1`
 - An embedded STDIO MCP server now ships for live wardrobe tool use
 - Item create/view/edit/delete flows and filesystem-backed media upload/deletion now work through the backend

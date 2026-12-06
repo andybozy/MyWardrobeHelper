@@ -797,3 +797,7 @@ Notes:
 ## SEC-058 — Validate calendar dates across wardrobe workflows
 
 - DATA-004. Validate actual Gregorian dates for item and trip inputs, chronological trip ranges and suggestion fields while preserving omitted historical values. Keep the documented production year and free-text packing day formats.
+
+## SEC-059 — Show actionable web errors and redact diagnostics
+
+- WEB-001. Return useful HTML messages for missing resources, invalid form values, conflicts and transient service problems. Correlate unexpected API and web failures with a sanitized cause and request ID. Keep absolute paths and raw operational diagnostics in the local CLI.

@@ -2,6 +2,7 @@ use std::fmt::{Display, Formatter};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::Error as SqlxError;
 
@@ -144,6 +145,37 @@ impl AppError {
         }
     }
 
+    pub(crate) fn http_status(&self) -> StatusCode {
+        match self {
+            Self::InvalidArgument(_) | Self::InvalidField { .. } | Self::UseMoveEndpoint => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::NotFound { .. } => StatusCode::NOT_FOUND,
+            Self::Media(MediaError::TooLarge) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Media(MediaError::UnsupportedType) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::Media(MediaError::InvalidFileCount | MediaError::InvalidMultipart) => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::Conflict { .. } => StatusCode::CONFLICT,
+            Self::Security(SecurityError::Forbidden) => StatusCode::FORBIDDEN,
+            Self::PairingInvalid | Self::Security(_) => StatusCode::UNAUTHORIZED,
+            Self::NotInitialized { .. } => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Config(_) | Self::Io { .. } | Self::Database { .. } => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        }
+    }
+
+    /// The HTTP logger records only fixed categories and typed driver codes.
+    pub(crate) fn sanitized_cause(&self) -> Option<String> {
+        match self {
+            Self::Config(_) => Some("configuration".into()),
+            Self::Io { source, .. } => Some(format!("io.{:?}", source.kind())),
+            Self::Database { source, .. } => Some(database_cause(source)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn public_parts(self) -> (&'static str, String, Option<Value>) {
         match self {
             Self::InvalidField { field, message } => {
@@ -211,6 +243,38 @@ impl AppError {
     }
 }
 
+fn database_cause(error: &SqlxError) -> String {
+    let kind = match error {
+        SqlxError::Database(error) => {
+            return match error.code().and_then(|code| code.parse::<u32>().ok()) {
+                Some(code) => format!("database.sqlite.{code}"),
+                None => "database.sqlite".into(),
+            };
+        }
+        SqlxError::Io(error) => return format!("database.io.{:?}", error.kind()),
+        SqlxError::Configuration(_) => "configuration",
+        SqlxError::InvalidArgument(_) => "invalid_argument",
+        SqlxError::Tls(_) => "tls",
+        SqlxError::Protocol(_) => "protocol",
+        SqlxError::RowNotFound => "row_not_found",
+        SqlxError::TypeNotFound { .. } => "type_not_found",
+        SqlxError::ColumnIndexOutOfBounds { .. } => "column_out_of_bounds",
+        SqlxError::ColumnNotFound(_) => "column_not_found",
+        SqlxError::ColumnDecode { .. } => "column_decode",
+        SqlxError::Encode(_) => "encode",
+        SqlxError::Decode(_) => "decode",
+        SqlxError::AnyDriverError(_) => "driver_mapping",
+        SqlxError::PoolTimedOut => "pool_timeout",
+        SqlxError::PoolClosed => "pool_closed",
+        SqlxError::WorkerCrashed => "worker_crashed",
+        SqlxError::Migrate(_) => "migration",
+        SqlxError::InvalidSavePointStatement => "invalid_savepoint",
+        SqlxError::BeginFailed => "begin_failed",
+        _ => "driver",
+    };
+    format!("database.{kind}")
+}
+
 pub fn io_error(context: impl Into<String>) -> impl FnOnce(io::Error) -> AppError {
     move |source| AppError::io(context.into(), source)
 }
@@ -248,3 +312,53 @@ impl Display for AppError {
 }
 
 impl std::error::Error for AppError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{Connection, SqliteConnection};
+
+    #[tokio::test]
+    async fn unexpected_causes_use_only_typed_categories() {
+        let marker = "/synthetic-private-dir/fixture.key";
+        let mut connection = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        let Err(database_error) = sqlx::query("SELECT * FROM synthetic_private_table")
+            .fetch_one(&mut connection)
+            .await
+        else {
+            panic!("fixture query must fail");
+        };
+        for (error, expected) in [
+            (AppError::config(marker), "configuration"),
+            (
+                AppError::io(
+                    marker,
+                    io::Error::new(io::ErrorKind::PermissionDenied, marker),
+                ),
+                "io.PermissionDenied",
+            ),
+            (
+                AppError::database(marker, SqlxError::Protocol(marker.to_string())),
+                "database.protocol",
+            ),
+            (
+                AppError::database(marker, database_error),
+                "database.sqlite.1",
+            ),
+        ] {
+            assert_eq!(error.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(error.sanitized_cause().as_deref(), Some(expected));
+            assert_eq!(
+                error.public_parts(),
+                ("INTERNAL_ERROR", "Internal server error".into(), None)
+            );
+        }
+
+        let unavailable = AppError::not_initialized(marker, marker);
+        assert_eq!(unavailable.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(unavailable.sanitized_cause(), None);
+        let invalid = AppError::invalid_field("name", marker);
+        assert_eq!(invalid.http_status(), StatusCode::BAD_REQUEST);
+        assert_eq!(invalid.sanitized_cause(), None);
+    }
+}

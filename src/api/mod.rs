@@ -28,8 +28,7 @@ use crate::domain::{
     TrustedDevice, TrustedDeviceBundle,
 };
 use crate::error::{
-    AppError, AppResult, ITEM_MISSING, LOCATION_MISSING, MediaError, SecurityError, TAG_MISSING,
-    TRIP_MISSING,
+    AppError, AppResult, ITEM_MISSING, LOCATION_MISSING, SecurityError, TAG_MISSING, TRIP_MISSING,
 };
 use crate::infra::ResponseLogContext;
 use crate::infra::media_storage::MediaStorage;
@@ -432,6 +431,7 @@ struct ApiError {
     code: &'static str,
     message: String,
     details: Option<Value>,
+    sanitized_cause: Option<String>,
 }
 
 struct ApiJson<T>(T);
@@ -463,12 +463,11 @@ where
                     cause = source.source();
                 }
                 if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                    ApiError {
-                        status: error.status(),
-                        code: "REQUEST_TOO_LARGE",
-                        message: "Request body is too large".into(),
-                        details: None,
-                    }
+                    ApiError::new(
+                        error.status(),
+                        "REQUEST_TOO_LARGE",
+                        "Request body is too large",
+                    )
                 } else {
                     ApiError::bad_request("INVALID_REQUEST", "Invalid JSON request".into(), details)
                 }
@@ -1856,19 +1855,15 @@ impl From<Location> for LocationResponse {
 impl ApiError {
     fn bad_request(code: &'static str, message: String, details: Option<Value>) -> Self {
         Self {
-            status: StatusCode::BAD_REQUEST,
-            code,
-            message,
             details,
+            ..Self::new(StatusCode::BAD_REQUEST, code, message)
         }
     }
 
     fn not_found(code: &'static str, message: &'static str, details: Option<Value>) -> Self {
         Self {
-            status: StatusCode::NOT_FOUND,
-            code,
-            message: message.to_string(),
             details,
+            ..Self::new(StatusCode::NOT_FOUND, code, message)
         }
     }
 
@@ -1917,6 +1912,7 @@ impl ApiError {
             code,
             message: message.into(),
             details: None,
+            sanitized_cause: None,
         }
     }
 }
@@ -1925,43 +1921,23 @@ pub(crate) fn media_error_response(error: AppError) -> Response {
     ApiError::from(error).into_response()
 }
 
-pub(crate) fn media_error_status(error: MediaError) -> StatusCode {
-    match error {
-        MediaError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        MediaError::UnsupportedType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        MediaError::InvalidFileCount | MediaError::InvalidMultipart => StatusCode::BAD_REQUEST,
-    }
-}
-
 impl From<AppError> for ApiError {
     fn from(value: AppError) -> Self {
-        let status = match &value {
-            AppError::InvalidArgument(_)
-            | AppError::InvalidField { .. }
-            | AppError::UseMoveEndpoint => StatusCode::BAD_REQUEST,
-            AppError::NotFound { .. } => StatusCode::NOT_FOUND,
-            AppError::Media(error) => media_error_status(*error),
-            AppError::Conflict { .. } => StatusCode::CONFLICT,
-            AppError::Security(SecurityError::Forbidden) => StatusCode::FORBIDDEN,
-            AppError::PairingInvalid | AppError::Security(_) => StatusCode::UNAUTHORIZED,
-            AppError::NotInitialized { .. } => StatusCode::SERVICE_UNAVAILABLE,
-            AppError::Config(_) | AppError::Io { .. } | AppError::Database { .. } => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-        };
+        let status = value.http_status();
+        let sanitized_cause = value.sanitized_cause();
         let (code, message, details) = value.public_parts();
         Self {
             status,
             code,
             message,
             details,
+            sanitized_cause,
         }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let error_message = self.message.clone();
         let request_id = crate::infra::next_request_id("http");
         let mut response = (
             self.status,
@@ -1978,7 +1954,7 @@ impl IntoResponse for ApiError {
             .into_response();
         response.extensions_mut().insert(ResponseLogContext {
             error_code: self.code.to_string(),
-            error_message,
+            sanitized_cause: self.sanitized_cause,
         });
         response
     }
@@ -3858,6 +3834,38 @@ mod tests {
         let body = to_json(response.into_body()).await;
         assert_eq!(body["error"]["code"], code);
         assert_eq!(body["error"]["request_id"], request_id);
+    }
+
+    #[tokio::test]
+    async fn internal_error_keeps_diagnostic_cause_out_of_the_response() {
+        let response = ApiError::from(AppError::io(
+            "write /synthetic-private-dir/fixture.log",
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "synthetic private data",
+            ),
+        ))
+        .into_response();
+
+        let context = response.extensions().get::<ResponseLogContext>().unwrap();
+        assert_eq!(context.error_code, "INTERNAL_ERROR");
+        assert_eq!(
+            context.sanitized_cause.as_deref(),
+            Some("io.PermissionDenied")
+        );
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let request_id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            to_json(response.into_body()).await,
+            json!({"error":{
+                "code": "INTERNAL_ERROR",
+                "message": "Internal server error",
+                "request_id": request_id,
+            }})
+        );
     }
 
     #[tokio::test]

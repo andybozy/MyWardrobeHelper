@@ -129,9 +129,9 @@ Trips use the same calendar. A trip can begin and end on the same day. When both
 
 ## Diagnostics
 
-- Every HTTP/API request is logged locally with `request_id`, route path, status, and duration.
+- HTTP request records include a `request_id`, the matched route pattern, status and duration.
 - Use the `x-request-id` response header to correlate a client-visible failure with the backend operation log.
-- Failed API requests now log at `warn` level and include structured `error_code` and `error_message` fields in `operations.log` when the backend returned a structured API error.
+- Failed requests record the machine-readable `error_code`. Unexpected failures also record a diagnostic category in the private `sanitized_cause` field. Use the request ID to find it in `operations.log`.
 - State-changing API calls also emit audit records under `.data/logs/audit.log`.
 
 `GET /api/v1/server-info`

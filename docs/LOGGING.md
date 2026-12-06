@@ -115,7 +115,7 @@ The service and MCP logging paths also avoid writing large certificate or token 
 
 HTTP and API request logs include a generated request ID. The backend also returns that ID in the `x-request-id` response header for HTTP responses.
 
-Structured API failures also carry their `error_code` and `error_message` into the operational request log so a `400` or `404` can usually be diagnosed from the log line itself.
+HTML error pages and JSON error envelopes show the request ID. Use it to find the matched route, HTTP status, machine error code and, for an unexpected failure, a diagnostic category in the private `sanitized_cause` field. The browser’s System Status page shows database availability and record counts. Run `mywardrobehelper doctor` or `mywardrobehelper logs recent` on the backend computer for operational details.
 
 MCP request logs include a request identifier derived from the incoming JSON-RPC `id` when possible.
 

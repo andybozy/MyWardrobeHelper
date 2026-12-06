@@ -42,8 +42,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | DATA-002 | P1 | Correctness defect | DONE | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | DONE | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
 | DATA-004 | P1 | Correctness defect | DONE | Server | DATA-003 | Real calendar-date validation |
-| WEB-001 | P1 | Correctness defect | READY | Server/web | DATA-004 | Expected web failures stay actionable and private |
-| ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
+| WEB-001 | P1 | Correctness defect | DONE | Server/web | DATA-004 | Expected web failures stay actionable and private |
+| ANALYZE-001 | P1 | Operability/security | READY | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | DONE | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
 | IOS-002 | P1 | Required behavior | DONE | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
 | IOS-001 | P1 | Required behavior | DONE | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
@@ -522,7 +522,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### WEB-001 — Preserve actionable web errors without leaking internals
 
-- Status: `READY`
+- Status: `DONE` in SEC-059
 - Component: server/web
 - Owner: web behavior owner
 - Affected paths: `src/web/mod.rs`, affected templates, focused web integration tests, operator docs
@@ -530,10 +530,11 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 - Acceptance criteria: expected not-found/validation/conflict/service failures render stable status and useful form feedback instead of a bare 500; unexpected API/web failures log a sanitized root cause with request correlation while client output remains redacted; `/`, `/status`, and other ordinary pages do not expose absolute data paths or sensitive operational summaries.
 - Verification: table-driven handler/form tests for valid and expected failure paths, redaction snapshots, and interactive browser form smoke when the browser controller is available.
 - Baseline evidence: web service failures generally collapse through `internal_error_status`; home/status expose local path or operational details.
+- Completion evidence: 2026-12-06. V-RUST passed all 219 tests, V-CLI, OpenAPI syntax and documentation checks passed. The real Chrome test on disposable port 18792 corrected an invalid trip date after a correlated 400, persisted exactly one trip, and verified the 404 and private status/dashboard. The real router proved 409 and correlated safe SQLite 500 for both HTML and JSON. Repeated status views made zero Codex calls.
 
 ### ANALYZE-001 — Bound Codex analysis work and clean scratch data
 
-- Status: `BLOCKED` by WEB-001
+- Status: `READY`
 - Component: server/Codex integration
 - Owner: server analysis owner
 - Affected paths: `src/infra/codex_item_analyzer.rs`, analysis API/status call sites, configuration, focused process/scratch tests, docs

@@ -3,106 +3,23 @@
 {% block content %}
 <section class="hero">
     <div class="hero-copy">
-        <p class="eyebrow">Health</p>
         <h2>System Status</h2>
-        <p class="lede">Filesystem, schema, and service-layer checks for the local wardrobe backend.</p>
+        <p class="lede">The wardrobe database is available.</p>
     </div>
-    <aside class="endpoint-card">
-        <p class="panel-label">Runtime</p>
-        <p class="endpoint">{{ bind_url }}</p>
-        <p class="endpoint-note">Local browser URL: <code>{{ local_url }}</code></p>
-        {% match lan_url %}
-        {% when Some with (url) %}
-        <p class="endpoint-note">LAN URL: <code>{{ url }}</code></p>
-        {% when None %}
-        <p class="endpoint-note">LAN access is disabled on the current bind host.</p>
-        {% endmatch %}
-    </aside>
 </section>
-
-<section class="stats-grid">
+<section class="stats-grid" aria-label="Wardrobe records">
     <article class="stat-card">
-        <p class="panel-label">Items</p>
+        <h3 class="panel-label">Items</h3>
         <p class="stat-value">{{ health.item_count }}</p>
-        <p class="stat-detail">Records available through the shared service layer.</p>
     </article>
     <article class="stat-card">
-        <p class="panel-label">Locations</p>
+        <h3 class="panel-label">Locations</h3>
         <p class="stat-value">{{ health.location_count }}</p>
-        <p class="stat-detail">Storage nodes currently tracked in SQLite.</p>
     </article>
     <article class="stat-card">
-        <p class="panel-label">Trips</p>
+        <h3 class="panel-label">Trips</h3>
         <p class="stat-value">{{ health.trip_count }}</p>
-        <p class="stat-detail">Trip planning records stored in the local database.</p>
     </article>
 </section>
-
-<section class="panel-grid is-status">
-    <article class="panel">
-        <h3>Runtime Details</h3>
-        <dl class="key-value-list">
-            <div>
-                <dt>Data directory</dt>
-                <dd><code>{{ data_dir }}</code></dd>
-            </div>
-            <div>
-                <dt>Database file</dt>
-                <dd><code>{{ database_file }}</code></dd>
-            </div>
-        </dl>
-    </article>
-
-    <article class="panel wide-panel">
-        <h3>Doctor Checks</h3>
-        <table class="checks-table">
-            <thead>
-            <tr>
-                <th>Check</th>
-                <th>Status</th>
-                <th>Message</th>
-            </tr>
-            </thead>
-            <tbody>
-            {% for check in checks %}
-            <tr>
-                <td><code>{{ check.label }}</code></td>
-                <td><span class="status-badge {{ check.badge_class }}">{{ check.badge }}</span></td>
-                <td>{{ check.message }}</td>
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-    </article>
-</section>
-
-<section class="panel-grid">
-    <article class="panel wide-panel">
-        <h3>Recent Issues</h3>
-        {% if has_recent_issues %}
-        <table class="checks-table">
-            <thead>
-            <tr>
-                <th>Level</th>
-                <th>Source</th>
-                <th>Summary</th>
-                <th>Request</th>
-            </tr>
-            </thead>
-            <tbody>
-            {% for issue in recent_issues %}
-            <tr>
-                <td>{{ issue.level }}</td>
-                <td><code>{{ issue.source }}</code></td>
-                <td>{{ issue.summary }}</td>
-                <td><code>{{ issue.request_id }}</code></td>
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        {% else %}
-        <p class="empty-state">No recent warn/error or failed request records were found in the local operations log.</p>
-        {% endif %}
-    </article>
-</section>
+<p>For storage and connection diagnostics, run <code>mywardrobehelper doctor</code> on the backend computer.</p>
 {% endblock %}

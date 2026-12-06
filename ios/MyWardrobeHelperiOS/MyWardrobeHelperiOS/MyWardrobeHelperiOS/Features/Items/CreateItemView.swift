@@ -9,7 +9,9 @@ struct CreateItemView: View {
     @Environment(\.dismiss) private var dismiss
 
     @ObservedObject var itemsViewModel: ItemsViewModel
-    let baseURLString: String
+    let server: ItemServerScope
+
+    private var baseURLString: String { server.baseURLString }
 
     @State private var name = ""
     @State private var category = ""
@@ -46,6 +48,7 @@ struct CreateItemView: View {
     #endif
     @State private var analysisMessage = "Select a photo to let Codex suggest item fields."
     @State private var analysisWarnings: [String] = []
+    @State private var createTask: Task<Void, Never>?
     @State private var analysisTask: Task<Void, Never>?
     @State private var bootstrapPrompt = ""
     @State private var manualImportContent = ""
@@ -165,6 +168,7 @@ struct CreateItemView: View {
 
                 Section("New Item") {
                     ItemFormTextInputRow(title: "Name", text: binding($name, field: .name), error: validationErrors[.name])
+                        .accessibilityIdentifier("item.create.name")
                     ItemFormTextInputRow(title: "Category", text: $category, error: nil)
                     ItemFormTextInputRow(title: "Subcategory", text: $subcategory, error: nil)
                     ItemFormTextInputRow(title: "Brand", text: $brand, error: nil)
@@ -215,7 +219,8 @@ struct CreateItemView: View {
 
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        Task {
+                        createTask = Task {
+                            defer { createTask = nil }
                             let draft = currentDraft()
                             let localErrors = ItemFormValidator.validate(draft)
                             guard localErrors.isEmpty else {
@@ -228,8 +233,9 @@ struct CreateItemView: View {
                             createMessage = "Creating item through the backend..."
                             let created = await itemsViewModel.createItem(
                                 requestBody: ItemFormValidator.createRequest(from: draft),
-                                baseURLString: baseURLString
+                                server: server
                             )
+                            guard !Task.isCancelled else { return }
                             if created {
                                 dismiss()
                             } else {
@@ -247,7 +253,8 @@ struct CreateItemView: View {
                             Text("Create")
                         }
                     }
-                    .disabled(itemsViewModel.isCreating)
+                    .accessibilityIdentifier("item.create.submit")
+                    .disabled(createTask != nil)
                 }
             }
             #if os(macOS)
@@ -266,6 +273,7 @@ struct CreateItemView: View {
                 startAnalysis { try await PickerMediaImports.analysisPhoto(from: item) }
             }
             .onDisappear {
+                createTask?.cancel()
                 analysisTask?.cancel()
             }
         }

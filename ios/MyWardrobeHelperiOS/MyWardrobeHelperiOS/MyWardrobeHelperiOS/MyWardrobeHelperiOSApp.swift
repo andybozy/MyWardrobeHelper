@@ -9,11 +9,27 @@ import SwiftUI
 
 @main
 struct MyWardrobeHelperiOSApp: App {
-    @StateObject private var connectionViewModel = ConnectionViewModel()
+    @StateObject private var connectionViewModel: ConnectionViewModel
+    private let apiClient: APIClient
+
+    init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = UITestFixture.makeIfRequested() {
+            apiClient = fixture.apiClient
+            _connectionViewModel = StateObject(wrappedValue: fixture.connectionViewModel)
+            return
+        }
+        #endif
+        let client = APIClient()
+        apiClient = client
+        _connectionViewModel = StateObject(wrappedValue: ConnectionViewModel(
+            profileStore: ServerProfileStore(), apiClient: client
+        ))
+    }
 
     var body: some Scene {
         WindowGroup {
-            ContentView(viewModel: connectionViewModel)
+            ContentView(viewModel: connectionViewModel, apiClient: apiClient)
         }
     }
 }

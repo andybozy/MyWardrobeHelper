@@ -10,6 +10,7 @@
 		C04500000000000000000014 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000A /* APIModels.swift */; };
 		C04500000000000000000015 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000B /* APIClient.swift */; };
 		C04500000000000000000016 /* MediaUploadClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000C /* MediaUploadClient.swift */; };
+		C0450000000000000000005D /* ItemsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000005C /* ItemsViewModel.swift */; };
 		C0450000000000000000005B /* ItemDetailViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000005A /* ItemDetailViewModel.swift */; };
 		C04500000000000000000059 /* PickerMediaImports.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000058 /* PickerMediaImports.swift */; };
 		C04500000000000000000057 /* TrustedDeviceBundleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000056 /* TrustedDeviceBundleStore.swift */; };
@@ -26,6 +27,7 @@
 		C0450000000000000000000A /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = APIModels.swift; path = MyWardrobeHelperiOS/Models/APIModels.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000B /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = APIClient.swift; path = MyWardrobeHelperiOS/Networking/APIClient.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000C /* MediaUploadClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaUploadClient.swift; path = MyWardrobeHelperiOS/Networking/MediaUploadClient.swift; sourceTree = SOURCE_ROOT; };
+		C0450000000000000000005C /* ItemsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ItemsViewModel.swift; path = MyWardrobeHelperiOS/Features/Items/ItemsViewModel.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000005A /* ItemDetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ItemDetailViewModel.swift; path = MyWardrobeHelperiOS/Features/Items/ItemDetailViewModel.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000058 /* PickerMediaImports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PickerMediaImports.swift; path = MyWardrobeHelperiOS/Features/Items/PickerMediaImports.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000056 /* TrustedDeviceBundleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TrustedDeviceBundleStore.swift; path = MyWardrobeHelperiOS/Services/TrustedDeviceBundleStore.swift; sourceTree = SOURCE_ROOT; };
@@ -36,6 +38,7 @@
 		C0450000000000000000000D /* contracts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = contracts; path = ../../../tests/fixtures/contracts; sourceTree = SOURCE_ROOT; };
 		C054000000000000000000A1 /* media */ = {isa = PBXFileReference; lastKnownFileType = folder; name = media; path = ../../../tests/fixtures/media; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000E /* MyWardrobeHelperContractTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MyWardrobeHelperContractTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0620000000000000000000E /* MyWardrobeHelperUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MyWardrobeHelperUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -45,6 +48,7 @@
 			sourceTree = "<group>";
 		};
 		C04500000000000000000001 /* ContractTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ContractTests; sourceTree = "<group>"; };
+		C06200000000000000000001 /* MyWardrobeHelperUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = MyWardrobeHelperUITests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -62,6 +66,12 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0620000000000000000001F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -70,6 +80,7 @@
 			children = (
 				065E7FAA2FC4C6470073B5B9 /* MyWardrobeHelperiOS */,
 				C04500000000000000000001 /* ContractTests */,
+				C06200000000000000000001 /* MyWardrobeHelperUITests */,
 				C04500000000000000000002 /* Shared contract inputs */,
 				065E7FA92FC4C6470073B5B9 /* Products */,
 			);
@@ -79,6 +90,7 @@
 			isa = PBXGroup;
 			children = (
 				C0450000000000000000000E /* MyWardrobeHelperContractTests.xctest */,
+				C0620000000000000000000E /* MyWardrobeHelperUITests.xctest */,
 				065E7FA82FC4C6470073B5B9 /* MyWardrobeHelperiOS.app */,
 			);
 			name = Products;
@@ -90,6 +102,7 @@
 				C0450000000000000000000A /* APIModels.swift */,
 				C0450000000000000000000B /* APIClient.swift */,
 				C0450000000000000000000C /* MediaUploadClient.swift */,
+				C0450000000000000000005C /* ItemsViewModel.swift */,
 				C0450000000000000000005A /* ItemDetailViewModel.swift */,
 				C04500000000000000000058 /* PickerMediaImports.swift */,
 				C04500000000000000000056 /* TrustedDeviceBundleStore.swift */,
@@ -146,7 +159,43 @@
 			productReference = C0450000000000000000000E /* MyWardrobeHelperContractTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		C06200000000000000000003 /* MyWardrobeHelperUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C06200000000000000000028 /* Test configurations */;
+			buildPhases = (
+				C0620000000000000000001E /* Sources */,
+				C0620000000000000000001F /* Frameworks */,
+				C06200000000000000000020 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (C06200000000000000000033 /* App target dependency */);
+			fileSystemSynchronizedGroups = (
+				C06200000000000000000001 /* MyWardrobeHelperUITests */,
+			);
+			name = MyWardrobeHelperUITests;
+			productName = MyWardrobeHelperUITests;
+			productReference = C0620000000000000000000E /* MyWardrobeHelperUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
+
+/* Begin PBXContainerItemProxy section */
+		C06200000000000000000032 /* App proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 065E7FA02FC4C6470073B5B9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 065E7FA72FC4C6470073B5B9;
+			remoteInfo = MyWardrobeHelperiOS;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		C06200000000000000000033 /* App target dependency */ = {
+			isa = PBXTargetDependency;
+			target = 065E7FA72FC4C6470073B5B9 /* MyWardrobeHelperiOS */;
+			targetProxy = C06200000000000000000032 /* App proxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXProject section */
 		065E7FA02FC4C6470073B5B9 /* Project object */ = {
@@ -176,6 +225,7 @@
 			projectRoot = "";
 			targets = (
 				C04500000000000000000003 /* MyWardrobeHelperContractTests */,
+				C06200000000000000000003 /* MyWardrobeHelperUITests */,
 				065E7FA72FC4C6470073B5B9 /* MyWardrobeHelperiOS */,
 			);
 		};
@@ -198,6 +248,12 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C06200000000000000000020 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -215,6 +271,7 @@
 				C04500000000000000000014 /* APIModels.swift in Sources */,
 				C04500000000000000000015 /* APIClient.swift in Sources */,
 				C04500000000000000000016 /* MediaUploadClient.swift in Sources */,
+				C0450000000000000000005D /* ItemsViewModel.swift in Sources */,
 				C0450000000000000000005B /* ItemDetailViewModel.swift in Sources */,
 				C04500000000000000000059 /* PickerMediaImports.swift in Sources */,
 				C04500000000000000000057 /* TrustedDeviceBundleStore.swift in Sources */,
@@ -223,6 +280,12 @@
 				C04500000000000000000051 /* ApplePlatform.swift in Sources */,
 				C0450000000000000000003A /* ItemFormSupport.swift in Sources */,
 			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C0620000000000000000001E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
@@ -466,6 +529,36 @@
 			};
 			name = Release;
 		};
+		C06200000000000000000029 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				PRODUCT_BUNDLE_IDENTIFIER = org.mywardrobehelper.ui-tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TEST_TARGET_NAME = MyWardrobeHelperiOS;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C0620000000000000000002A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				PRODUCT_BUNDLE_IDENTIFIER = org.mywardrobehelper.ui-tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TEST_TARGET_NAME = MyWardrobeHelperiOS;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -492,6 +585,15 @@
 			buildConfigurations = (
 				C04500000000000000000029 /* Debug */,
 				C0450000000000000000002A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C06200000000000000000028 /* Test configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C06200000000000000000029 /* Debug */,
+				C0620000000000000000002A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

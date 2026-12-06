@@ -146,6 +146,12 @@ When the connection drops, the app waits 1, 2, 4 and 8 seconds between reconnect
 
 Disconnect closes the active session. Forget Device removes the saved credential for this profile from the app. The local operator can revoke a device to invalidate its server-side enrollment and sessions. Submit a failed item edit or upload again after restoring the session.
 
+## Items and navigation
+
+Open **Items** after saving a connection. A saved item appears in the list. Editing or deleting it updates the same list when you return from its detail screen. The detail screen loads item data and media separately, so a failed media request leaves the item available. Changing the saved server or navigating away discards stale results from the earlier request.
+
+The shared contract scheme tests this behavior with an injected API. The iOS simulator scheme `MyWardrobeHelperUITests` also exercises the visible create, edit and delete workflow with a temporary synthetic wardrobe. Both run through the local verification script. [Local verification](VERIFY_LOCAL.md)
+
 ## Current limitations
 
 - no tag-scanning integration yet

@@ -765,3 +765,7 @@ Notes:
 ## SEC-061 — Create consistent SQLite snapshots and exports
 
 - BACKUP-001. Create private, integrity-checked SQLite snapshots and JSON exports from one database state, including active WAL transactions. Keep the backup database-only and verify recovery on throwaway data.
+
+## SEC-062 — Keep item navigation and detail state in sync
+
+- IOS-001. Reflect creation, edits and deletion in the item list, preserve item details when media fails and discard late responses. Exercise the normal app flow in an isolated simulator.

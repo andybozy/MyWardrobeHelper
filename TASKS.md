@@ -46,7 +46,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | DONE | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
 | IOS-002 | P1 | Required behavior | DONE | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
-| IOS-001 | P1 | Required behavior | IN PROGRESS | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
+| IOS-001 | P1 | Required behavior | DONE | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
 | IOS-003 | P1 | Required behavior | READY | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
 | MAC-002 | P1 | Required behavior | IN PROGRESS | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
@@ -551,13 +551,14 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### IOS-001 — Correct item/detail/navigation state
 
-- Status: `IN PROGRESS` in SEC-062
+- Status: `DONE` in SEC-062
 - Owner: iOS feature owner
 - Affected paths: item views/view models/navigation and focused tests
 - Dependencies: IOS-002, MEDIA-001
 - Acceptance criteria: list reflects create/edit/delete after returning; item data remains visible when media fetch fails with a separate media error; dead selected state is removed or wired; cancellation prevents stale responses winning.
 - Verification: deterministic view-model/navigation tests and iOS simulator UI smoke against mocked transport.
 - Baseline evidence: detail/media share one failure block and selected/list state is stale/incomplete.
+- Completion evidence: 2026-12-06. V-CONTRACT and V-APPLE-BUILD passed. Forty native macOS and 38 iOS simulator XCTest cases passed, including six deterministic state races. The iPhone 18 Pro iOS 27 UI scenario passed through create, media failure, edit, return and confirmed delete with synthetic credentials. The local verification harness also passed its injected failure tests.
 
 ### IOS-002 — Harden connection, profiles, and session recovery
 

@@ -10,6 +10,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var viewModel: ConnectionViewModel
+    let apiClient: APIClient
 
     var body: some View {
         TabView {
@@ -18,7 +19,7 @@ struct ContentView: View {
                     Label("Connection", systemImage: "network")
                 }
 
-            ItemsView(connectionViewModel: viewModel)
+            ItemsView(connectionViewModel: viewModel, apiClient: apiClient)
                 .tabItem {
                     Label("Items", systemImage: "tshirt")
                 }
@@ -36,6 +37,6 @@ struct ContentView: View {
 
 struct ContentView_Previews: PreviewProvider {
     static var previews: some View {
-        ContentView(viewModel: ConnectionViewModel())
+        ContentView(viewModel: ConnectionViewModel(), apiClient: APIClient())
     }
 }

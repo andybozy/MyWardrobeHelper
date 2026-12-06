@@ -4,7 +4,8 @@ struct EditItemView: View {
     @Environment(\.dismiss) private var dismiss
 
     @ObservedObject var viewModel: ItemDetailViewModel
-    let baseURLString: String
+    let target: ItemDetailScope
+    let onItemUpdated: (WardrobeItem) -> Void
 
     @State private var original: WardrobeItem
     @State private var name: String
@@ -36,11 +37,16 @@ struct EditItemView: View {
     @State private var fitNotes: String
     @State private var alterationNotes: String
     @State private var notes: String
+    @State private var saveTask: Task<Void, Never>?
     @State private var validationErrors: [ItemFormField: String] = [:]
 
-    init(item: WardrobeItem, viewModel: ItemDetailViewModel, baseURLString: String) {
+    init(
+        item: WardrobeItem, viewModel: ItemDetailViewModel, target: ItemDetailScope,
+        onItemUpdated: @escaping (WardrobeItem) -> Void
+    ) {
         self.viewModel = viewModel
-        self.baseURLString = baseURLString
+        self.target = target
+        self.onItemUpdated = onItemUpdated
         _original = State(initialValue: item)
         _name = State(initialValue: item.name)
         _category = State(initialValue: item.category ?? "")
@@ -93,6 +99,7 @@ struct EditItemView: View {
 
                 Section("Edit Item") {
                     ItemFormTextInputRow(title: "Name", text: binding($name, field: .name), error: validationErrors[.name])
+                        .accessibilityIdentifier("item.edit.name")
                     ItemFormTextInputRow(title: "Category", text: $category, error: nil)
                     ItemFormTextInputRow(title: "Subcategory", text: $subcategory, error: nil)
                     ItemFormTextInputRow(title: "Brand", text: $brand, error: nil)
@@ -138,7 +145,8 @@ struct EditItemView: View {
 
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        Task {
+                        saveTask = Task {
+                            defer { saveTask = nil }
                             let draft = currentDraft()
                             let localErrors = ItemFormValidator.validate(draft, original: original)
                             guard localErrors.isEmpty else {
@@ -151,9 +159,11 @@ struct EditItemView: View {
                             let updated = await viewModel.updateItem(
                                 original: original,
                                 draft: draft,
-                                baseURLString: baseURLString
+                                target: target
                             )
-                            if updated {
+                            guard !Task.isCancelled else { return }
+                            if let updated {
+                                onItemUpdated(updated)
                                 dismiss()
                             } else {
                                 let mappedErrors = ItemFormValidator.fieldErrors(from: viewModel.lastFormError)
@@ -169,9 +179,11 @@ struct EditItemView: View {
                             Text("Save")
                         }
                     }
-                    .disabled(viewModel.isSaving)
+                    .accessibilityIdentifier("item.edit.submit")
+                    .disabled(saveTask != nil)
                 }
             }
+            .onDisappear { saveTask?.cancel() }
         }
     }
 

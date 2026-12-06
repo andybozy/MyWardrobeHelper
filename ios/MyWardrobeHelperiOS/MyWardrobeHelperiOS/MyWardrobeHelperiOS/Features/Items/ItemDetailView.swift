@@ -4,13 +4,15 @@ import Foundation
 
 struct ItemDetailView: View {
     @Environment(\.dismiss) private var dismiss
-    let itemID: String
-    let baseURLString: String
-    let onItemDeleted: (() -> Void)?
+    let target: ItemDetailScope
+    let onItemUpdated: (WardrobeItem) -> Void
+    let onItemDeleted: () -> Void
 
-    @StateObject private var viewModel = ItemDetailViewModel()
+    @StateObject private var viewModel: ItemDetailViewModel
     @State private var selectedMediaItems: [PhotosPickerItem] = []
     @State private var mediaCaption = ""
+    @State private var deleteTask: Task<Void, Never>?
+    @State private var mediaDeleteTasks: [String: Task<Void, Never>] = [:]
     @State private var mediaTransferTask: Task<Void, Never>?
     @State private var mediaPickerError: String?
     #if os(macOS)
@@ -19,11 +21,22 @@ struct ItemDetailView: View {
     @State private var isPresentingEditSheet = false
     @State private var isPresentingDeleteConfirmation = false
 
+    init(
+        target: ItemDetailScope, apiClient: APIClient,
+        onItemUpdated: @escaping (WardrobeItem) -> Void, onItemDeleted: @escaping () -> Void
+    ) {
+        self.target = target
+        self.onItemUpdated = onItemUpdated
+        self.onItemDeleted = onItemDeleted
+        _viewModel = StateObject(wrappedValue: ItemDetailViewModel(apiClient: apiClient, target: target))
+    }
+
     var body: some View {
         List {
             if let item = viewModel.item {
                 Section("Overview") {
                     LabeledContent("Name", value: item.name)
+                        .accessibilityIdentifier("item.detail.name")
                     LabeledContent("Category", value: item.category ?? "Not set")
                     LabeledContent("Brand", value: item.brand ?? "Not set")
                     LabeledContent("Status", value: item.status ?? "Not set")
@@ -74,9 +87,20 @@ struct ItemDetailView: View {
                 }
 
                 Section("Media") {
-                    if viewModel.media.isEmpty {
-                        Text("No media uploaded yet.")
+                    if let error = viewModel.mediaLoadError {
+                        Text(error)
                             .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("item.detail.media-error")
+                        Button("Reload Media") { Task { await viewModel.loadMedia(target) } }
+                    }
+                    if viewModel.isLoadingMedia {
+                        ProgressView("Loading media")
+                    }
+                    if viewModel.media.isEmpty {
+                        if !viewModel.isLoadingMedia && viewModel.mediaLoadError == nil {
+                            Text("No media uploaded yet.")
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         ForEach(viewModel.media) { media in
                             VStack(alignment: .leading, spacing: 4) {
@@ -93,11 +117,11 @@ struct ItemDetailView: View {
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
-                                    Task {
+                                    mediaDeleteTasks[media.id] = Task {
+                                        defer { mediaDeleteTasks[media.id] = nil }
                                         await viewModel.deleteMedia(
-                                            itemID: itemID,
-                                            mediaID: media.id,
-                                            baseURLString: baseURLString
+                                            target: target,
+                                            mediaID: media.id
                                         )
                                     }
                                 } label: {
@@ -107,19 +131,22 @@ struct ItemDetailView: View {
                                         Label("Delete", systemImage: "trash")
                                     }
                                 }
-                                .disabled(viewModel.deletingMediaIDs.contains(media.id))
+                                .disabled(mediaDeleteTasks[media.id] != nil)
                             }
                         }
                     }
 
                     mediaUploadControls
                 }
+                if let error = viewModel.itemActionError ?? viewModel.itemLoadError {
+                    Section("Item Status") { Text(error).foregroundStyle(.secondary) }
+                }
             } else {
                 Section("Status") {
                     if viewModel.isLoading {
                         ProgressView("Loading item")
                     } else {
-                        Text(viewModel.message)
+                        Text(viewModel.itemLoadError ?? viewModel.message)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -132,6 +159,8 @@ struct ItemDetailView: View {
                     Button("Edit") {
                         isPresentingEditSheet = true
                     }
+                    .accessibilityIdentifier("item.detail.edit")
+                    .disabled(viewModel.isDeletingItem)
                 }
                 ToolbarItem(placement: ApplePlatform.destructiveToolbarPlacement) {
                     Button(role: .destructive) {
@@ -143,19 +172,21 @@ struct ItemDetailView: View {
                             Image(systemName: "trash")
                         }
                     }
-                    .disabled(viewModel.isDeletingItem)
+                    .accessibilityLabel("Delete Item")
+                    .accessibilityIdentifier("item.detail.delete")
+                    .disabled(deleteTask != nil || viewModel.isSaving)
                 }
             }
         }
-        .task(id: itemID) {
-            await viewModel.loadItem(id: itemID, baseURLString: baseURLString)
-        }
+        .task(id: target) { await viewModel.loadItem(target) }
+        .refreshable { await viewModel.loadItem(target) }
         .sheet(isPresented: $isPresentingEditSheet) {
             if let item = viewModel.item {
                 EditItemView(
                     item: item,
                     viewModel: viewModel,
-                    baseURLString: baseURLString
+                    target: target,
+                    onItemUpdated: onItemUpdated
                 )
             }
         }
@@ -165,17 +196,15 @@ struct ItemDetailView: View {
             titleVisibility: .visible
         ) {
             Button("Delete Item", role: .destructive) {
-                Task {
-                    let deleted = await viewModel.deleteItem(
-                        itemID: itemID,
-                        baseURLString: baseURLString
-                    )
-                    if deleted {
-                        onItemDeleted?()
+                deleteTask = Task {
+                    defer { deleteTask = nil }
+                    if await viewModel.deleteItem(target), !Task.isCancelled {
+                        onItemDeleted()
                         dismiss()
                     }
                 }
             }
+            .accessibilityIdentifier("item.detail.confirm-delete")
         } message: {
             Text("This removes the item, its media metadata, attached media files, and cascaded packing or movement records from the backend.")
         }
@@ -198,6 +227,8 @@ struct ItemDetailView: View {
             startMediaTransfer { try await PickerMediaImports.itemMedia(from: items) }
         }
         .onDisappear {
+            deleteTask?.cancel()
+            mediaDeleteTasks.values.forEach { $0.cancel() }
             mediaTransferTask?.cancel()
         }
     }
@@ -264,8 +295,7 @@ struct ItemDetailView: View {
                 mediaTransferTask = nil
             }
             await viewModel.uploadMedia(
-                itemID: itemID,
-                baseURLString: baseURLString,
+                target: target,
                 caption: caption.isEmpty ? nil : caption,
                 prepare: prepare
             )

@@ -35,6 +35,13 @@ Destinations incompatible with the "MyWardrobeHelperiOS" scheme:
 DESTINATIONS
         elif [[ "$*" == *platform=iOS\ Simulator,id=* ]]; then
             [[ "$*" == *platform=iOS\ Simulator,id=33333333-3333-3333-3333-333333333333* ]]
+            if [[ "$VERIFY_TEST_CASE" == ui ]]; then
+                if [[ "$*" == *"-scheme MyWardrobeHelperUITests "* ]]; then
+                    printf 'fixture UI test diagnostic\n'
+                    exit 74
+                fi
+                exit 0
+            fi
             printf 'fixture XCTest diagnostic\n'
             exit 73
         fi
@@ -90,5 +97,8 @@ fi
 
 export VERIFY_TEST_CASE=late
 check_failure 73 'fixture XCTest diagnostic'
+grep -Fxq 'xcrun simctl delete 33333333-3333-3333-3333-333333333333' "$VERIFY_TEST_TRACE"
+export VERIFY_TEST_CASE=ui
+check_failure 74 'fixture UI test diagnostic'
 grep -Fxq 'xcrun simctl delete 33333333-3333-3333-3333-333333333333' "$VERIFY_TEST_TRACE"
 printf 'Verification failure propagation and cleanup passed.\n'

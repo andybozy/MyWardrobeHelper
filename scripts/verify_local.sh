@@ -120,3 +120,7 @@ run "${xcode[@]}" -configuration Debug -destination 'platform=macOS,arch=arm64' 
     -derivedDataPath "$verification_root/mac-tests" "${unsigned[@]}" -parallel-testing-enabled NO test
 run "${xcode[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$verification_simulator" \
     -derivedDataPath "$verification_root/ios-tests" "${unsigned[@]}" -parallel-testing-enabled NO test
+run xcodebuild -project "$project" -scheme MyWardrobeHelperUITests \
+    -disableAutomaticPackageResolution -skipPackageUpdates -configuration Debug \
+    -destination "platform=iOS Simulator,id=$verification_simulator" \
+    -derivedDataPath "$verification_root/ios-ui-tests" "${unsigned[@]}" -parallel-testing-enabled NO test

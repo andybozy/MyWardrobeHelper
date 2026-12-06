@@ -73,9 +73,9 @@ final class PlatformTests: XCTestCase {
 
     @MainActor
     func testItemMediaPreflightFailureReachesTheViewModelWithoutStartingTransport() async {
-        let viewModel = itemDetailModelWithoutNetwork()
+        let (viewModel, target) = itemDetailModelWithoutNetwork()
         let failure = MediaUploadError.invalidFileCount(maximum: MediaUploadLimits.maximumFiles)
-        await viewModel.uploadMedia(itemID: "fixture", baseURLString: "https://fixture.invalid", caption: nil) {
+        await viewModel.uploadMedia(target: target, caption: nil) {
             XCTAssertEqual(viewModel.uploadProgress, .preparing)
             throw failure
         }
@@ -85,9 +85,9 @@ final class PlatformTests: XCTestCase {
 
     @MainActor
     func testItemMediaCancellationClearsPreparationProgress() async {
-        let viewModel = itemDetailModelWithoutNetwork()
+        let (viewModel, target) = itemDetailModelWithoutNetwork()
         let selection = Task {
-            await viewModel.uploadMedia(itemID: "fixture", baseURLString: "https://fixture.invalid", caption: "Note") {
+            await viewModel.uploadMedia(target: target, caption: "Note") {
                 XCTAssertEqual(viewModel.uploadProgress, .preparing)
                 withUnsafeCurrentTask { $0?.cancel() }
                 try Task.checkCancellation()
@@ -101,7 +101,7 @@ final class PlatformTests: XCTestCase {
     }
 
     @MainActor
-    private func itemDetailModelWithoutNetwork() -> ItemDetailViewModel {
+    private func itemDetailModelWithoutNetwork() -> (ItemDetailViewModel, ItemDetailScope) {
         let transport = ServerTransport(
             store: TrustedDeviceBundleStore(storage: MemoryCredentialStorage()),
             makeSession: { _ in
@@ -110,7 +110,11 @@ final class PlatformTests: XCTestCase {
             }
         )
         let client = APIClient(transport: transport)
-        return ItemDetailViewModel(apiClient: client, mediaUploadClient: MediaUploadClient(client: client))
+        let target = ItemDetailScope(
+            server: ItemServerScope(baseURLString: "https://fixture.invalid", fingerprint: nil),
+            itemID: "fixture"
+        )
+        return (ItemDetailViewModel(apiClient: client, target: target), target)
     }
 
     #if os(macOS)

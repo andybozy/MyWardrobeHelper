@@ -1,19 +1,87 @@
 import Combine
 import Foundation
 
+struct ItemServerScope: Hashable, Identifiable {
+    let baseURLString: String
+    let fingerprint: String?
+
+    var id: Self { self }
+}
+
+struct ItemDetailScope: Hashable {
+    let server: ItemServerScope
+    let itemID: String
+}
+
+@MainActor
+protocol ItemAPI {
+    func normalizedBaseURL(from rawValue: String) throws -> URL
+    func fetchItems(baseURL: URL) async throws -> [WardrobeItem]
+    func fetchItem(id: String, baseURL: URL) async throws -> WardrobeItem
+    func createItem(_ requestBody: CreateItemRequest, baseURL: URL) async throws -> WardrobeItem
+    func updateItem(id: String, requestBody: ItemPatchRequest, baseURL: URL) async throws -> WardrobeItem
+    func deleteItem(id: String, baseURL: URL) async throws
+    func fetchItemMedia(itemID: String, baseURL: URL) async throws -> [ItemMediaRecord]
+    func deleteItemMedia(itemID: String, mediaID: String, baseURL: URL) async throws
+    func analyzeItemPhoto(_ upload: PendingMediaUpload, baseURL: URL) async throws -> ItemPhotoAnalysisSuggestion
+    func fetchItemSuggestionBootstrap(baseURL: URL) async throws -> ItemSuggestionBootstrapResponse
+    func importItemSuggestion(content: String, baseURL: URL) async throws -> ItemPhotoAnalysisSuggestion
+}
+
+extension APIClient: ItemAPI {}
+
+@MainActor
+final class ItemRead<Value: Sendable> {
+    struct Operation {
+        let id = UUID()
+        let task: Task<Value, Error>
+
+        func value() async throws -> Value {
+            let running = task
+            return try await withTaskCancellationHandler {
+                try await running.value
+            } onCancel: {
+                running.cancel()
+            }
+        }
+    }
+
+    private var active: Operation?
+
+    func start(_ fetch: @escaping @MainActor () async throws -> Value) -> Operation {
+        cancel()
+        let operation = Operation(task: Task { try await fetch() })
+        active = operation
+        return operation
+    }
+
+    func isCurrent(_ operation: Operation) -> Bool { active?.id == operation.id }
+
+    func finish(_ operation: Operation) {
+        if isCurrent(operation) { active = nil }
+    }
+
+    func cancel() {
+        active?.task.cancel()
+        active = nil
+    }
+}
+
 @MainActor
 final class ItemsViewModel: ObservableObject {
     @Published var items: [WardrobeItem] = []
     @Published var isLoading = false
     @Published var isCreating = false
     @Published var statusMessage = "Load items from the backend after saving a valid server profile."
-    @Published var selectedItem: WardrobeItem?
 
     private(set) var lastFormError: ServerErrorBody?
 
-    private let apiClient: APIClient
+    private let apiClient: any ItemAPI
+    private let listRead = ItemRead<[WardrobeItem]>()
+    private var scope: ItemServerScope?
+    private var scopeEpoch = UUID()
 
-    init(apiClient: APIClient) {
+    init(apiClient: any ItemAPI) {
         self.apiClient = apiClient
     }
 
@@ -21,33 +89,75 @@ final class ItemsViewModel: ObservableObject {
         self.init(apiClient: APIClient())
     }
 
-    func loadItems(baseURLString: String) async {
-        guard !baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            items = []
-            statusMessage = "Enter and save a backend URL in the Connection tab first."
-            return
-        }
+    func selectServer(_ server: ItemServerScope) {
+        guard scope != server else { return }
+        scope = server
+        scopeEpoch = UUID()
+        cancelListRead()
+        items = []
+        isCreating = false
+        lastFormError = nil
+        statusMessage = "Load items from the backend after saving a valid server profile."
+    }
+
+    func loadItems(server: ItemServerScope) async {
+        guard scope == server, !Task.isCancelled else { return }
 
         isLoading = true
-        defer { isLoading = false }
+        let operation = listRead.start { [apiClient] in
+            let baseURL = try apiClient.normalizedBaseURL(from: server.baseURLString)
+            return try await apiClient.fetchItems(baseURL: baseURL)
+        }
+        defer {
+            if listRead.isCurrent(operation) {
+                listRead.finish(operation)
+                isLoading = false
+            }
+        }
 
         do {
-            let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
-            let fetchedItems = try await apiClient.fetchItems(baseURL: baseURL)
+            let fetchedItems = try await operation.value()
+            guard listRead.isCurrent(operation), !Task.isCancelled else { return }
             items = fetchedItems
             statusMessage = fetchedItems.isEmpty
                 ? "Connected to the backend. No items exist yet."
                 : "Loaded \(fetchedItems.count) item(s) from the backend."
         } catch {
-            items = []
-            statusMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            if listRead.isCurrent(operation), !Task.isCancelled, !(error is CancellationError) {
+                statusMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
         }
+    }
+
+    func recordItem(_ item: WardrobeItem, server: ItemServerScope) {
+        guard scope == server else { return }
+        cancelListRead()
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            items[index] = item
+        } else {
+            let insertion = items.firstIndex { ($0.createdAt, $0.id) > (item.createdAt, item.id) } ?? items.endIndex
+            items.insert(item, at: insertion)
+        }
+    }
+
+    func removeItem(_ id: String, server: ItemServerScope) {
+        guard scope == server else { return }
+        cancelListRead()
+        items.removeAll { $0.id == id }
+        statusMessage = "Deleted the item from the backend."
+    }
+
+    private func cancelListRead() {
+        listRead.cancel()
+        isLoading = false
     }
 
     func createItem(
         requestBody: CreateItemRequest,
-        baseURLString: String
+        server: ItemServerScope
     ) async -> Bool {
+        guard scope == server, !isCreating, !Task.isCancelled else { return false }
+        let epoch = scopeEpoch
         lastFormError = nil
         let trimmedName = requestBody.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
@@ -56,10 +166,10 @@ final class ItemsViewModel: ObservableObject {
         }
 
         isCreating = true
-        defer { isCreating = false }
+        defer { if scopeEpoch == epoch { isCreating = false } }
 
         do {
-            let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
+            let baseURL = try apiClient.normalizedBaseURL(from: server.baseURLString)
             let createdItem = try await apiClient.createItem(
                 CreateItemRequest(
                     name: trimmedName,
@@ -101,11 +211,12 @@ final class ItemsViewModel: ObservableObject {
                 ),
                 baseURL: baseURL
             )
-            selectedItem = createdItem
-            await loadItems(baseURLString: baseURLString)
+            guard scopeEpoch == epoch, !Task.isCancelled else { return false }
+            recordItem(createdItem, server: server)
             statusMessage = "Created \(createdItem.name) from the backend API."
             return true
         } catch {
+            guard scopeEpoch == epoch, !Task.isCancelled, !(error is CancellationError) else { return false }
             lastFormError = (error as? APIClientError)?.serverBody
             statusMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return false

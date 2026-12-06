@@ -1,4 +1,4 @@
-use sqlx::Connection;
+use sqlx::{Connection, SqliteConnection};
 
 use crate::db;
 use crate::error::{AppError, AppResult};
@@ -13,15 +13,7 @@ pub(super) async fn load(layout: &AppLayout) -> AppResult<TrustedDeviceAuthority
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|error| AppError::database("lock authority anchor", error))?;
-    let stored: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT fingerprint_sha256 FROM authority_anchor WHERE slot = 1")
-            .fetch_optional(&mut *transaction)
-            .await
-            .map_err(|error| AppError::database("read authority anchor", error))?;
-    let fingerprint: Option<[u8; 32]> = stored
-        .map(Vec::try_into)
-        .transpose()
-        .map_err(|_| AppError::config("invalid authority anchor in database"))?;
+    let fingerprint = read_pin(&mut transaction).await?;
 
     let enrolled_certificates = if fingerprint.is_none() {
         sqlx::query_scalar::<_, String>("SELECT certificate_pem FROM trusted_devices")
@@ -51,6 +43,18 @@ pub(super) async fn load(layout: &AppLayout) -> AppResult<TrustedDeviceAuthority
         .await
         .map_err(|error| AppError::database("commit authority anchor", error))?;
     Ok(authority)
+}
+
+pub(super) async fn read_pin(connection: &mut SqliteConnection) -> AppResult<Option<[u8; 32]>> {
+    let stored: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT fingerprint_sha256 FROM authority_anchor WHERE slot = 1")
+            .fetch_optional(connection)
+            .await
+            .map_err(|error| AppError::database("read authority anchor", error))?;
+    stored
+        .map(Vec::try_into)
+        .transpose()
+        .map_err(|_| AppError::config("invalid authority anchor in database"))
 }
 
 #[cfg(test)]

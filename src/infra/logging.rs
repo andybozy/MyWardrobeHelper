@@ -1,6 +1,6 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::future::Future;
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -10,9 +10,13 @@ use serde_json::{Map, Value};
 
 use crate::error::{AppError, AppResult};
 
+use super::private_fs;
+
 pub const ENV_LOG_LEVEL: &str = "MYWARDROBEHELPER_LOG_LEVEL";
 const OPERATIONS_LOG_FILE_NAME: &str = "operations.log";
 const AUDIT_LOG_FILE_NAME: &str = "audit.log";
+const LOG_LOCK_FILE_NAME: &str = ".logger.lock";
+const REDACTED: &str = "[REDACTED]";
 const ROTATE_AFTER_BYTES: u64 = 5 * 1024 * 1024;
 const ROTATED_FILE_COUNT: usize = 3;
 
@@ -51,8 +55,7 @@ pub struct RecentIssue {
 pub struct AppLogger {
     level: LogLevel,
     paths: LogPaths,
-    operations_writer: Mutex<File>,
-    audit_writer: Mutex<File>,
+    rotation_lock: Mutex<File>,
 }
 
 #[derive(Debug, Clone)]
@@ -101,25 +104,27 @@ impl LogPaths {
 
 impl AppLogger {
     pub fn new(paths: LogPaths, level: LogLevel) -> AppResult<Self> {
-        fs::create_dir_all(&paths.root).map_err(|error| {
-            AppError::io(
-                format!("create logs directory {}", paths.root.display()),
-                error,
-            )
-        })?;
-
-        rotate_if_needed(&paths.operations_log_file)?;
-        rotate_if_needed(&paths.audit_log_file)?;
-
-        let operations_writer = open_append_file(&paths.operations_log_file)?;
-        let audit_writer = open_append_file(&paths.audit_log_file)?;
-
-        Ok(Self {
+        let data_dir = paths
+            .root
+            .parent()
+            .ok_or_else(|| AppError::config("logs directory has no parent"))?;
+        private_fs::create_dir_all(data_dir)
+            .and_then(|_| private_fs::create_dir_all(&paths.root))
+            .map_err(|error| AppError::io("create the logs directory", error))?;
+        let lock_path = paths.root.join(LOG_LOCK_FILE_NAME);
+        let rotation_lock = open_log_file(&lock_path, false)
+            .map_err(|error| AppError::io("open the log rotation lock", error))?;
+        let logger = Self {
             level,
             paths,
-            operations_writer: Mutex::new(operations_writer),
-            audit_writer: Mutex::new(audit_writer),
-        })
+            rotation_lock: Mutex::new(rotation_lock),
+        };
+        logger.with_lock(|| {
+            open_log_file(&logger.paths.operations_log_file, true)?;
+            open_log_file(&logger.paths.audit_log_file, true)?;
+            Ok(())
+        })?;
+        Ok(logger)
     }
 
     pub fn level(&self) -> LogLevel {
@@ -149,7 +154,7 @@ impl AppLogger {
         record.insert("target".to_string(), Value::String(target.to_string()));
         record.insert("message".to_string(), Value::String(message.to_string()));
         merge_fields(&mut record, fields);
-        self.write_record(&self.operations_writer, Value::Object(record), level)
+        self.write_record(&self.paths.operations_log_file, Value::Object(record))
     }
 
     pub fn write_audit(&self, event: &str, fields: Value) -> AppResult<()> {
@@ -160,36 +165,35 @@ impl AppLogger {
             Value::String(current_transport_surface().to_string()),
         );
         merge_fields(&mut record, fields);
-        self.write_record(&self.audit_writer, Value::Object(record), LogLevel::Info)
+        self.write_record(&self.paths.audit_log_file, Value::Object(record))
     }
 
-    fn write_record(
-        &self,
-        writer: &Mutex<File>,
-        record: Value,
-        terminal_level: LogLevel,
-    ) -> AppResult<()> {
+    fn write_record(&self, path: &Path, record: Value) -> AppResult<()> {
         let sanitized = sanitize_value(record);
-        let serialized = serde_json::to_string(&sanitized)
+        let mut serialized = serde_json::to_string(&sanitized)
             .map_err(|error| AppError::config(format!("serialize log entry: {error}")))?;
+        serialized.push('\n');
 
-        {
-            let mut file = writer
-                .lock()
-                .map_err(|_| AppError::config("log writer mutex was poisoned"))?;
-            file.write_all(serialized.as_bytes())
-                .and_then(|_| file.write_all(b"\n"))
-                .and_then(|_| file.flush())
-                .map_err(|error| AppError::io("write log file", error))?;
-        }
-
-        match terminal_level {
-            LogLevel::Error | LogLevel::Warn | LogLevel::Info | LogLevel::Debug => {
-                eprintln!("{serialized}");
-            }
-        }
-
+        self.with_lock(|| {
+            rotate_if_needed(path)?;
+            open_log_file(path, true)?.write_all(serialized.as_bytes())
+        })?;
+        eprint!("{serialized}");
         Ok(())
+    }
+
+    fn with_lock(&self, operation: impl FnOnce() -> io::Result<()>) -> AppResult<()> {
+        let file = self
+            .rotation_lock
+            .lock()
+            .map_err(|_| AppError::config("log writer mutex was poisoned"))?;
+        file.lock()
+            .map_err(|error| AppError::io("lock log files", error))?;
+        let result = operation();
+        let unlock = file.unlock();
+        result
+            .and(unlock)
+            .map_err(|error| AppError::io("write log files", error))
     }
 }
 
@@ -211,12 +215,29 @@ pub fn global_log_level() -> Option<LogLevel> {
 }
 
 pub fn read_recent_issues(log_file: &Path, limit: usize) -> AppResult<Vec<RecentIssue>> {
-    if limit == 0 || !log_file.is_file() {
+    if limit == 0 {
         return Ok(Vec::new());
     }
-
-    let contents = fs::read_to_string(log_file)
-        .map_err(|error| AppError::io(format!("read log file {}", log_file.display()), error))?;
+    let file = || -> io::Result<File> {
+        let parent = log_file
+            .parent()
+            .ok_or_else(|| io::Error::other("log file has no parent"))?;
+        if !fs::symlink_metadata(parent)?.is_dir() {
+            return Err(io::Error::other("logs directory is not a real directory"));
+        }
+        private_fs::ensure_file(log_file)?;
+        let file = private_fs::open_options().read(true).open(log_file)?;
+        private_fs::check_file_handle(&file)?;
+        Ok(file)
+    };
+    let mut file = match file() {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(AppError::io("open recent operations log", error)),
+    };
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)
+        .map_err(|error| AppError::io("read recent operations log", error))?;
 
     let mut issues = Vec::new();
     for line in contents.lines().rev() {
@@ -228,7 +249,7 @@ pub fn read_recent_issues(log_file: &Path, limit: usize) -> AppResult<Vec<Recent
             continue;
         };
 
-        if let Some(issue) = recent_issue_from_value(&value) {
+        if let Some(issue) = recent_issue_from_value(&sanitize_value(value)) {
             issues.push(issue);
         }
     }
@@ -266,68 +287,65 @@ pub fn current_transport_surface() -> &'static str {
         .unwrap_or("system")
 }
 
-fn open_append_file(path: &Path) -> AppResult<File> {
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|error| AppError::io(format!("open log file {}", path.display()), error))
+fn open_log_file(path: &Path, append: bool) -> io::Result<File> {
+    log_metadata(path)?;
+    let mut options = private_fs::open_options();
+    options.create(true);
+    if append {
+        options.append(true);
+    } else {
+        options.read(true).write(true);
+    }
+    let file = options.open(path)?;
+    private_fs::check_file_handle(&file)?;
+    Ok(file)
 }
 
-fn rotate_if_needed(path: &Path) -> AppResult<()> {
-    let Ok(metadata) = fs::metadata(path) else {
+fn log_metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            private_fs::ensure_file(path)?;
+            Ok(Some(metadata))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn rotate_if_needed(path: &Path) -> io::Result<()> {
+    let Some(metadata) = log_metadata(path)? else {
         return Ok(());
     };
-
     if metadata.len() < ROTATE_AFTER_BYTES {
         return Ok(());
     }
 
-    let oldest_rotation = rotated_path(path, ROTATED_FILE_COUNT);
-    if oldest_rotation.exists() {
-        fs::remove_file(&oldest_rotation).map_err(|error| {
-            AppError::io(
-                format!("remove rotated log file {}", oldest_rotation.display()),
-                error,
-            )
-        })?;
+    let rotations: Vec<_> = (1..=ROTATED_FILE_COUNT)
+        .map(|index| {
+            let path = rotated_path(path, index);
+            let exists = log_metadata(&path)?.is_some();
+            Ok((path, exists))
+        })
+        .collect::<io::Result<_>>()?;
+
+    if let Some((oldest, true)) = rotations.last() {
+        fs::remove_file(oldest)?;
     }
 
-    for index in (1..ROTATED_FILE_COUNT).rev() {
-        let source = rotated_path(path, index);
-        let destination = rotated_path(path, index + 1);
-
-        if source.exists() {
-            fs::rename(&source, &destination).map_err(|error| {
-                AppError::io(
-                    format!(
-                        "rotate log file {} to {}",
-                        source.display(),
-                        destination.display()
-                    ),
-                    error,
-                )
-            })?;
+    for ((source, exists), (destination, _)) in rotations.iter().zip(rotations.iter().skip(1)).rev()
+    {
+        if *exists {
+            fs::rename(source, destination)?;
         }
     }
 
-    let first_rotation = rotated_path(path, 1);
-    fs::rename(path, &first_rotation).map_err(|error| {
-        AppError::io(
-            format!(
-                "rotate log file {} to {}",
-                path.display(),
-                first_rotation.display()
-            ),
-            error,
-        )
-    })?;
-
-    Ok(())
+    fs::rename(path, &rotations[0].0)
 }
 
 fn rotated_path(path: &Path, index: usize) -> PathBuf {
-    PathBuf::from(format!("{}.{}", path.display(), index))
+    let mut name = path.as_os_str().to_os_string();
+    name.push(format!(".{index}"));
+    PathBuf::from(name)
 }
 
 fn base_record(stream: &str) -> Map<String, Value> {
@@ -364,7 +382,7 @@ fn sanitize_value(value: Value) -> Value {
             let mut sanitized = Map::new();
             for (key, value) in map {
                 if is_sensitive_key(&key) {
-                    sanitized.insert(key, Value::String("[REDACTED]".to_string()));
+                    sanitized.insert(key, Value::String(REDACTED.to_string()));
                 } else {
                     sanitized.insert(key, sanitize_value(value));
                 }
@@ -372,6 +390,7 @@ fn sanitize_value(value: Value) -> Value {
             Value::Object(sanitized)
         }
         Value::Array(values) => Value::Array(values.into_iter().map(sanitize_value).collect()),
+        Value::String(value) if has_inline_secret(&value) => Value::String(REDACTED.to_string()),
         other => other,
     }
 }
@@ -456,17 +475,65 @@ fn recent_issue_from_value(value: &Value) -> Option<RecentIssue> {
 }
 
 fn is_sensitive_key(key: &str) -> bool {
+    let normalized: String = key
+        .bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|byte| byte.to_ascii_lowercase() as char)
+        .collect();
     matches!(
-        key,
-        "private_key_pem"
-            | "session_token"
-            | "session_token_sha256"
-            | "certificate_pem"
-            | "ca_certificate_pem"
-            | "pairing_code"
-    ) || key.ends_with("_private_key")
-        || key.ends_with("_session_token")
-        || key.ends_with("_certificate_pem")
+        normalized.as_str(),
+        "token" | "secret" | "cookie" | "setcookie" | "authorization" | "csrf"
+    ) || [
+        "apikey",
+        "password",
+        "passphrase",
+        "credential",
+        "credentialdigest",
+        "privatekey",
+        "privatekeypem",
+        "pairingcode",
+        "pairingcodesha256",
+        "sessiontoken",
+        "sessiontokensha256",
+        "certificatepem",
+        "csrftoken",
+        "accesstoken",
+        "refreshtoken",
+        "browsertoken",
+        "signaturederhex",
+        "proxyauthorization",
+        "apitoken",
+    ]
+    .iter()
+    .any(|suffix| normalized.ends_with(suffix))
+}
+
+fn has_inline_secret(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let has_assignment = lower.match_indices([':', '=']).any(|(index, _)| {
+        let prefix = lower[..index].trim_end().trim_end_matches(['"', '\'']);
+        let key = prefix
+            .rsplit(|character: char| {
+                !character.is_ascii_alphanumeric() && !matches!(character, '_' | '-')
+            })
+            .next()
+            .unwrap_or_default();
+        is_sensitive_key(key)
+    });
+    let has_pem = lower.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("-----begin ")
+            && (line.contains("private key-----") || line.contains("certificate-----"))
+    });
+    let mut previous_is_bearer = false;
+    has_assignment
+        || has_pem
+        || lower.split_ascii_whitespace().any(|word| {
+            let word = word.trim_matches(|character: char| !character.is_ascii_alphanumeric());
+            let matches = previous_is_bearer && word.len() >= 32;
+            previous_is_bearer = word == "bearer";
+            matches
+        })
 }
 
 fn timestamp_unix_ms() -> u64 {
@@ -482,8 +549,13 @@ mod tests {
     use serde_json::json;
 
     fn test_root() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("mwh-logging-test-{}", timestamp_unix_ms()));
-        fs::create_dir_all(&root).expect("create test root");
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "mwh-logging-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).expect("create test root");
         root
     }
 
@@ -531,6 +603,130 @@ mod tests {
         assert!(audit.contains("\"pairing_code\":\"[REDACTED]\""));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn logging_redacts_nested_fields_headers_and_encoded_key_material() {
+        let fixture = json!({
+            "details": [
+                {"Authorization": "authorization-fixture"},
+                {"Set-Cookie": "cookie-fixture"},
+                {"csrfToken": "csrf-fixture"},
+                {"operatorCredentialDigest": "digest-fixture"},
+                {"tls_private_key_pem": "key-fixture"},
+                "wrapper\n-----BEGIN PRIVATE KEY-----\nkey-value-fixture",
+                "Authorization: Basic header-value-fixture",
+                "Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                {"pairing-code-sha256": "pairing-digest-fixture"},
+                {"accessToken": "access-token-fixture"},
+                "malformed fixture session_token=inline-fixture",
+                {"request_id": "http-42", "certificate_fingerprint_sha256": "fixture"}
+            ]
+        });
+        let sanitized = sanitize_value(fixture);
+        for member in sanitized["details"].as_array().unwrap().iter().take(11) {
+            let value = match member {
+                Value::Object(object) => object.values().next().unwrap(),
+                other => other,
+            };
+            assert_eq!(value, REDACTED);
+        }
+        let visible = &sanitized["details"][11];
+        assert_eq!(visible["request_id"], "http-42");
+        assert_eq!(visible["certificate_fingerprint_sha256"], "fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logging_rotation_is_private_for_existing_writers() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = test_root();
+        let paths = LogPaths::from_data_dir(&root);
+        let first = AppLogger::new(paths.clone(), LogLevel::Info).unwrap();
+        let second = AppLogger::new(paths.clone(), LogLevel::Info).unwrap();
+        open_log_file(&paths.operations_log_file, true)
+            .unwrap()
+            .set_len(ROTATE_AFTER_BYTES)
+            .unwrap();
+        std::thread::scope(|scope| {
+            for index in 0..12 {
+                let logger = if index % 2 == 0 { &first } else { &second };
+                scope.spawn(move || {
+                    logger
+                        .write_operation(
+                            LogLevel::Info,
+                            "test.rotate",
+                            "append",
+                            json!({
+                                "fixture_index": index
+                            }),
+                        )
+                        .unwrap();
+                });
+            }
+        });
+        let rotation = rotated_path(&paths.operations_log_file, 1);
+        assert_eq!(fs::metadata(&rotation).unwrap().len(), ROTATE_AFTER_BYTES);
+        assert_eq!(
+            fs::metadata(&paths.root).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        for path in [
+            rotation,
+            paths.operations_log_file.clone(),
+            paths.audit_log_file,
+            paths.root.join(LOG_LOCK_FILE_NAME),
+        ] {
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let mut indices: Vec<_> = fs::read_to_string(&paths.operations_log_file)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).unwrap()["fixture_index"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        indices.sort_unstable();
+        assert_eq!(indices, (0..12).collect::<Vec<_>>());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logging_refuses_to_rotate_through_a_link() {
+        use std::os::unix::fs::symlink;
+
+        let root = test_root();
+        let paths = LogPaths::from_data_dir(&root);
+        let logger = AppLogger::new(paths.clone(), LogLevel::Info).unwrap();
+        let other = root.join("unrelated-fixture");
+        fs::write(&other, "unchanged synthetic content").unwrap();
+        let rotation = rotated_path(&paths.operations_log_file, 1);
+        symlink(&other, &rotation).unwrap();
+        open_log_file(&paths.operations_log_file, true)
+            .unwrap()
+            .set_len(ROTATE_AFTER_BYTES)
+            .unwrap();
+        assert!(
+            logger
+                .write_operation(LogLevel::Info, "test.rotate", "append", Value::Null)
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(other).unwrap(),
+            "unchanged synthetic content"
+        );
+        assert_eq!(
+            fs::metadata(&paths.operations_log_file).unwrap().len(),
+            ROTATE_AFTER_BYTES
+        );
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

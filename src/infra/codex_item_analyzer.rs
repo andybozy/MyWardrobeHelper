@@ -1,4 +1,4 @@
-use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,6 +10,7 @@ use tokio::task;
 
 use crate::domain::{AnalyzeItemPhotoInput, ItemPhotoAnalysisSuggestion};
 use crate::error::{AppError, AppResult};
+use crate::infra::private_fs;
 
 const DEFAULT_CODEX_BIN: &str = "codex";
 const DEFAULT_CODEX_MODEL: &str = "gpt-5.4";
@@ -242,7 +243,7 @@ impl CodexItemAnalyzer {
         let run_root = self.prepare_run_root()?;
         let extension = choose_extension(input.original_filename.as_deref(), &input.mime_type);
         let image_path = run_root.join(format!("item-photo.{extension}"));
-        fs::write(&image_path, input.bytes).map_err(|error| {
+        private_fs::write_new(&image_path, &input.bytes).map_err(|error| {
             AppError::io(
                 format!("write analysis image {}", image_path.display()),
                 error,
@@ -254,10 +255,7 @@ impl CodexItemAnalyzer {
 
     fn analyze_path_blocking(&self, image_path: PathBuf) -> AppResult<ItemPhotoAnalysisSuggestion> {
         if !image_path.is_file() {
-            return Err(AppError::invalid_argument(format!(
-                "image path `{}` does not exist",
-                image_path.display()
-            )));
+            return Err(AppError::invalid_argument("image file does not exist"));
         }
 
         let mime_type = MimeGuess::from_path(&image_path)
@@ -275,12 +273,14 @@ impl CodexItemAnalyzer {
 
     fn prepare_run_root(&self) -> AppResult<PathBuf> {
         let run_root = self.work_root.join(format!("analysis-{}", unique_suffix()));
-        fs::create_dir_all(&run_root).map_err(|error| {
-            AppError::io(
-                format!("create codex analysis directory {}", run_root.display()),
-                error,
-            )
-        })?;
+        private_fs::create_dir_all(&self.work_root)
+            .and_then(|()| private_fs::create_dir_all(&run_root))
+            .map_err(|error| {
+                AppError::io(
+                    format!("create codex analysis directory {}", run_root.display()),
+                    error,
+                )
+            })?;
         Ok(run_root)
     }
 
@@ -291,14 +291,26 @@ impl CodexItemAnalyzer {
     ) -> AppResult<ItemPhotoAnalysisSuggestion> {
         let schema_path = run_root.join("schema.json");
         let output_path = run_root.join("result.json");
-        fs::write(&schema_path, OUTPUT_SCHEMA).map_err(|error| {
+        private_fs::write_new(&schema_path, OUTPUT_SCHEMA.as_bytes()).map_err(|error| {
             AppError::io(
                 format!("write codex output schema {}", schema_path.display()),
                 error,
             )
         })?;
 
-        let output = Command::new(&self.command_path)
+        let mut command = Command::new(&self.command_path);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: the child changes only its own mask via the async-signal-safe umask syscall.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::umask(0o077);
+                    Ok(())
+                });
+            }
+        }
+        let output = command
             .arg("exec")
             .arg("--ignore-user-config")
             .arg("--ignore-rules")
@@ -336,12 +348,15 @@ impl CodexItemAnalyzer {
             )));
         }
 
-        let raw = fs::read_to_string(&output_path).map_err(|error| {
-            AppError::io(
-                format!("read codex analysis result {}", output_path.display()),
-                error,
-            )
-        })?;
+        let mut raw = String::new();
+        private_fs::open_read(&output_path)
+            .and_then(|mut file| file.read_to_string(&mut raw))
+            .map_err(|error| {
+                AppError::io(
+                    format!("read codex analysis result {}", output_path.display()),
+                    error,
+                )
+            })?;
 
         let parsed: RawItemPhotoAnalysisSuggestion = serde_json::from_str(&raw)
             .map_err(|error| AppError::config(format!("parse codex analysis JSON: {error}")))?;

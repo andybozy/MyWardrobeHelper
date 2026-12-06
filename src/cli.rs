@@ -20,8 +20,11 @@ Commands:
   run          Start the loopback browser UI, API, and authenticated local MCP listener.
   init         Create the external data directory layout and run SQLite migrations.
   doctor       Check config resolution, filesystem readiness, and database schema health.
+  doctor --fix-permissions  Repair modes of managed owner-owned files and directories on Unix.
   operator login  Issue a one-time credential for the local browser login (10 minutes).
   operator trust  Print the SHA-256 fingerprint of the public CA certificate (DER).
+  operator repair-ca OLD_SHA256  Repair an explicitly selected legacy CA while the server is stopped.
+  operator restore-ca CURRENT_SHA256 PREVIOUS_SHA256  Select the previous CA while the server is stopped.
   operator ca     Write the public CA certificate in binary DER to standard output.
   logs recent  Show the latest warn/error or failed request/tool records from operations.log.
   serve        Start the local HTTP server for the browser UI and JSON API.
@@ -46,10 +49,13 @@ pub enum Command {
     Run,
     Init,
     Doctor,
+    DoctorFixPermissions,
     LogsRecent,
     OperatorLogin,
     OperatorTrust,
     OperatorCA,
+    OperatorRepairCa(String),
+    OperatorRestoreCa { current: String, previous: String },
     Serve,
     Backup,
     Export,
@@ -67,7 +73,29 @@ pub struct Cli {
 pub async fn run() -> ExitCode {
     match parse_from_process() {
         Ok(cli) => {
-            if !matches!(cli.command, Command::Help | Command::LogsRecent) {
+            let _runtime = if matches!(
+                cli.command,
+                Command::Run | Command::Serve | Command::McpServe
+            ) {
+                match app::lock_runtime(&cli.config) {
+                    Ok(guard) => Some(guard),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        return ExitCode::from(1);
+                    }
+                }
+            } else {
+                None
+            };
+            if !matches!(
+                cli.command,
+                Command::Help
+                    | Command::LogsRecent
+                    | Command::Doctor
+                    | Command::DoctorFixPermissions
+                    | Command::OperatorRepairCa(_)
+                    | Command::OperatorRestoreCa { .. }
+            ) {
                 if let Err(error) = init_global_logger(&cli.config.data_dir, cli.config.log_level) {
                     eprintln!("error: {error}");
                     return ExitCode::from(1);
@@ -178,22 +206,52 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
                 position += 1;
             }
             "doctor" => {
-                set_command(&mut command, Command::Doctor)?;
-                position += 1;
+                let fix = args
+                    .get(position + 1)
+                    .is_some_and(|arg| arg == "--fix-permissions");
+                set_command(
+                    &mut command,
+                    if fix {
+                        Command::DoctorFixPermissions
+                    } else {
+                        Command::Doctor
+                    },
+                )?;
+                position += if fix { 2 } else { 1 };
             }
             "operator" => {
-                let action = match args.get(position + 1).map(String::as_str) {
-                    Some("login") => Command::OperatorLogin,
-                    Some("trust") => Command::OperatorTrust,
-                    Some("ca") => Command::OperatorCA,
+                let (action, consumed) = match args.get(position + 1).map(String::as_str) {
+                    Some("login") => (Command::OperatorLogin, 2),
+                    Some("trust") => (Command::OperatorTrust, 2),
+                    Some("ca") => (Command::OperatorCA, 2),
+                    Some("repair-ca") => {
+                        let expected = args.get(position + 2).ok_or_else(|| {
+                            AppError::invalid_argument(
+                                "operator repair-ca requires the expected public CA fingerprint",
+                            )
+                        })?;
+                        (Command::OperatorRepairCa(expected.clone()), 3)
+                    }
+                    Some("restore-ca") => {
+                        let fingerprints = args.get(position + 2..position + 4).ok_or_else(|| {
+                            AppError::invalid_argument("operator restore-ca requires the current and previous public CA fingerprints")
+                        })?;
+                        (
+                            Command::OperatorRestoreCa {
+                                current: fingerprints[0].clone(),
+                                previous: fingerprints[1].clone(),
+                            },
+                            4,
+                        )
+                    }
                     _ => {
                         return Err(AppError::invalid_argument(
-                            "expected `operator login`, `operator trust` or `operator ca`",
+                            "expected operator login, trust, ca, repair-ca or restore-ca",
                         ));
                     }
                 };
                 set_command(&mut command, action)?;
-                position += 2;
+                position += consumed;
             }
             "logs" => {
                 if position + 1 >= args.len() {
@@ -356,8 +414,16 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
             println!("{credential}");
             Ok(())
         }
-        Command::Doctor => {
-            let report = app::doctor(&cli.config).await;
+        Command::OperatorRepairCa(expected) => app::repair_legacy_ca(&cli.config, &expected).await,
+        Command::OperatorRestoreCa { current, previous } => {
+            app::restore_legacy_ca(&cli.config, &current, &previous).await
+        }
+        Command::Doctor | Command::DoctorFixPermissions => {
+            let report = if cli.command == Command::Doctor {
+                app::doctor(&cli.config).await
+            } else {
+                app::repair_storage_permissions(&cli.config)
+            };
             let has_failures = report.has_failures();
             println!("Doctor report for {}", report.layout.root.display());
             for check in &report.checks {
@@ -506,10 +572,13 @@ fn command_name(command: &Command) -> &'static str {
         Command::Run => "run",
         Command::Init => "init",
         Command::Doctor => "doctor",
+        Command::DoctorFixPermissions => "doctor-fix-permissions",
         Command::LogsRecent => "logs-recent",
         Command::OperatorLogin => "operator-login",
         Command::OperatorTrust => "operator-trust",
         Command::OperatorCA => "operator-ca",
+        Command::OperatorRepairCa(_) => "operator-repair-ca",
+        Command::OperatorRestoreCa { .. } => "operator-restore-ca",
         Command::Serve => "serve",
         Command::Backup => "backup",
         Command::Export => "export",

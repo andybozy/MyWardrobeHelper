@@ -34,8 +34,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | AUTH-001 | P0 | Security blocker | DONE | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
 | AUTH-002 | P0 | Security blocker | DONE | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
 | AUTH-003 | P0 | Security blocker | DONE | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
-| SAFE-001 | P0 | Security blocker | IN PROGRESS | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
-| PATCH-001 | P0 | Reproduced defect | BLOCKED | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
+| SAFE-001 | P0 | Security blocker | DONE | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
+| PATCH-001 | P0 | Reproduced defect | READY | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
 | MEDIA-001 | P0 | Reproduced defect | BLOCKED | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
 | DATA-001 | P1 | Correctness defect | BLOCKED | Server | MEDIA-001 | Stable FK/not-found validation semantics |
@@ -400,7 +400,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### SAFE-001 — Secure local storage and diagnostics
 
-- Status: `IN PROGRESS` in SEC-049
+- Status: `DONE` in SEC-049
 - Owner: server infrastructure owner
 - Affected paths: `src/app/mod.rs`, `src/infra/trusted_device_authority.rs`, logging/server-info handlers, doctor checks, Unix-specific tests, docs
 - Dependencies: AUTH-002
@@ -411,10 +411,11 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
   - Non-Unix behavior is explicit and does not break compilation.
 - Verification: throwaway initialization mode assertions, doctor warnings, API snapshot, log redaction tests, full Rust gates.
 - Baseline evidence: audited local key/database/log modes were `0644`; server info returns absolute paths.
+- Completion evidence: 2026-12-06, V-RUST passed all 143 tests on integration, including five Unix storage tests. A disposable release CLI run confirmed private modes, read-only diagnosis, explicit repair, refusal of outside links, and recoverable offline CA rotation. The HTTP regression checks route names, whitelisted methods and stable error codes in operational logs.
 
 ### PATCH-001 — Implement tri-state updates consistently
 
-- Status: `BLOCKED` by AUTH-003 and SAFE-001
+- Status: `READY` after AUTH-003 and SAFE-001
 - Owner: single contract owner through completion
 - Affected paths: API/MCP update DTOs and handlers, service update inputs/logic, OpenAPI, Swift PATCH DTOs/forms, tests/docs
 - Dependencies: AUTH-003, SAFE-001

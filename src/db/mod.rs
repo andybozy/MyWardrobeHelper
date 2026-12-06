@@ -1,12 +1,13 @@
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, Row, SqliteConnection};
 
 use crate::error::{AppError, AppResult};
-use crate::infra::{LogLevel, log_operation};
+use crate::infra::{LogLevel, log_operation, private_fs};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -112,10 +113,61 @@ async fn schema_status_with_connection(
     })
 }
 
+pub(crate) fn sidecars(database_file: &Path) -> [PathBuf; 3] {
+    ["-wal", "-shm", "-journal"].map(|suffix| {
+        let mut path = database_file.as_os_str().to_os_string();
+        path.push(suffix);
+        path.into()
+    })
+}
+
+pub(crate) fn check_storage(database_file: &Path) -> AppResult<()> {
+    for path in sidecars(database_file) {
+        match private_fs::ensure_private_file(&path) {
+            Ok(()) => (),
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            Err(error) => {
+                return Err(crate::error::io_error_path(
+                    "validate private SQLite sidecar; run doctor --fix-permissions",
+                    &path,
+                )(error));
+            }
+        }
+    }
+    private_fs::ensure_private_file(database_file).map_err(crate::error::io_error_path(
+        "validate private SQLite database; run doctor --fix-permissions",
+        database_file,
+    ))
+}
+
 async fn connect(database_file: &Path, create_if_missing: bool) -> AppResult<SqliteConnection> {
+    let parent = database_file
+        .parent()
+        .ok_or_else(|| AppError::config("SQLite database requires a data directory"))?;
+    private_fs::ensure_directory(parent).map_err(crate::error::io_error_path(
+        "validate SQLite data directory",
+        parent,
+    ))?;
+    if create_if_missing {
+        // SQLite derives WAL, SHM and rollback journal modes from the main file on Unix.
+        match private_fs::open_options()
+            .write(true)
+            .create_new(true)
+            .open(database_file)
+        {
+            Ok(_) => (),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+            Err(error) => {
+                return Err(crate::error::io_error_path(
+                    "create private SQLite database",
+                    database_file,
+                )(error));
+            }
+        }
+    }
+    check_storage(database_file)?;
     let options = SqliteConnectOptions::new()
         .filename(database_file)
-        .create_if_missing(create_if_missing)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal);
 

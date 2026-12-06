@@ -1,8 +1,10 @@
 mod authority;
+mod legacy_authority;
+mod storage_permissions;
+pub use legacy_authority::{repair_legacy_ca, restore_legacy_ca};
 pub(crate) mod device_listener;
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,10 +13,10 @@ use serde::Serialize;
 use crate::config::AppConfig;
 use crate::db;
 use crate::domain::{Item, ItemMedia, Location, Movement, PhysicalTag, Trip, TripItem};
-use crate::error::{AppError, AppResult, io_error, io_error_path};
+use crate::error::{AppError, AppResult, io_error_path};
 use crate::infra::{
     CodexItemAnalyzer, LogLevel, MediaStorage, RecentIssue, TrustedDeviceAuthority,
-    global_log_level, global_log_paths, log_operation, read_recent_issues,
+    global_log_level, global_log_paths, log_operation, private_fs, read_recent_issues,
 };
 use crate::repositories::SqliteWardrobeRepository;
 use crate::services::WardrobeService;
@@ -119,21 +121,23 @@ impl AppLayout {
     }
 
     pub async fn init(&self) -> AppResult<InitReport> {
-        fs::create_dir_all(&self.root)
+        private_fs::create_dir_all(&self.root)
             .map_err(io_error_path("create data directory", &self.root))?;
-        fs::create_dir_all(&self.item_media_root).map_err(io_error_path(
-            "create media directory",
+        private_fs::create_dir_all(&self.media_root)
+            .map_err(io_error_path("create media directory", &self.media_root))?;
+        private_fs::create_dir_all(&self.item_media_root).map_err(io_error_path(
+            "create item media directory",
             &self.item_media_root,
         ))?;
-        fs::create_dir_all(&self.backups_root).map_err(io_error_path(
+        private_fs::create_dir_all(&self.backups_root).map_err(io_error_path(
             "create backups directory",
             &self.backups_root,
         ))?;
-        fs::create_dir_all(&self.exports_root).map_err(io_error_path(
+        private_fs::create_dir_all(&self.exports_root).map_err(io_error_path(
             "create exports directory",
             &self.exports_root,
         ))?;
-        fs::create_dir_all(&self.logs_root)
+        private_fs::create_dir_all(&self.logs_root)
             .map_err(io_error_path("create logs directory", &self.logs_root))?;
         TrustedDeviceAuthority::ensure_directory(&self.root)?;
 
@@ -222,7 +226,10 @@ async fn open_context_with_options(
 ) -> AppResult<AppContext> {
     let layout = AppLayout::from_data_dir(config.data_dir.clone());
     layout.require_initialized()?;
-    let _ = fs::create_dir_all(&layout.logs_root);
+    private_fs::ensure_directory(&layout.root)
+        .map_err(io_error_path("validate data directory", &layout.root))?;
+    private_fs::create_dir_all(&layout.logs_root)
+        .map_err(io_error_path("prepare logs directory", &layout.logs_root))?;
     if apply_pending_migrations {
         db::migrate_database(&layout.database_file).await?;
     }
@@ -243,10 +250,62 @@ async fn open_context_with_options(
     })
 }
 
+pub(crate) fn lock_runtime(config: &AppConfig) -> AppResult<fs::File> {
+    private_fs::create_dir_all(&config.data_dir).map_err(io_error_path(
+        "prepare runtime data directory",
+        &config.data_dir,
+    ))?;
+    runtime_lock(config, false)
+}
+
+pub(crate) fn lock_offline(config: &AppConfig) -> AppResult<fs::File> {
+    private_fs::ensure_directory(&config.data_dir).map_err(io_error_path(
+        "validate offline data directory",
+        &config.data_dir,
+    ))?;
+    runtime_lock(config, true)
+}
+
+fn runtime_lock(config: &AppConfig, offline: bool) -> AppResult<fs::File> {
+    let path = config.data_dir.join(".runtime.lock");
+    let file = private_fs::open_options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(io_error_path("open runtime lock", &path))?;
+    private_fs::check_file_handle(&file).map_err(io_error_path("validate runtime lock", &path))?;
+    let result = if offline {
+        file.try_lock()
+    } else {
+        file.try_lock_shared()
+    };
+    match result {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(AppError::config(
+            "the data directory is busy; stop running wardrobe servers and retry the offline operation",
+        )),
+        Err(std::fs::TryLockError::Error(error)) => {
+            Err(AppError::io("lock wardrobe runtime", error))
+        }
+    }
+}
+
+pub fn repair_storage_permissions(config: &AppConfig) -> DoctorReport {
+    let layout = AppLayout::from_data_dir(config.data_dir.clone());
+    let checks = storage_permissions::inspect(&layout, true);
+    DoctorReport { layout, checks }
+}
+
 pub async fn doctor(config: &AppConfig) -> DoctorReport {
     let layout = AppLayout::from_data_dir(config.data_dir.clone());
-    let mut checks = Vec::new();
+    let mut checks = storage_permissions::inspect(&layout, false);
+    let unsafe_paths = checks.iter().any(|check| check.status == CheckStatus::Fail);
 
+    if unsafe_paths {
+        return DoctorReport { layout, checks };
+    }
     if layout.root.is_dir() {
         checks.push(pass(
             "data_dir",
@@ -298,11 +357,7 @@ pub async fn doctor(config: &AppConfig) -> DoctorReport {
     ));
 
     if layout.root.is_dir() && layout.database_file.is_file() {
-        match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&layout.database_file)
-        {
+        match db::check_storage(&layout.database_file) {
             Ok(_) => checks.push(pass(
                 "database_access",
                 format!(
@@ -324,15 +379,6 @@ pub async fn doctor(config: &AppConfig) -> DoctorReport {
             "database_access",
             "database file access check skipped because initialization is incomplete".to_string(),
         ));
-    }
-
-    for (label, path) in [
-        ("media_write", &layout.item_media_root),
-        ("backups_write", &layout.backups_root),
-        ("exports_write", &layout.exports_root),
-        ("logs_write", &layout.logs_root),
-    ] {
-        checks.push(check_writable_directory(label, path));
     }
 
     if layout.database_file.is_file() {
@@ -483,10 +529,25 @@ pub async fn create_backup(config: &AppConfig) -> AppResult<BackupReport> {
     let backup_file = layout
         .backups_root
         .join(format!("wardrobe-{}.sqlite3", unix_timestamp_millis()));
-    fs::copy(&layout.database_file, &backup_file).map_err(io_error(format!(
-        "copy database file to backup {}",
-        backup_file.display()
-    )))?;
+    private_fs::ensure_directory(&layout.backups_root).map_err(io_error_path(
+        "validate backup directory",
+        &layout.backups_root,
+    ))?;
+    let mut source = private_fs::open_read(&layout.database_file)
+        .map_err(io_error_path("open SQLite source", &layout.database_file))?;
+    let mut target = private_fs::open_options()
+        .write(true)
+        .create_new(true)
+        .open(&backup_file)
+        .map_err(io_error_path(
+            "create private database backup",
+            &backup_file,
+        ))?;
+    if let Err(error) = std::io::copy(&mut source, &mut target) {
+        drop(target);
+        let _ = fs::remove_file(&backup_file);
+        return Err(io_error_path("write database backup", &backup_file)(error));
+    }
 
     log_operation(
         LogLevel::Info,
@@ -514,10 +575,12 @@ pub async fn export_layout(config: &AppConfig) -> AppResult<ExportReport> {
     let export_bundle = build_export_bundle(&context).await?;
     let payload = serde_json::to_vec_pretty(&export_bundle)
         .map_err(|error| AppError::config(format!("serialize export JSON: {error}")))?;
-    fs::write(&export_file, payload).map_err(io_error(format!(
-        "write export file {}",
-        export_file.display()
-    )))?;
+    private_fs::ensure_directory(&layout.exports_root).map_err(io_error_path(
+        "validate export directory",
+        &layout.exports_root,
+    ))?;
+    private_fs::write_new(&export_file, &payload)
+        .map_err(io_error_path("write private export file", &export_file))?;
 
     log_operation(
         LogLevel::Info,
@@ -620,41 +683,6 @@ fn check_directory(
         pass(label, format!("{success_message} at {}", path.display()))
     } else {
         fail(label, failure_message.to_string())
-    }
-}
-
-fn check_writable_directory(label: &'static str, path: &Path) -> DoctorCheck {
-    if !path.is_dir() {
-        return fail(
-            label,
-            format!(
-                "write check skipped because directory does not exist at {}",
-                path.display()
-            ),
-        );
-    }
-
-    let marker = path.join(".write-check");
-    match fs::File::create(&marker) {
-        Ok(mut file) => {
-            if let Err(error) = file.write_all(b"ok") {
-                let _ = fs::remove_file(&marker);
-                return fail(
-                    label,
-                    format!("directory is not writable at {}: {}", path.display(), error),
-                );
-            }
-
-            let _ = fs::remove_file(&marker);
-            pass(
-                label,
-                format!("directory is writable at {}", path.display()),
-            )
-        }
-        Err(error) => fail(
-            label,
-            format!("directory is not writable at {}: {}", path.display(), error),
-        ),
     }
 }
 
@@ -1002,6 +1030,14 @@ mod tests {
         .await
         .expect("record first migration");
         connection.close().await.expect("close sqlite");
+
+        let repair = repair_storage_permissions(&config);
+        if cfg!(unix) {
+            assert!(
+                !repair.has_failures(),
+                "repair synthetic legacy database permissions"
+            );
+        }
 
         let context = open_context(config.clone())
             .await

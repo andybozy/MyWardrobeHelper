@@ -37,7 +37,7 @@ cargo run --locked --release -- --data-dir "$wardrobe_data" operator ca > wardro
 
 By default, the browser and local device API use HTTP on loopback port 8787, MCP uses loopback port 8788, and the external device API uses HTTPS on port 8789. A custom base port shifts the operator, MCP and external HTTPS ports together. The `operator trust` command prints the SHA-256 fingerprint of the public CA certificate. The optional `operator ca` command writes the public certificate in DER form. Verify the fingerprint through the separate local terminal channel before entering a pairing code. The app verifies the CA, server name and chain before sending your approval or device credentials.
 
-Fresh CA certificates declare certificate-signing and revocation-list-signing Key Usage. A strict TLS client can reject a legacy CA that lacks those extensions. The server preserves an existing pinned certificate. If a replacement CA is explicitly chosen, verify its new fingerprint locally and enroll the companion again.
+Fresh CA certificates declare certificate-signing and revocation-list-signing Key Usage. A strict TLS client can reject a legacy CA that lacks those extensions. The server preserves an existing pinned certificate. If a replacement CA is explicitly chosen, verify its new fingerprint locally and enroll the companion again. For the offline repair procedure, the required fingerprint checks and rollback commands, see [local storage and recovery](STORAGE.md).
 
 ## Session availability and upgrade
 

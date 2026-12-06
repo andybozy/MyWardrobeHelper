@@ -70,25 +70,121 @@ impl TrustedDeviceAuthority {
         })?;
 
         let certs = root.join("certs");
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        match builder.create(&certs) {
+        match private_directory_builder().create(&certs) {
             Ok(()) => (),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
             Err(error) => return Err(AppError::io("create local authority directory", error)),
         }
-        let metadata = fs::symlink_metadata(&certs)
-            .map_err(|error| AppError::io("inspect local authority directory", error))?;
-        validate_metadata(&metadata, true, 0o077).map_err(|error| {
-            AppError::io(
-                "local authority directory requires operator ownership and mode 0700",
-                error,
-            )
-        })
+        check_private_directory(&certs)
+    }
+
+    fn at_anchor(root: &Path, fingerprint: Option<[u8; 32]>) -> AppResult<Self> {
+        Self::ensure_directory(root)?;
+        let mut authority = Self::at_root(root, fingerprint);
+        if let Some(fingerprint) = fingerprint
+            && !public_certificate_matches(&authority.ca_cert_file, &fingerprint)
+            && let Some(generation) = authority.generation_directory(&fingerprint)?
+        {
+            authority.ca_cert_file = generation.join("ca-cert.pem");
+            authority.ca_key_file = generation.join("ca-key.pem");
+        }
+        Ok(authority)
+    }
+
+    pub(crate) fn prepare_legacy_repair(root: &Path, expected: [u8; 32]) -> AppResult<[u8; 32]> {
+        let authority = Self::at_anchor(root, Some(expected))?;
+        let issuer = authority.issuer(&[])?;
+        let (_, legacy) = x509_parser::parse_x509_certificate(&issuer.public_der)
+            .map_err(|_| AppError::config("invalid local CA certificate"))?;
+        if authority.ca_cert_file != authority.certs_root.join("ca-cert.pem") {
+            return Err(AppError::invalid_argument(
+                "the selected CA is not an original legacy generation",
+            ));
+        }
+        if legacy
+            .key_usage()
+            .map_err(|_| AppError::config("invalid CA KeyUsage extension"))?
+            .is_some()
+        {
+            return Err(AppError::invalid_argument(
+                "the selected CA already has KeyUsage; legacy CA repair is unnecessary",
+            ));
+        }
+
+        let (certificate, key) = generate_authority_pair()?;
+        let replacement = Sha256::digest(certificate.der().as_ref()).into();
+        let generations = authority.certs_root.join("generations");
+        match private_directory_builder().create(&generations) {
+            Ok(()) => (),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+            Err(error) => return Err(AppError::io("create CA generations directory", error)),
+        }
+        check_private_directory(&generations)?;
+        let generation = generations.join(fingerprint_hex(&replacement));
+        private_directory_builder()
+            .create(&generation)
+            .map_err(|error| AppError::io("create replacement CA generation", error))?;
+        check_private_directory(&generation)?;
+        write_private_material(&generation.join("ca-key.pem"), &key.serialize_pem())?;
+        write_private_material(&generation.join("ca-cert.pem"), &certificate.pem())?;
+        write_private_material(
+            &generation.join("previous-fingerprint"),
+            &fingerprint_hex(&expected),
+        )?;
+        sync_directory(&generation)?;
+        sync_directory(&generations)?;
+        sync_directory(&authority.certs_root)?;
+
+        Self::at_anchor(root, Some(replacement))?.issuer(&[])?;
+        Ok(replacement)
+    }
+
+    pub(crate) fn validate_ca_restore(
+        root: &Path,
+        expected_current: [u8; 32],
+        expected_previous: [u8; 32],
+    ) -> AppResult<[u8; 32]> {
+        if expected_current == expected_previous {
+            return Err(AppError::invalid_argument(
+                "current and previous fingerprints must differ",
+            ));
+        }
+        let current = Self::at_anchor(root, Some(expected_current))?;
+        let directory = current
+            .generation_directory(&expected_current)?
+            .ok_or_else(|| {
+                AppError::invalid_argument("the selected CA has no recorded predecessor")
+            })?;
+        current.issuer(&[])?;
+        let previous = read_private_material(&directory.join("previous-fingerprint"), true)
+            .map_err(|error| AppError::io("read saved CA predecessor", error))?;
+        if previous != fingerprint_hex(&expected_previous) {
+            return Err(AppError::invalid_argument(
+                "previous CA fingerprint does not match the saved predecessor",
+            ));
+        }
+        Self::at_anchor(root, Some(expected_previous))?.issuer(&[])?;
+        Ok(expected_previous)
+    }
+
+    fn generation_directory(&self, fingerprint: &[u8; 32]) -> AppResult<Option<PathBuf>> {
+        let parent = self.certs_root.join("generations");
+        match fs::symlink_metadata(&parent) {
+            Ok(metadata) => validate_metadata(&metadata, true, 0o077)
+                .map_err(|error| AppError::io("validate CA generations directory", error))?,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(AppError::io("inspect CA generations directory", error)),
+        }
+        let path = parent.join(fingerprint_hex(fingerprint));
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) => {
+                validate_metadata(&metadata, true, 0o077)
+                    .map_err(|error| AppError::io("validate selected CA generation", error))?;
+                Ok(Some(path))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(AppError::io("inspect selected CA generation", error)),
+        }
     }
 
     pub(crate) fn initialize(
@@ -96,7 +192,7 @@ impl TrustedDeviceAuthority {
         expected_fingerprint: Option<[u8; 32]>,
         enrolled_certificates: &[String],
     ) -> AppResult<(Self, [u8; 32])> {
-        let mut authority = Self::at_root(root, expected_fingerprint);
+        let mut authority = Self::at_anchor(root, expected_fingerprint)?;
         let issuer = authority.issuer(enrolled_certificates)?;
         authority.expected_fingerprint = Some(issuer.fingerprint);
         Ok((authority, issuer.fingerprint))
@@ -195,8 +291,8 @@ impl TrustedDeviceAuthority {
             .map_err(|error| AppError::io("lock local authority initialization", error))?;
 
         let (public_pem, private) = match (
-            read_pem(&self.ca_cert_file, false),
-            read_pem(&self.ca_key_file, true),
+            read_private_material(&self.ca_cert_file, false),
+            read_private_material(&self.ca_key_file, true),
         ) {
             (Ok(public), Ok(private)) => (public, private),
             (Err(a), Err(b))
@@ -262,27 +358,74 @@ impl TrustedDeviceAuthority {
     }
 
     fn generate_ca(&self) -> AppResult<(String, String)> {
-        let mut params = CertificateParams::default();
-        params.distinguished_name = DistinguishedName::new();
-        params
-            .distinguished_name
-            .push(DnType::CommonName, "MyWardrobeHelper Local CA");
-        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-
-        let ca_key = KeyPair::generate()
-            .map_err(|error| AppError::config(format!("generate CA keypair: {error}")))?;
-        let ca_cert = params
-            .self_signed(&ca_key)
-            .map_err(|error| AppError::config(format!("generate CA certificate: {error}")))?;
-        let cert_pem = ca_cert.pem();
-        let key_pem = ca_key.serialize_pem();
-
-        write_new_pem(&self.ca_key_file, &key_pem)?;
-        write_new_pem(&self.ca_cert_file, &cert_pem)?;
-
+        let (certificate, key) = generate_authority_pair()?;
+        let cert_pem = certificate.pem();
+        let key_pem = key.serialize_pem();
+        write_private_material(&self.ca_key_file, &key_pem)?;
+        write_private_material(&self.ca_cert_file, &cert_pem)?;
         Ok((cert_pem, key_pem))
     }
+}
+
+fn generate_authority_pair() -> AppResult<(rcgen::Certificate, KeyPair)> {
+    let mut params = CertificateParams::default();
+    params.distinguished_name = DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "MyWardrobeHelper Local CA");
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
+        .map_err(|error| AppError::config(format!("generate CA keypair: {error}")))?;
+    let cert = params
+        .self_signed(&key)
+        .map_err(|error| AppError::config(format!("generate CA certificate: {error}")))?;
+    Ok((cert, key))
+}
+
+fn public_certificate_matches(path: &Path, fingerprint: &[u8; 32]) -> bool {
+    let Ok(public) = read_private_material(path, false) else {
+        return false;
+    };
+    let Ok((_, pem)) = x509_parser::pem::parse_x509_pem(public.as_bytes()) else {
+        return false;
+    };
+    Sha256::digest(pem.contents).as_slice() == fingerprint
+}
+
+fn fingerprint_hex(fingerprint: &[u8; 32]) -> String {
+    fingerprint
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn private_directory_builder() -> fs::DirBuilder {
+    #[allow(unused_mut)]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+}
+
+fn check_private_directory(path: &Path) -> AppResult<()> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| AppError::io("inspect local authority directory", error))?;
+    validate_metadata(&metadata, true, 0o077).map_err(|error| {
+        AppError::io(
+            "local authority directory requires operator ownership and mode 0700",
+            error,
+        )
+    })
+}
+
+fn sync_directory(path: &Path) -> AppResult<()> {
+    fs::File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| AppError::io("persist local CA generation directory", error))
 }
 
 fn valid_dns_name(name: &str) -> bool {
@@ -363,7 +506,7 @@ fn check_file(file: &fs::File, private: bool) -> io::Result<()> {
     )
 }
 
-fn read_pem(path: &Path, private: bool) -> io::Result<String> {
+fn read_private_material(path: &Path, private: bool) -> io::Result<String> {
     #[cfg(not(unix))]
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(io::Error::other("expected a regular PEM file"));
@@ -395,7 +538,7 @@ fn verify_ecdsa_signature(cert: &X509Certificate<'_>, key: &[u8]) -> bool {
         .is_ok()
 }
 
-fn write_new_pem(path: &Path, pem: &str) -> AppResult<()> {
+fn write_private_material(path: &Path, pem: &str) -> AppResult<()> {
     let mut file = private_options()
         .write(true)
         .create_new(true)

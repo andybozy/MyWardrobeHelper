@@ -1,9 +1,12 @@
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{AppError, AppResult};
-use crate::infra::{LogLevel, log_operation};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::infra::{LogLevel, log_operation, private_fs};
 
 #[derive(Debug, Clone)]
 pub struct MediaStorage {
@@ -35,26 +38,41 @@ impl MediaStorage {
             .filter(|value| !value.is_empty())
             .unwrap_or("bin");
         let stored_filename = format!("{}.{extension}", unique_stem());
-        let item_dir = self.data_dir.join("media").join("items").join(item_id);
-
-        tokio::fs::create_dir_all(&item_dir)
-            .await
-            .map_err(|error| {
-                AppError::io(
-                    format!("create item media directory {}", item_dir.display()),
-                    error,
-                )
-            })?;
+        let item_dir = self.item_directory(item_id)?;
+        for dir in [
+            &self.data_dir,
+            &self.data_dir.join("media"),
+            &self.data_dir.join("media/items"),
+            &item_dir,
+        ] {
+            private_fs::create_dir_all(dir).map_err(crate::error::io_error_path(
+                "create private media directory",
+                dir,
+            ))?;
+        }
 
         let absolute_path = item_dir.join(&stored_filename);
-        tokio::fs::write(&absolute_path, bytes)
-            .await
-            .map_err(|error| {
-                AppError::io(
-                    format!("write media file {}", absolute_path.display()),
-                    error,
-                )
-            })?;
+        let file = private_fs::open_options()
+            .write(true)
+            .create_new(true)
+            .open(&absolute_path)
+            .map_err(crate::error::io_error_path(
+                "create private media file",
+                &absolute_path,
+            ))?;
+        let mut file = tokio::fs::File::from_std(file);
+        let write = async {
+            file.write_all(bytes).await?;
+            file.flush().await
+        };
+        if let Err(error) = write.await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&absolute_path).await;
+            return Err(crate::error::io_error_path(
+                "write media file",
+                &absolute_path,
+            )(error));
+        }
 
         log_operation(
             LogLevel::Info,
@@ -77,13 +95,22 @@ impl MediaStorage {
 
     pub async fn read_relative(&self, relative_file_path: &str) -> AppResult<Vec<u8>> {
         let relative_path = validate_relative_path(relative_file_path)?;
-        let absolute_path = self.data_dir.join(relative_path);
-        let bytes = tokio::fs::read(&absolute_path).await.map_err(|error| {
-            AppError::io(
-                format!("read media file {}", absolute_path.display()),
-                error,
-            )
-        })?;
+        let absolute_path = self.data_dir.join(&relative_path);
+        let mut bytes = Vec::new();
+        let file = self
+            .check_media_parents(&relative_path)
+            .and_then(|()| private_fs::open_read(&absolute_path))
+            .map_err(crate::error::io_error_path(
+                "open media file",
+                &absolute_path,
+            ))?;
+        tokio::fs::File::from_std(file)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(crate::error::io_error_path(
+                "read media file",
+                &absolute_path,
+            ))?;
 
         log_operation(
             LogLevel::Debug,
@@ -108,7 +135,11 @@ impl MediaStorage {
         let relative_path = validate_relative_path(relative_file_path)?;
         let absolute_path = self.data_dir.join(&relative_path);
 
-        match tokio::fs::remove_file(&absolute_path).await {
+        let removal = match self.check_media_parents(&relative_path) {
+            Ok(()) => tokio::fs::remove_file(&absolute_path).await,
+            Err(error) => Err(error),
+        };
+        match removal {
             Ok(()) => {
                 log_operation(
                     LogLevel::Info,
@@ -141,14 +172,20 @@ impl MediaStorage {
     }
 
     pub async fn remove_item_media_dir_if_empty(&self, item_id: &str) -> AppResult<()> {
-        let item_dir = self.data_dir.join("media").join("items").join(item_id);
-        if !tokio::fs::try_exists(&item_dir).await.map_err(|error| {
-            AppError::io(
-                format!("check item media directory {}", item_dir.display()),
-                error,
-            )
-        })? {
-            return Ok(());
+        let item_dir = self.item_directory(item_id)?;
+        let relative = Path::new("media").join("items").join(item_id);
+        match self
+            .check_media_parents(&relative)
+            .and_then(|()| private_fs::ensure_directory(&item_dir))
+        {
+            Ok(()) => (),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(crate::error::io_error_path(
+                    "validate item media directory",
+                    &item_dir,
+                )(error));
+            }
         }
 
         let mut entries = tokio::fs::read_dir(&item_dir).await.map_err(|error| {
@@ -189,6 +226,28 @@ impl MediaStorage {
             }),
         );
 
+        Ok(())
+    }
+
+    fn item_directory(&self, item_id: &str) -> AppResult<PathBuf> {
+        let mut components = Path::new(item_id).components();
+        if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
+            return Err(AppError::invalid_argument(
+                "media item identifier must be a single path component",
+            ));
+        }
+        Ok(self.data_dir.join("media/items").join(item_id))
+    }
+
+    fn check_media_parents(&self, relative: &Path) -> io::Result<()> {
+        private_fs::ensure_directory(&self.data_dir)?;
+        let mut path = self.data_dir.clone();
+        if let Some(parent) = relative.parent() {
+            for component in parent.components() {
+                path.push(component);
+                private_fs::ensure_directory(&path)?;
+            }
+        }
         Ok(())
     }
 }

@@ -749,3 +749,7 @@ Notes:
 ## SEC-048 — Protect local browser mutations
 
 - AUTH-003. Require a session-bound CSRF token for forms, login, logout and browser API mutations.
+
+## SEC-049 — Protect local data and diagnostics
+
+- SAFE-001. Create private data by default, diagnose existing permissions, provide explicit recoverable repair, and redact sensitive diagnostics.

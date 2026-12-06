@@ -422,7 +422,7 @@ impl McpServer {
                     "Rejected malformed MCP input",
                     serde_json::json!({
                         "request_id": next_request_id("mcp"),
-                        "error": error.to_string(),
+                        "reason": "invalid-json",
                     }),
                 );
                 vec![error_response(
@@ -440,10 +440,10 @@ impl McpServer {
             return Some(error_response(None, -32600, "Invalid Request", None));
         };
 
-        let method = object.get("method").and_then(Value::as_str)?;
+        let method = mcp_method(object.get("method").and_then(Value::as_str)?);
         let id = object.get("id").cloned();
         let params = object.get("params").cloned();
-        let request_id = mcp_request_id(id.as_ref());
+        let correlation_id = next_request_id("mcp");
         let start = Instant::now();
 
         let response = match method {
@@ -469,7 +469,7 @@ impl McpServer {
                     "mcp.request",
                     "Processed MCP initialized notification",
                     serde_json::json!({
-                        "request_id": request_id,
+                        "request_id": correlation_id,
                         "method": method,
                     }),
                 );
@@ -493,7 +493,10 @@ impl McpServer {
                 let request_id = id?;
                 let parsed = parse_params::<ToolCallParams>(params);
                 Some(match parsed {
-                    Ok(params) => self.handle_tool_call(request_id, params).await,
+                    Ok(params) => {
+                        self.handle_tool_call(request_id, &correlation_id, params)
+                            .await
+                    }
                     Err(message) => error_response(
                         Some(request_id),
                         -32602,
@@ -509,8 +512,9 @@ impl McpServer {
         };
 
         if let Some(response) = response.as_ref() {
+            let success = response_is_success(response);
             log_operation(
-                if response_is_success(response) {
+                if success {
                     LogLevel::Info
                 } else {
                     LogLevel::Warn
@@ -518,10 +522,10 @@ impl McpServer {
                 "mcp.request",
                 "Handled MCP request",
                 serde_json::json!({
-                    "request_id": request_id,
+                    "request_id": correlation_id,
                     "method": method,
                     "duration_ms": start.elapsed().as_millis() as u64,
-                    "success": response_is_success(response),
+                    "success": success,
                 }),
             );
         }
@@ -561,12 +565,17 @@ impl McpServer {
         )
     }
 
-    async fn handle_tool_call(&mut self, request_id: Value, params: ToolCallParams) -> Value {
+    async fn handle_tool_call(
+        &mut self,
+        request_id: Value,
+        correlation_id: &str,
+        params: ToolCallParams,
+    ) -> Value {
         let service = self.context.service.clone();
         let start = Instant::now();
-        let tool_name = params.name.clone();
+        let tool_name = params.name.as_str();
 
-        let mut result = match params.name.as_str() {
+        let mut result = match tool_name {
             "wardrobe.health" => tool_success(service.health().await.map(|health| {
                 json!({
                     "status": "ok",
@@ -1098,8 +1107,8 @@ impl McpServer {
                     "mcp.tool",
                     "Rejected MCP tool call",
                     serde_json::json!({
-                        "request_id": mcp_request_id(Some(&response["id"])),
-                        "tool": tool_name,
+                        "request_id": correlation_id,
+                        "tool": "unknown",
                         "duration_ms": start.elapsed().as_millis() as u64,
                         "success": false,
                     }),
@@ -1109,33 +1118,26 @@ impl McpServer {
         };
 
         if let Some(error) = result.pointer_mut("/structuredContent/error") {
-            error["request_id"] = json!(mcp_request_id(Some(&request_id)));
+            error["request_id"] = json!(correlation_id);
         }
-        let response = success_response(request_id, result);
-        let error_details = response
-            .get("result")
-            .and_then(|result| result.get("structuredContent"))
-            .and_then(|structured| structured.get("error"))
-            .cloned()
-            .unwrap_or(Value::Null);
+        let success = !result["isError"].as_bool().unwrap_or(false);
         log_operation(
-            if response["result"]["isError"].as_bool().unwrap_or(false) {
-                LogLevel::Warn
-            } else {
+            if success {
                 LogLevel::Info
+            } else {
+                LogLevel::Warn
             },
             "mcp.tool",
             "Handled MCP tool call",
             serde_json::json!({
-                "request_id": mcp_request_id(Some(&response["id"])),
+                "request_id": correlation_id,
                 "tool": tool_name,
                 "duration_ms": start.elapsed().as_millis() as u64,
-                "success": !response["result"]["isError"].as_bool().unwrap_or(false),
-                "error_code": error_details.get("code").and_then(Value::as_str),
-                "error_message": error_details.get("message").and_then(Value::as_str),
+                "success": success,
+                "error_code": result.pointer("/structuredContent/error/code").and_then(Value::as_str),
             }),
         );
-        response
+        success_response(request_id, result)
     }
 }
 
@@ -1223,18 +1225,20 @@ fn success_response(id: Value, result: Value) -> Value {
     })
 }
 
-fn mcp_request_id(id: Option<&Value>) -> String {
-    match id {
-        Some(Value::String(value)) => format!("mcp-{value}"),
-        Some(Value::Number(value)) => format!("mcp-{value}"),
-        Some(Value::Bool(value)) => format!("mcp-{value}"),
-        Some(other) => format!("mcp-{}", other),
-        None => next_request_id("mcp"),
+fn mcp_method(method: &str) -> &'static str {
+    match method {
+        "initialize" => "initialize",
+        "notifications/initialized" => "notifications/initialized",
+        "ping" => "ping",
+        "tools/list" => "tools/list",
+        "tools/call" => "tools/call",
+        "notifications/cancelled" => "notifications/cancelled",
+        _ => "unknown",
     }
 }
 
 fn response_is_success(response: &Value) -> bool {
-    response.get("error").is_none()
+    response.get("error").is_none() && !response["result"]["isError"].as_bool().unwrap_or(false)
 }
 
 fn error_response(id: Option<Value>, code: i64, message: &str, data: Option<Value>) -> Value {
@@ -1682,6 +1686,40 @@ mod tests {
             alteration_notes: None,
             notes: None,
         }
+    }
+
+    #[test]
+    fn mcp_private_logs_use_server_correlation_and_preserve_rpc_ids() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let sandbox = McpSandbox::new();
+        let mut server = initialized_server(runtime.block_on(sandbox.context()));
+        let wire_id = "fixture-client-id";
+        let unknown_method = "/fixture/path";
+        let response = runtime.block_on(server.handle_line(
+            &json!({ "jsonrpc": "2.0", "id": wire_id, "method": unknown_method }).to_string(),
+        ));
+        assert_eq!(response[0]["id"], wire_id);
+        assert_eq!(response[0]["error"]["code"], -32601);
+        assert_eq!(mcp_method(unknown_method), "unknown");
+
+        let call = json!({
+            "jsonrpc": "2.0", "id": wire_id, "method": "tools/call",
+            "params": { "name": "wardrobe.get_item", "arguments": {} }
+        })
+        .to_string();
+        let responses = runtime.block_on(server.handle_line(&call));
+        let next = runtime.block_on(server.handle_line(&call));
+        let response = &responses[0];
+        let error = &response["result"]["structuredContent"]["error"];
+        let correlation = error["request_id"].as_str().unwrap();
+        assert_eq!(response["id"], wire_id);
+        assert_eq!(error["code"], "INVALID_REQUEST");
+        assert!(correlation.starts_with("mcp-") && !correlation.contains(wire_id));
+        assert_ne!(
+            error["request_id"],
+            next[0]["result"]["structuredContent"]["error"]["request_id"]
+        );
+        assert!(!response_is_success(response));
     }
 
     #[test]

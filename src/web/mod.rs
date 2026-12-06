@@ -10,7 +10,8 @@ use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::extract::rejection::FormRejection;
 use axum::extract::{
-    ConnectInfo, Extension, Form, FromRequest, Multipart, OriginalUri, Path, Query, State,
+    ConnectInfo, Extension, Form, FromRequest, MatchedPath, Multipart, OriginalUri, Path, Query,
+    State,
 };
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -1012,14 +1013,33 @@ fn render_pairing(csrf: &CsrfToken, code: Option<String>, expires_at: Option<Str
     ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
 }
 
+fn http_log_labels(request: &Request) -> (&'static str, String) {
+    let method = match *request.method() {
+        Method::GET => "GET",
+        Method::HEAD => "HEAD",
+        Method::POST => "POST",
+        Method::PUT => "PUT",
+        Method::PATCH => "PATCH",
+        Method::DELETE => "DELETE",
+        Method::OPTIONS => "OPTIONS",
+        _ => "OTHER",
+    };
+    let path = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str)
+        .unwrap_or("unmatched")
+        .to_owned();
+    (method, path)
+}
+
 async fn request_logging_middleware(request: Request, next: Next) -> impl IntoResponse {
     let surface = if request.uri().path().starts_with("/api/v1") {
         "api"
     } else {
         "web"
     };
-    let method = request.method().to_string();
-    let path = request.uri().path().to_string();
+    let (method, path) = http_log_labels(&request);
     let start = Instant::now();
 
     let mut response = with_transport_surface(surface, next.run(request)).await;
@@ -1053,7 +1073,6 @@ async fn request_logging_middleware(request: Request, next: Next) -> impl IntoRe
             "status": response.status().as_u16(),
             "duration_ms": duration_ms,
             "error_code": error_context.as_ref().map(|context| context.error_code.clone()),
-            "error_message": error_context.as_ref().map(|context| context.error_message.clone()),
         }),
     );
 
@@ -2498,6 +2517,36 @@ mod tests {
         let cookie = cookie.split_once(';').unwrap().0.to_owned();
         let (_, csrf) = browser_form(app, "/devices/pairing", Some(&cookie)).await;
         (cookie, csrf)
+    }
+
+    #[tokio::test]
+    async fn http_log_identifiers_come_from_the_route_and_allowlisted_methods() {
+        let app = Router::new().route(
+            "/items/{id}",
+            axum::routing::any(|request: axum::extract::Request| async move {
+                let (method, path) = http_log_labels(&request);
+                format!("{method} {path}")
+            }),
+        );
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("CUSTOM")
+                    .uri("/items/fixture-name?notes=fixture-notes")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            to_bytes(response.into_body(), 128).await.unwrap().as_ref(),
+            b"OTHER /items/{id}"
+        );
+        let unmatched = axum::http::Request::builder()
+            .uri("/fixture-name")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(http_log_labels(&unmatched), ("GET", "unmatched".into()));
     }
 
     #[tokio::test]

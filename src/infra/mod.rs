@@ -1,6 +1,7 @@
 mod codex_item_analyzer;
 mod logging;
 mod media_storage;
+pub(crate) mod private_fs;
 mod trusted_device_authority;
 
 pub use codex_item_analyzer::CodexItemAnalyzer;

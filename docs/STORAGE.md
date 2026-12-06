@@ -1,0 +1,34 @@
+# Private local storage
+
+On Unix, the server creates private data directories with mode `0700` and files with mode `0600`. The covered data includes the SQLite database and journal files, CA keys, the MCP bridge credential, uploaded media, backup and export files, logs, and temporary Codex analysis files. The process gives Codex the same restrictive default for files it creates during analysis. On other platforms, configure the operating system to restrict data-directory access to the account running the server.
+
+Use the same data directory for all commands. `doctor` reports existing Unix mode and ownership problems. To tighten modes on files and directories owned by the account running the command, use the explicit repair while the server is stopped.
+
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" doctor
+cargo run --locked --release -- --data-dir "$wardrobe_data" doctor --fix-permissions
+```
+
+The repair reports each changed path with its previous and new octal modes. Keep this output if you need to restore a previous mode through the operating system. Repair changes permissions only and refuses symbolic links, hard-linked files, and paths owned by another user. It covers managed storage names and leaves unrelated files alone. Investigate any refused path locally before restarting the service.
+
+There are separate JSONL operational and audit logs. Each log stream rotates after approximately 5 MiB and retains up to three older files beside the active log. The server redacts sensitive fields and recognizable credentials before writing logs or displaying older issue summaries. Keep the directory permissions private because diagnostic records may contain operational details.
+
+## Upgrade a legacy CA
+
+An older local CA may omit the Key Usage extension required by strict TLS clients. If your client rejects that CA after upgrading, check and repair the stored modes. Stop the HTTP and MCP servers before changing the CA. Then read and verify the current public fingerprint on the server computer.
+
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" doctor --fix-permissions
+old_ca_fingerprint="$(cargo run --locked --release -- --data-dir "$wardrobe_data" operator trust)"
+cargo run --locked --release -- --data-dir "$wardrobe_data" operator repair-ca "$old_ca_fingerprint"
+new_ca_fingerprint="$(cargo run --locked --release -- --data-dir "$wardrobe_data" operator trust)"
+cargo run --locked --release -- --data-dir "$wardrobe_data" operator ca > wardrobe-ca.der
+```
+
+Check the new fingerprint and distribute it with the public DER file through a trusted channel. Configure each companion to trust the new fingerprint and re-enroll it. Wardrobe rows, media and the previous CA files are preserved. The old device sessions are invalidated.
+
+To reselect the previous CA, stop the servers again and supply both fingerprints. Devices must still re-enroll after rollback.
+
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" operator restore-ca "$new_ca_fingerprint" "$old_ca_fingerprint"
+```

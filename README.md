@@ -9,7 +9,7 @@ For item-photo suggestions, the project intentionally supports two operator path
 
 Both paths converge back through the Rust backend before the item is saved.
 
-The default server listens on loopback. Sign in to the local browser using a single-use credential from `mywardrobehelper operator login`. Pairing and session behavior are documented in [docs/CONNECTIONS.md](docs/CONNECTIONS.md).
+The default server listens on loopback. Sign in to the local browser using a single-use credential from `mywardrobehelper operator login`. Pairing and session behavior are documented in [docs/CONNECTIONS.md](docs/CONNECTIONS.md). See [private local storage](docs/STORAGE.md) for permissions, log retention and legacy CA upgrades.
 
 Start the server and open the local URL it prints. In a second terminal, issue the browser login credential using the same data directory:
 

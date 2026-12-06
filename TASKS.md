@@ -39,8 +39,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | MEDIA-001 | P0 | Reproduced defect | DONE | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
 | DATA-001 | P1 | Correctness defect | DONE | Server | MEDIA-001 | Stable FK/not-found validation semantics |
-| DATA-002 | P1 | Correctness defect | IN PROGRESS | Server | DATA-001 | Nested mutations verify ownership and affected rows |
-| DATA-003 | P1 | Correctness defect | BLOCKED | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
+| DATA-002 | P1 | Correctness defect | DONE | Server | DATA-001 | Nested mutations verify ownership and affected rows |
+| DATA-003 | P1 | Correctness defect | READY | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
 | DATA-004 | P1 | Correctness defect | BLOCKED | Server | DATA-003 | Real calendar-date validation |
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
@@ -489,17 +489,18 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### DATA-002 — Enforce nested-resource ownership and affected rows
 
-- Status: `IN PROGRESS` in SEC-056
+- Status: `DONE` in SEC-056
 - Owner: server repository owner
 - Affected paths: `src/repositories/sqlite.rs`, service/API/MCP tests
 - Dependencies: DATA-001
 - Acceptance criteria: trip-item update/delete verifies both parent and child; unknown/already-closed sessions follow contract; no false 204 or unrelated reload error.
 - Verification: wrong-parent, missing-child, repeat-delete/close, and happy-path tests assert rows and error envelopes.
 - Baseline evidence: affected-row counts are ignored in audited trip-item/session mutations.
+- Completion evidence: 2026-12-06. V-RUST passed all 187 tests, V-CLI, the contract JSON and documentation checks passed. Real REST/MCP wrong-parent, missing child/parent, repeated delete and successful changes preserved unrelated rows. Concurrent close had exactly one winner. A repeat close returned 401 SESSION_CLOSED and left the first end reason intact.
 
 ### DATA-003 — Make media metadata/file mutations failure-safe
 
-- Status: `BLOCKED` by DATA-002
+- Status: `READY`
 - Owner: server media/persistence owner
 - Affected paths: service, repository, media storage, tests and recovery docs
 - Dependencies: DATA-002

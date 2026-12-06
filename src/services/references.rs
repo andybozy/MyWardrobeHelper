@@ -1,6 +1,8 @@
 use sqlx::SqliteConnection;
 
-use crate::error::{AppError, AppResult, ITEM_MISSING, LOCATION_MISSING};
+use crate::error::{
+    AppError, AppResult, ITEM_MISSING, LOCATION_MISSING, TRIP_ITEM_MISSING, TRIP_MISSING,
+};
 use crate::repositories::SqliteWardrobeRepository;
 
 #[derive(Clone, Copy)]
@@ -63,4 +65,18 @@ pub(super) async fn validate_binding(
         }
     };
     validate_reference(connection, expected, id).await
+}
+
+pub(super) async fn missing_trip_item(
+    connection: &mut SqliteConnection,
+    trip_id: &str,
+) -> AppResult<AppError> {
+    if SqliteWardrobeRepository::get_trip_on(connection, trip_id)
+        .await?
+        .is_some()
+    {
+        Ok(TRIP_ITEM_MISSING)
+    } else {
+        Ok(TRIP_MISSING)
+    }
 }

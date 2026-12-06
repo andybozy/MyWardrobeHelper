@@ -111,6 +111,10 @@ pub(crate) const TRIP_MISSING: AppError = AppError::NotFound {
     code: "TRIP_NOT_FOUND",
     message: "Trip not found",
 };
+pub(crate) const TRIP_ITEM_MISSING: AppError = AppError::NotFound {
+    code: "TRIP_ITEM_NOT_FOUND",
+    message: "The trip item does not exist in this trip.",
+};
 pub(crate) const TAG_MISSING: AppError = AppError::NotFound {
     code: "TAG_NOT_FOUND",
     message: "Physical tag not found",

@@ -1223,7 +1223,10 @@ async fn delete_trip_item_handler(
         .service
         .remove_trip_item(&id, &trip_item_id)
         .await
-        .map_err(trip_related_error(&id))?;
+        .map_err(|error| {
+            ApiError::from(error)
+                .with_resource_ids(&[("trip_id", &id), ("trip_item_id", &trip_item_id)])
+        })?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -3515,6 +3518,25 @@ mod tests {
         assert_eq!(session.status, "active");
 
         let close_path = format!("/device-sessions/{}/close", lease.session.id);
+        let unknown_bearer = (if lease.session_token.starts_with('0') {
+            "1"
+        } else {
+            "0"
+        })
+        .repeat(64);
+        let unknown = app
+            .clone()
+            .oneshot(device_session_request(
+                "POST",
+                &close_path,
+                peer,
+                Some(json!({"reason":"unknown credential"})),
+                Some(&unknown_bearer),
+            ))
+            .await
+            .unwrap();
+        assert_api_error(unknown, StatusCode::UNAUTHORIZED, "SESSION_REQUIRED").await;
+
         let closed = app
             .clone()
             .oneshot(device_session_request(
@@ -3527,6 +3549,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(closed.status(), StatusCode::NO_CONTENT);
+        let repeated = app
+            .clone()
+            .oneshot(device_session_request(
+                "POST",
+                &close_path,
+                peer,
+                Some(json!({"reason":"overwriting the first close"})),
+                Some(&lease.session_token),
+            ))
+            .await
+            .unwrap();
+        assert_api_error(repeated, StatusCode::UNAUTHORIZED, "SESSION_CLOSED").await;
+        let stored = context
+            .service
+            .list_device_sessions()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|session| session.id == lease.session.id)
+            .unwrap();
+        assert_eq!(stored.status, "closed");
+        assert_eq!(stored.end_reason.as_deref(), Some("completed"));
+
         let response = app
             .clone()
             .oneshot(device_session_request(

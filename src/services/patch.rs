@@ -5,7 +5,9 @@ use crate::domain::{
     Item, PhysicalTag, Trip, TripItem, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
     UpdateTripItemInput,
 };
-use crate::error::{AppError, AppResult, ITEM_MISSING, TAG_MISSING, TRIP_MISSING};
+use crate::error::{
+    AppError, AppResult, ITEM_MISSING, TAG_MISSING, TRIP_ITEM_MISSING, TRIP_MISSING,
+};
 use crate::repositories::SqliteWardrobeRepository as Repository;
 
 use super::{
@@ -16,12 +18,7 @@ use super::{
     normalize_tag_type, normalize_usage_contexts, require_name,
 };
 
-use super::references::{reference_field, validate_binding};
-
-const TRIP_ITEM_MISSING: AppError = AppError::NotFound {
-    code: "TRIP_ITEM_NOT_FOUND",
-    message: "The trip item does not exist in this trip.",
-};
+use super::references::{missing_trip_item, reference_field, validate_binding};
 
 impl WardrobeService {
     pub async fn patch_item(&self, id: &str, patch: PatchItemRequest) -> AppResult<Item> {
@@ -97,17 +94,11 @@ impl WardrobeService {
         let trip_item_id = reference_field("trip_item_id", trip_item_id)?;
         let mut connection = self.repository.connect().await?;
         let mut transaction = Repository::begin_wardrobe_write(&mut connection).await?;
-        let previous =
-            match Repository::get_trip_item_on(&mut transaction, trip_id, trip_item_id).await? {
-                Some(item) => item,
-                None if Repository::get_trip_on(&mut transaction, trip_id)
-                    .await?
-                    .is_none() =>
-                {
-                    return Err(TRIP_MISSING);
-                }
-                None => return Err(TRIP_ITEM_MISSING),
-            };
+        let Some(previous) =
+            Repository::get_trip_item_on(&mut transaction, trip_id, trip_item_id).await?
+        else {
+            return Err(missing_trip_item(&mut transaction, trip_id).await?);
+        };
         let before = UpdateTripItemInput {
             planned_day: previous.planned_day.clone(),
             status: previous.status.clone(),

@@ -86,6 +86,8 @@ Trip items:
 - `PATCH /api/v1/trips/:id/items/:trip_item_id`
 - `DELETE /api/v1/trips/:id/items/:trip_item_id`
 
+A packing entry belongs to a single trip. PATCH and DELETE return 404 with `TRIP_NOT_FOUND` for an unknown trip or `TRIP_ITEM_NOT_FOUND` for an absent entry in that trip. Both errors identify the requested `trip_id` and `trip_item_id`. DELETE returns 204 once for the removed entry.
+
 Tags:
 
 - `GET /api/v1/tags`

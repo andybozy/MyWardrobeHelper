@@ -777,3 +777,7 @@ Notes:
 ## SEC-064 — Complete the native Mac companion workflows
 
 - MAC-002. Provide the accepted native Mac window, navigation, keyboard, clipboard, file and manual tag workflows. Verify the supported operations against an authenticated local test backend.
+
+## SEC-056 — Verify nested mutation ownership and affected rows
+
+- DATA-002. Check the requested trip, child and actual affected row inside one write transaction. Verify missing, cross-parent and repeated actions in REST and MCP and terminal session close behavior.

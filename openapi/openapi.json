@@ -1068,7 +1068,7 @@
             }
           },
           "404": {
-            "description": "Trip not found",
+            "description": "TRIP_NOT_FOUND if the trip does not exist. TRIP_ITEM_NOT_FOUND if the entry does not belong to this trip or was already removed. Error details include trip_id and trip_item_id.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
@@ -1080,6 +1080,7 @@
       "delete": {
         "summary": "Remove a trip packing entry",
         "operationId": "deleteTripItem",
+        "description": "Remove one packing entry belonging to the requested trip. A successful response means one row was removed.",
         "x-access": "device",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
@@ -1093,7 +1094,7 @@
             "description": "Trip item removed"
           },
           "404": {
-            "description": "Trip not found",
+            "description": "TRIP_NOT_FOUND if the trip does not exist. TRIP_ITEM_NOT_FOUND if the entry does not belong to this trip or was already removed. Error details include trip_id and trip_item_id.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
@@ -1570,6 +1571,7 @@
       "post": {
         "summary": "Close a trusted-device session",
         "operationId": "closeDeviceSession",
+        "description": "The caller can close its own active session once. Repeating the request with its closed bearer returns 401 SESSION_CLOSED. A live bearer presented for a different session ID returns 403 FORBIDDEN.",
         "x-access": "session-owner",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }

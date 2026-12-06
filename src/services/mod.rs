@@ -924,15 +924,15 @@ impl WardrobeService {
     pub async fn remove_trip_item(&self, trip_id: &str, trip_item_id: &str) -> AppResult<()> {
         let trip_id = reference_field("trip_id", trip_id)?;
         let trip_item_id = reference_field("trip_item_id", trip_item_id)?;
-        if self.repository.get_trip(trip_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "trip `{trip_id}` does not exist"
-            )));
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        if !SqliteWardrobeRepository::delete_trip_item_on(&mut transaction, trip_id, trip_item_id)
+            .await?
+        {
+            return Err(references::missing_trip_item(&mut transaction, trip_id).await?);
         }
-
-        self.repository
-            .delete_trip_item(trip_id, trip_item_id)
-            .await?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
         audit(
             "trip_item.delete",
             serde_json::json!({
@@ -2442,6 +2442,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn device_session_close_checks_owner_without_probing_other_ids() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let bundle = pair_session_fixture(&service).await;
+        let lease = service
+            .open_device_session(session_fixture_proof(&service, &bundle).await)
+            .await
+            .unwrap();
+        assert!(matches!(
+            service
+                .close_authorized_device_session(&lease.session.id, &"0".repeat(64), "fixture")
+                .await,
+            Err(AppError::Security(SecurityError::SessionRequired))
+        ));
+        assert!(matches!(
+            service
+                .close_authorized_device_session(
+                    "fixture-missing-session",
+                    &lease.session_token,
+                    "fixture"
+                )
+                .await,
+            Err(AppError::Security(SecurityError::Forbidden))
+        ));
+        let close = || {
+            service.close_authorized_device_session(
+                &lease.session.id,
+                &lease.session_token,
+                "fixture",
+            )
+        };
+        let (first, second) = tokio::join!(close(), close());
+        assert!(matches!(
+            (first, second),
+            (
+                Ok(()),
+                Err(AppError::Security(SecurityError::SessionClosed))
+            ) | (
+                Err(AppError::Security(SecurityError::SessionClosed)),
+                Ok(())
+            )
+        ));
+        assert!(matches!(
+            close().await,
+            Err(AppError::Security(SecurityError::SessionClosed))
+        ));
+        let closed = service
+            .list_device_sessions()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|session| session.id == lease.session.id)
+            .unwrap();
+        assert_eq!(closed.status, "closed");
+        assert_eq!(closed.end_reason.as_deref(), Some("fixture"));
+    }
+
+    #[tokio::test]
     async fn device_session_challenge_is_device_bound_expiring_and_single_use() {
         let sandbox = ServiceSandbox::new();
         let service = sandbox.service().await;
@@ -2796,6 +2854,146 @@ mod tests {
         assert_eq!(saved.status, entry.status);
         assert_eq!(saved.item_name.as_deref(), Some("Fixture coat"));
         assert!(saved.notes.is_none());
+    }
+
+    #[tokio::test]
+    async fn nested_trip_delete_checks_scope_and_never_succeeds_twice() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let trip_input = |name: &str| NewTrip {
+            name: name.into(),
+            destination: None,
+            start_date: None,
+            end_date: None,
+            trip_type: None,
+            luggage_type: None,
+            notes: None,
+        };
+        let trip = service
+            .create_trip(trip_input("Fixture trip"))
+            .await
+            .unwrap();
+        let other = service
+            .create_trip(trip_input("Other fixture trip"))
+            .await
+            .unwrap();
+        let item = service
+            .create_item(blank_new_item("Fixture coat"))
+            .await
+            .unwrap();
+        let entry = service
+            .add_trip_item(
+                &trip.id,
+                NewTripItem {
+                    item_id: item.id,
+                    planned_day: None,
+                    status: Some("packed".into()),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            service
+                .remove_trip_item("fixture-missing-trip", &entry.id)
+                .await,
+            Err(AppError::NotFound {
+                code: "TRIP_NOT_FOUND",
+                ..
+            })
+        ));
+        assert!(matches!(
+            service.remove_trip_item(&other.id, &entry.id).await,
+            Err(AppError::NotFound {
+                code: "TRIP_ITEM_NOT_FOUND",
+                ..
+            })
+        ));
+        assert!(matches!(
+            service
+                .remove_trip_item(&trip.id, "fixture-missing-entry")
+                .await,
+            Err(AppError::NotFound {
+                code: "TRIP_ITEM_NOT_FOUND",
+                ..
+            })
+        ));
+        assert!(matches!(
+            service.remove_trip_item(&trip.id, " ").await,
+            Err(AppError::InvalidField {field, ..}) if field == "trip_item_id"
+        ));
+        assert_eq!(
+            service.list_trip_items(&trip.id).await.unwrap(),
+            vec![entry.clone()]
+        );
+
+        let mut legacy = service.repository.connect().await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut legacy)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO trip_items (id, trip_id, item_id)
+             VALUES ('fixture-legacy-entry', 'fixture-missing-trip', ?)",
+        )
+        .bind(&entry.item_id)
+        .execute(&mut legacy)
+        .await
+        .unwrap();
+        assert!(matches!(
+            service
+                .patch_trip_item(
+                    "fixture-missing-trip",
+                    "fixture-legacy-entry",
+                    Default::default()
+                )
+                .await,
+            Err(AppError::NotFound {
+                code: "TRIP_NOT_FOUND",
+                ..
+            })
+        ));
+        assert!(matches!(
+            service
+                .remove_trip_item("fixture-missing-trip", "fixture-legacy-entry")
+                .await,
+            Err(AppError::NotFound {
+                code: "TRIP_NOT_FOUND",
+                ..
+            })
+        ));
+
+        let (first, second) = tokio::join!(
+            service.remove_trip_item(&trip.id, &entry.id),
+            service.remove_trip_item(&trip.id, &entry.id),
+        );
+        assert!(matches!(
+            (first, second),
+            (
+                Ok(()),
+                Err(AppError::NotFound {
+                    code: "TRIP_ITEM_NOT_FOUND",
+                    ..
+                })
+            ) | (
+                Err(AppError::NotFound {
+                    code: "TRIP_ITEM_NOT_FOUND",
+                    ..
+                }),
+                Ok(())
+            )
+        ));
+        assert!(service.list_trip_items(&trip.id).await.unwrap().is_empty());
+        assert!(matches!(
+            service
+                .patch_trip_item(&trip.id, &entry.id, Default::default())
+                .await,
+            Err(AppError::NotFound {
+                code: "TRIP_ITEM_NOT_FOUND",
+                ..
+            })
+        ));
     }
 
     #[tokio::test]

@@ -2,6 +2,7 @@
 mod mcp;
 mod support;
 
+use axum::body::to_bytes;
 use axum::http::StatusCode;
 use mcp::Mcp;
 use serde_json::{Value, json};
@@ -261,27 +262,173 @@ async fn rest_and_mcp_share_partial_update_semantics() {
             .await,
         json!({"season":null, "usage_contexts":[], "condition_issues":["loose button, left cuff"]}),
     );
+}
 
-    let other_trip = rest
-        .create("/trips", json!({"name":"Other fixture trip"}))
-        .await;
-    let wrong_parent = Resource {
-        path: format!(
-            "/trips/{}/items/{}",
-            id(&other_trip),
-            entry.identifiers["trip_item_id"].as_str().unwrap()
+async fn assert_missing_trip_item(
+    rest: &Rest,
+    mcp: &mut Mcp,
+    trip_id: &str,
+    trip_item_id: &str,
+    code: &str,
+) {
+    let path = format!("/trips/{trip_id}/items/{trip_item_id}");
+    for (method, tool, body) in [
+        (
+            "PATCH",
+            "wardrobe.update_trip_item",
+            json!({"notes":"Unexpected change"}),
         ),
-        identifiers: json!({"trip_id":id(&other_trip), "trip_item_id":entry.identifiers["trip_item_id"]}),
-        ..entry
-    };
-    wrong_parent
-        .assert_error(
-            &rest,
-            &mut mcp,
-            json!({"notes":"Wrong parent"}),
-            StatusCode::NOT_FOUND,
-            "TRIP_ITEM_NOT_FOUND",
-            None,
+        ("DELETE", "wardrobe.remove_trip_item", json!({})),
+    ] {
+        let response = rest
+            .json(method, &path, body.clone(), StatusCode::NOT_FOUND)
+            .await;
+        assert_eq!(response["error"]["code"], code, "{method} {path}");
+        assert_fields(
+            &response["error"]["details"],
+            json!({
+                "trip_id":trip_id, "trip_item_id":trip_item_id
+            }),
+        );
+
+        let mut arguments = body;
+        arguments["trip_id"] = json!(trip_id);
+        arguments["trip_item_id"] = json!(trip_item_id);
+        let reply = mcp.tool(tool, arguments);
+        assert_eq!(reply["isError"], true, "{tool}: {reply}");
+        let error = &reply["structuredContent"]["error"];
+        assert_eq!(error["code"], code, "{tool}: {error}");
+        assert!(
+            error["request_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+        );
+    }
+}
+
+#[tokio::test]
+async fn nested_trip_mutations_respect_the_parent_and_affected_row_count() {
+    let sandbox = Sandbox::new();
+    let context = sandbox.context().await;
+    let data = context.config.data_dir.clone();
+    let rest = Rest::new(context).await;
+    let mut mcp = Mcp::new(&data);
+
+    let item = rest
+        .create("/items", json!({"name":"Fixture garment"}))
+        .await;
+    let trip = rest.create("/trips", json!({"name":"Fixture trip"})).await;
+    let other = rest
+        .create("/trips", json!({"name":"Unrelated fixture trip"}))
+        .await;
+    let trip_id = id(&trip);
+    let other_id = id(&other);
+    let trip_path = format!("/trips/{trip_id}");
+    let other_path = format!("/trips/{other_id}");
+    let entries_path = format!("{trip_path}/items");
+    let other_entries_path = format!("{other_path}/items");
+
+    // The same garment belongs to both trips, with distinct packing entries.
+    let entry = rest
+        .create(
+            &entries_path,
+            json!({"item_id":id(&item),"notes":"Original note"}),
         )
         .await;
+    let other_entry = rest
+        .create(
+            &other_entries_path,
+            json!({"item_id":id(&item),"notes":"Unrelated note"}),
+        )
+        .await;
+    let entry_id = id(&entry);
+    let other_entry_id = id(&other_entry);
+    let entry_path = format!("{entries_path}/{entry_id}");
+
+    let updated = rest
+        .patch(&entry_path, json!({"notes":"Updated over REST"}))
+        .await;
+    assert_fields(
+        &updated,
+        json!({"id":entry_id,"trip_id":trip_id,"notes":"Updated over REST"}),
+    );
+    let reply = mcp.tool(
+        "wardrobe.update_trip_item",
+        json!({"trip_id":trip_id,"trip_item_id":entry_id,"planned_day":"day-2"}),
+    );
+    assert_ne!(reply["isError"], true, "{reply}");
+    let updated = &reply["structuredContent"]["trip_item"];
+    assert_fields(
+        updated,
+        json!({
+            "id":entry_id,"trip_id":trip_id,"notes":"Updated over REST","planned_day":"day-2"
+        }),
+    );
+
+    for (parent, child, code) in [
+        ("absent-fixture-trip", entry_id, "TRIP_NOT_FOUND"),
+        (trip_id, "absent-fixture-entry", "TRIP_ITEM_NOT_FOUND"),
+        (other_id, entry_id, "TRIP_ITEM_NOT_FOUND"),
+        (trip_id, other_entry_id, "TRIP_ITEM_NOT_FOUND"),
+    ] {
+        assert_missing_trip_item(&rest, &mut mcp, parent, child, code).await;
+    }
+    let entries = rest
+        .json("GET", &entries_path, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(entries["trip_items"], json!([updated]));
+    let unrelated = rest
+        .json("GET", &other_entries_path, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(unrelated["trip_items"], json!([other_entry]));
+    let unrelated_trip = rest
+        .json("GET", &other_path, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(unrelated_trip, other);
+
+    let removed = rest.exchange("DELETE", &entry_path, Value::Null).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    assert!(to_bytes(removed.into_body(), 1).await.unwrap().is_empty());
+    assert_missing_trip_item(&rest, &mut mcp, trip_id, entry_id, "TRIP_ITEM_NOT_FOUND").await;
+    let entries = rest
+        .json("GET", &entries_path, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(entries["trip_items"], json!([]));
+    let unrelated = rest
+        .json("GET", &other_entries_path, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(unrelated["trip_items"], json!([other_entry]));
+
+    let removed = mcp.tool(
+        "wardrobe.remove_trip_item",
+        json!({"trip_id":other_id,"trip_item_id":other_entry_id}),
+    );
+    assert_ne!(removed["isError"], true, "{removed}");
+    assert_fields(
+        &removed["structuredContent"],
+        json!({
+            "removed":true,"trip_id":other_id,"trip_item_id":other_entry_id
+        }),
+    );
+    assert_missing_trip_item(
+        &rest,
+        &mut mcp,
+        other_id,
+        other_entry_id,
+        "TRIP_ITEM_NOT_FOUND",
+    )
+    .await;
+    let entries = rest
+        .json("GET", &other_entries_path, Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(entries["trip_items"], json!([]));
+    let saved_item = rest
+        .json(
+            "GET",
+            &format!("/items/{}", id(&item)),
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(saved_item, item);
 }

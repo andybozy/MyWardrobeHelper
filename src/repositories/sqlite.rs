@@ -820,6 +820,7 @@ impl SqliteWardrobeRepository {
             "UPDATE trip_items
              SET planned_day = ?, status = ?, notes = ?
              WHERE id = ? AND trip_id = ?
+                 AND EXISTS (SELECT 1 FROM trips WHERE trips.id = trip_items.trip_id)
              RETURNING id, trip_id, item_id, (SELECT name FROM items WHERE items.id = trip_items.item_id) AS item_name, planned_day, status, notes",
         )
         .bind(&input.planned_day)
@@ -833,16 +834,25 @@ impl SqliteWardrobeRepository {
         row.map(map_trip_item_row).transpose()
     }
 
-    pub async fn delete_trip_item(&self, trip_id: &str, trip_item_id: &str) -> AppResult<()> {
-        let mut connection = self.connect().await?;
-        sqlx::query("DELETE FROM trip_items WHERE id = ? AND trip_id = ?")
-            .bind(trip_item_id)
-            .bind(trip_id)
-            .execute(&mut connection)
-            .await
-            .map_err(|error| AppError::database("delete trip item", error))?;
+    pub async fn delete_trip_item(&self, trip_id: &str, trip_item_id: &str) -> AppResult<bool> {
+        Self::delete_trip_item_on(&mut self.connect().await?, trip_id, trip_item_id).await
+    }
 
-        Ok(())
+    pub(crate) async fn delete_trip_item_on(
+        connection: &mut SqliteConnection,
+        trip_id: &str,
+        trip_item_id: &str,
+    ) -> AppResult<bool> {
+        let deleted = sqlx::query(
+            "DELETE FROM trip_items WHERE id = ? AND trip_id = ?
+                 AND EXISTS (SELECT 1 FROM trips WHERE trips.id = trip_items.trip_id)",
+        )
+        .bind(trip_item_id)
+        .bind(trip_id)
+        .execute(connection)
+        .await
+        .map_err(|error| AppError::database("delete trip item", error))?;
+        Ok(deleted.rows_affected() == 1)
     }
 
     pub async fn create_physical_tag(
@@ -1563,6 +1573,7 @@ impl SqliteWardrobeRepository {
                 trip_items.planned_day, trip_items.status, trip_items.notes
              FROM trip_items
              INNER JOIN items ON items.id = trip_items.item_id
+             INNER JOIN trips ON trips.id = trip_items.trip_id
              WHERE trip_items.id = ? AND trip_items.trip_id = ?",
         )
         .bind(trip_item_id)

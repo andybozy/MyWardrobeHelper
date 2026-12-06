@@ -325,6 +325,7 @@ The explicitly deferred P2 tasks are DEP-001, DISC-001, SCAN-001, PARITY-001, CA
 - [x] 2026-12-06 18:47 CET — DATA-001 integrated from 2d983b2. The same backend checks malformed, missing and incompatible IDs for REST, MCP and web writes inside the write transaction. All 184 Rust tests, the four Rust gates, temporary-data CLI, OpenAPI validation and git diff --check passed. Revert SEC-055 to restore the previous validation as a unit.
 - [ ] 2026-12-06 18:47 CET — SEC-056 DATA-002 starts after SEC-055 on completion/correctness. The server owner holds services/repositories and adapters. Coordinator owns contracts/docs. Revert SEC-056 together with its tests.
 - [x] 2026-12-06 18:50 CET — MAC-002 integrated the net Mac changes at 4c7c1d9 relative to 5b54e9d. V-APPLE-BUILD and V-CONTRACT passed on Xcode 27.2 and iOS 27.0, followed by the native window smoke and 19 authenticated backend actions on throwaway loopback port 57387. Native keyboard shortcuts, the isolated pasteboard, and file import behavior are documented in docs/MACOS.md. Revert SEC-064 to restore the prior shared navigation.
+- [x] 2026-12-06 18:52 CET — DATA-002 integrated from 81d6ca5. Actual affected rows now control success for packing entry updates/deletes and session closes. The 39 focused service tests, two HTTP/MCP transport cases, four Rust gates and disposable CLI commands all exited 0. OpenAPI describes both possible 404 codes and their requested IDs. Revert SEC-056 to restore the previous nested semantics.
 
 ## Surprises and discoveries
 

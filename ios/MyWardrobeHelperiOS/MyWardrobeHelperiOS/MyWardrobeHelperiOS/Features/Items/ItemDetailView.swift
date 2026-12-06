@@ -87,17 +87,21 @@ struct ItemDetailView: View {
                 }
 
                 Section("Media") {
+                    let needsUploadCheck = viewModel.mediaFileOutcomes.contains { $0.status == .unconfirmed }
                     if let error = viewModel.mediaLoadError {
                         Text(error)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("item.detail.media-error")
+                    }
+                    if viewModel.mediaLoadError != nil || needsUploadCheck {
                         Button("Reload Media") { Task { await viewModel.loadMedia(target) } }
+                            .accessibilityIdentifier("item.media.reload")
                     }
                     if viewModel.isLoadingMedia {
                         ProgressView("Loading media")
                     }
                     if viewModel.media.isEmpty {
-                        if !viewModel.isLoadingMedia && viewModel.mediaLoadError == nil {
+                        if !viewModel.isLoadingMedia && viewModel.mediaLoadError == nil && !needsUploadCheck {
                             Text("No media uploaded yet.")
                                 .foregroundStyle(.secondary)
                         }
@@ -258,34 +262,74 @@ struct ItemDetailView: View {
         .disabled(mediaTransferTask != nil)
         #endif
 
-        if let progress = viewModel.uploadProgress {
-            switch progress {
-            case .preparing:
-                ProgressView("Preparing files")
-            case let .sending(sent, total):
-                if total > 0, sent >= 0 {
-                    ProgressView("Uploading files", value: Double(min(sent, total)), total: Double(total))
-                } else {
-                    ProgressView("Uploading files")
+        #if DEBUG && targetEnvironment(simulator)
+        if UITestFixture.isMediaFixtureRequested {
+            Button("Load media fixture") {
+                startMediaTransfer {
+                    try await UITestFixture.withSyntheticMedia { urls in
+                        try await PickerMediaImports.itemMedia(fromFiles: urls)
+                    }
                 }
-            case .processing:
-                ProgressView("Waiting for the backend")
             }
+            .accessibilityIdentifier("item.test-media-selection")
+            .disabled(mediaTransferTask != nil)
+        }
+        #endif
+
+        if viewModel.isCancellingUpload {
+            ProgressView("Cancelling transfer")
+                .accessibilityIdentifier("item.media.upload-progress")
+        } else if let progress = viewModel.uploadProgress {
+            Group {
+                switch progress {
+                case .preparing:
+                    ProgressView("Preparing files")
+                case let .sending(sent, total):
+                    if total > 0, sent >= 0 {
+                        let amount = ByteCountFormatter.string(fromByteCount: sent, countStyle: .file)
+                        let limit = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                        ProgressView("Sending \(amount) of \(limit)", value: Double(min(sent, total)), total: Double(total))
+                    } else {
+                        ProgressView("Uploading files")
+                    }
+                case .processing:
+                    ProgressView("Waiting for the backend")
+                }
+            }
+            .accessibilityIdentifier("item.media.upload-progress")
         }
 
         if mediaTransferTask != nil {
-            Button("Cancel Upload") { mediaTransferTask?.cancel() }
+            Button("Cancel Upload") {
+                viewModel.noteMediaCancellation()
+                mediaTransferTask?.cancel()
+            }
+            .disabled(viewModel.isCancellingUpload)
+            .accessibilityIdentifier("item.media.cancel-upload")
         }
 
         if let message = mediaPickerError ?? viewModel.mediaTransferMessage {
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .accessibilityIdentifier("item.media.transfer-message")
+        }
+
+        ForEach(viewModel.mediaFileOutcomes) { file in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(file.name)
+                    .font(.subheadline)
+                    .accessibilityIdentifier("item.media.outcome-file.\(file.id)")
+                Text(file.status.label)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("item.media.outcome.\(file.id)")
+            }
         }
     }
 
     private func startMediaTransfer(
-        prepare: @escaping @MainActor () async throws -> [PendingMediaUpload]
+        prepare: @escaping @MainActor () async throws -> PreparedMediaSelection
     ) {
         guard mediaTransferTask == nil else { return }
         mediaPickerError = nil

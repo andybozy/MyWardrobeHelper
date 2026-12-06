@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 
 @MainActor
-private final class HeldItemRead<Value: Sendable> {
+final class HeldItemRead<Value: Sendable> {
     let started = XCTestExpectation(description: "started a delayed fixture response")
     private var continuation: CheckedContinuation<Value, Error>?
     private(set) var observedCancellation = false

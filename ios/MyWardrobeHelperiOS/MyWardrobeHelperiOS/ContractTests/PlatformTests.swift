@@ -26,18 +26,21 @@ final class PlatformTests: XCTestCase {
     func testPickerStagesSeriallyAndRejectsSelectionAboveCountLimitBeforeLoading() async throws {
         let photo = try mediaFixture("swatch", extension: "png")
         var remainingBudgets: [Int64] = []
-        let files = try await PickerMediaImports.stageBatch([photo, photo]) { url, remainingBytes in
+        let selection = try await PickerMediaImports.stageBatch([photo, photo]) { url, remainingBytes in
             remainingBudgets.append(remainingBytes)
             return try await PendingMediaUpload.stageFile(at: url, purpose: .item)
         }
+        let first = try XCTUnwrap(selection.uploads.first)
+        XCTAssertEqual(selection.uploads.count, 2)
+        XCTAssertFalse(selection.hasRejectedFiles)
         let limit = MediaUploadLimits.maximumFileBytesPerRequest
-        XCTAssertEqual(remainingBudgets, [limit, limit - files[0].byteCount])
+        XCTAssertEqual(remainingBudgets, [limit, limit - first.byteCount])
 
         let maximum = MediaUploadLimits.maximumFiles
         do {
             _ = try await PickerMediaImports.stageBatch(Array(repeating: photo, count: maximum + 1)) { _, _ in
                 XCTFail("An over-limit group must be rejected before importing any file")
-                return files[0]
+                return first
             }
             XCTFail("Expected an over-limit selection error")
         } catch MediaUploadError.invalidFileCount(let reportedMaximum) {
@@ -90,8 +93,7 @@ final class PlatformTests: XCTestCase {
             await viewModel.uploadMedia(target: target, caption: "Note") {
                 XCTAssertEqual(viewModel.uploadProgress, .preparing)
                 withUnsafeCurrentTask { $0?.cancel() }
-                try Task.checkCancellation()
-                return []
+                throw CancellationError()
             }
         }
         await selection.value
@@ -158,7 +160,7 @@ final class PlatformTests: XCTestCase {
         let heic = try mediaFixture("swatch", extension: "heic")
         let mp4 = try mediaFixture("clip", extension: "mp4")
         let mov = try mediaFixture("clip", extension: "mov")
-        let uploads = try await PickerMediaImports.itemMedia(fromFiles: [heic, mp4, mov])
+        let uploads = try await PickerMediaImports.itemMedia(fromFiles: [heic, mp4, mov]).uploads
         XCTAssertEqual(uploads.map(\.mimeType), ["image/heic", "video/mp4", "video/quicktime"])
         XCTAssertTrue(uploads.allSatisfy { $0.byteCount > 0 })
     }

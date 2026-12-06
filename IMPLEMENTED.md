@@ -781,3 +781,7 @@ Notes:
 ## SEC-056 — Verify nested mutation ownership and affected rows
 
 - DATA-002. Check the requested trip, child and actual affected row inside one write transaction. Verify missing, cross-parent and repeated actions in REST and MCP and terminal session close behavior.
+
+## SEC-063 — Report individual media selection and transfer outcomes
+
+- IOS-003. Keep each selection or transfer error visible, enforce documented media limits, and report real byte progress and cancellation for an atomic upload batch. Exercise the normal picker/upload UI and transport with isolated fixtures.

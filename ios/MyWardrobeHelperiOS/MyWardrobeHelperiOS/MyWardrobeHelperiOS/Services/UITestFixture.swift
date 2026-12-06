@@ -18,6 +18,44 @@ struct UITestFixture {
         }
     }
 
+    static var isMediaFixtureRequested: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--wardrobe-ui-fixture")
+            && arguments.contains("--wardrobe-ui-media-fixture")
+    }
+
+    static func withSyntheticMedia<T>(_ consume: @MainActor ([URL]) async throws -> T) async throws -> T {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "mwh-ui-media-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+        )
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // This is the generated swatch used by the shared media contract fixtures.
+        let encodedSwatch = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4"
+            + "nGPw72ojCTGMahjVMHw1AABjh18QU951FgAAAABJRU5ErkJggg=="
+        guard let png = Data(base64Encoded: encodedSwatch) else {
+            throw URLError(.cannotDecodeRawData)
+        }
+        let photo = directory.appending(path: "wearable.png")
+        let oversized = directory.appending(path: "oversized-photo.png")
+        let unsupported = directory.appending(path: "unsupported.txt")
+        try png.write(to: photo)
+        try png.write(to: oversized)
+        try Data("Unsupported fixture input".utf8).write(to: unsupported)
+        do {
+            let file = try FileHandle(forWritingTo: oversized)
+            defer { try? file.close() }
+            try file.truncate(atOffset: UInt64(MediaUploadLimits.maximumImageBytes) + 1)
+        }
+
+        if ProcessInfo.processInfo.arguments.contains("--wardrobe-ui-media-delay") {
+            try await Task.sleep(for: .seconds(60))
+        }
+        return try await consume([photo, oversized, unsupported])
+    }
+
     private static func make() throws -> Self {
         guard let defaults = UserDefaults(suiteName: "MyWardrobeHelper.UITest.\(UUID().uuidString)") else {
             throw URLError(.cannotCreateFile)
@@ -182,7 +220,7 @@ private final class UITestFixtureBackend {
             return try failure(404, "ITEM_NOT_FOUND", "This fixture item does not exist.")
         }
         if segments.count == 5, segments[4] == "media", method == "GET" {
-            if id == "seed-item" {
+            if id == "seed-item" && !UITestFixture.isMediaFixtureRequested {
                 return try failure(503, "MEDIA_UNAVAILABLE", "The fixture media is temporarily unavailable.")
             }
             return try json(200, ["media": [ItemMediaRecord]()])

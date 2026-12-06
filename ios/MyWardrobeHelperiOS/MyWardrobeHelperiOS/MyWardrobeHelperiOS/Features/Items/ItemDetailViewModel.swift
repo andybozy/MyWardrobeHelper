@@ -2,6 +2,16 @@ import Combine
 import Foundation
 
 @MainActor
+protocol ItemMediaUploading {
+    func uploadItemMedia(
+        itemID: String, uploads: [PendingMediaUpload], baseURL: URL, caption: String?,
+        progressHandler: @escaping @MainActor @Sendable (MediaUploadProgress) -> Void
+    ) async throws -> [ItemMediaRecord]
+}
+
+extension MediaUploadClient: ItemMediaUploading {}
+
+@MainActor
 final class ItemDetailViewModel: ObservableObject {
     @Published var item: WardrobeItem?
     @Published var media: [ItemMediaRecord] = []
@@ -14,19 +24,23 @@ final class ItemDetailViewModel: ObservableObject {
     @Published private(set) var itemActionError: String?
     @Published private(set) var mediaLoadError: String?
     @Published private(set) var uploadProgress: MediaUploadProgress?
+    @Published private(set) var isCancellingUpload = false
     @Published private(set) var mediaTransferMessage: String?
+    @Published private(set) var mediaFileOutcomes: [MediaFileOutcome] = []
     @Published var message = "Item detail has not loaded yet."
 
     private(set) var lastFormError: ServerErrorBody?
 
     private let apiClient: any ItemAPI
-    private let mediaUploadClient: MediaUploadClient
+    private let mediaUploadClient: any ItemMediaUploading
     private let itemRead = ItemRead<WardrobeItem>()
     private let mediaRead = ItemRead<[ItemMediaRecord]>()
     private var scope: ItemDetailScope?
     private var scopeEpoch = UUID()
+    private var mediaTransferID: UUID?
+    private var mediaHandedToTransport = false
 
-    init(apiClient: any ItemAPI, mediaUploadClient: MediaUploadClient, target: ItemDetailScope? = nil) {
+    init(apiClient: any ItemAPI, mediaUploadClient: any ItemMediaUploading, target: ItemDetailScope? = nil) {
         self.apiClient = apiClient
         self.mediaUploadClient = mediaUploadClient
         self.scope = target
@@ -136,48 +150,97 @@ final class ItemDetailViewModel: ObservableObject {
         }
     }
 
+    func noteMediaCancellation() {
+        if mediaTransferID != nil { isCancellingUpload = true }
+    }
+
     func uploadMedia(
         target: ItemDetailScope,
         caption: String?,
-        prepare: @MainActor () async throws -> [PendingMediaUpload]
+        prepare: @MainActor () async throws -> PreparedMediaSelection
     ) async {
-        guard scope == target, uploadProgress == nil, !Task.isCancelled else { return }
-        let epoch = scopeEpoch
+        guard scope == target, mediaTransferID == nil else { return }
         mediaTransferMessage = nil
-        uploadProgress = .preparing
-        defer { if scopeEpoch == epoch { uploadProgress = nil } }
+        mediaFileOutcomes = []
+        guard !Task.isCancelled else {
+            mediaTransferMessage = "Media selection cancelled."
+            return
+        }
 
-        var startedUpload = false
+        let transfer = UUID()
+        mediaTransferID = transfer
+        mediaHandedToTransport = false
+        uploadProgress = .preparing
+        defer {
+            if mediaTransferID == transfer {
+                mediaTransferID = nil
+                mediaHandedToTransport = false
+                uploadProgress = nil
+                isCancellingUpload = false
+            }
+        }
+
+        var selection: PreparedMediaSelection?
         do {
             let baseURL = try apiClient.normalizedBaseURL(from: target.server.baseURLString)
-            let uploads = try await prepare()
+            let prepared = try await prepare()
+            selection = prepared
             try Task.checkCancellation()
-            guard scopeEpoch == epoch else { return }
-            startedUpload = true
+            guard mediaTransferID == transfer else { return }
+            if prepared.hasRejectedFiles {
+                mediaFileOutcomes = prepared.outcomes(markingReady: .notUploaded)
+                mediaTransferMessage = "Upload skipped. Choose valid files and try again."
+                return
+            }
+            mediaFileOutcomes = prepared.files
+
             let created = try await mediaUploadClient.uploadItemMedia(
-                itemID: target.itemID, uploads: uploads, baseURL: baseURL, caption: caption
+                itemID: target.itemID, uploads: prepared.uploads, baseURL: baseURL, caption: caption
             ) { [weak self] progress in
-                guard self?.scopeEpoch == epoch else { return }
-                self?.uploadProgress = progress
+                guard let self, self.mediaTransferID == transfer else { return }
+                if progress != .preparing { self.mediaHandedToTransport = true }
+                if !self.isCancellingUpload { self.uploadProgress = progress }
             }
 
             try Task.checkCancellation()
-            guard scopeEpoch == epoch else { return }
+            guard mediaTransferID == transfer else { return }
+            guard created.count == prepared.uploads.count,
+                  Set(created.map(\.id)).count == created.count,
+                  created.allSatisfy({ $0.itemID == target.itemID }) else {
+                throw APIClientError.invalidResponse
+            }
+
             cancelMediaRead()
             let existingIDs = Set(media.map(\.id))
             media.append(contentsOf: created.filter { !existingIDs.contains($0.id) })
+            mediaFileOutcomes = prepared.outcomes(markingReady: .uploaded)
             mediaTransferMessage = created.count == 1
                 ? "Uploaded one media file."
                 : "Uploaded \(created.count) media files."
         } catch {
-            guard scopeEpoch == epoch else { return }
-            if Task.isCancelled || error is CancellationError {
-                mediaTransferMessage = startedUpload
-                    ? "Upload stopped. Reopen this item to check the server result."
-                    : "Media selection cancelled."
+            guard mediaTransferID == transfer else { return }
+            let cancelled = Task.isCancelled || error is CancellationError
+            let unconfirmed = mediaHandedToTransport && (cancelled || !isDefinitiveUploadRejection(error))
+            mediaFileOutcomes = selection?.outcomes(markingReady: unconfirmed ? .unconfirmed : .notUploaded) ?? []
+            if unconfirmed {
+                mediaTransferMessage = cancelled
+                    ? "Upload cancelled. Reload media to check the server result."
+                    : "\(visibleMessage(for: error)) Reload media to check the server result."
             } else {
-                mediaTransferMessage = visibleMessage(for: error)
+                mediaTransferMessage = cancelled ? "Media selection cancelled." : visibleMessage(for: error)
             }
+        }
+    }
+
+    private func isDefinitiveUploadRejection(_ error: Error) -> Bool {
+        guard let error = error as? APIClientError else { return error is MediaUploadError }
+        switch error {
+        case let .server(status, _), let .badStatusCode(status):
+            return (400..<500).contains(status)
+        case .profileNotActive, .sessionRequired:
+            return true
+        default:
+            return false
         }
     }
 
@@ -237,7 +300,11 @@ final class ItemDetailViewModel: ObservableObject {
         itemActionError = nil
         mediaLoadError = nil
         mediaTransferMessage = nil
+        mediaFileOutcomes = []
+        mediaTransferID = nil
+        mediaHandedToTransport = false
         uploadProgress = nil
+        isCancellingUpload = false
         isSaving = false
         isDeletingItem = false
         deletingMediaIDs = []

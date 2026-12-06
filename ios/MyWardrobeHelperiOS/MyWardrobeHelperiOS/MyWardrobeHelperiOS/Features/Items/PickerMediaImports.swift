@@ -4,9 +4,48 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct MediaFileOutcome: Identifiable, Equatable {
+    enum Status: Equatable {
+        case ready
+        case rejected(String)
+        case notUploaded
+        case uploaded
+        case unconfirmed
+
+        var label: String {
+            switch self {
+            case .ready: "Ready to upload"
+            case let .rejected(reason): reason
+            case .notUploaded: "Not uploaded"
+            case .uploaded: "Uploaded"
+            case .unconfirmed: "Result unconfirmed"
+            }
+        }
+    }
+
+    let id: Int
+    let name: String
+    var status: Status
+}
+
+struct PreparedMediaSelection {
+    let uploads: [PendingMediaUpload]
+    let files: [MediaFileOutcome]
+
+    var hasRejectedFiles: Bool { uploads.count != files.count }
+
+    func outcomes(markingReady status: MediaFileOutcome.Status) -> [MediaFileOutcome] {
+        files.map { file in
+            var outcome = file
+            if outcome.status == .ready { outcome.status = status }
+            return outcome
+        }
+    }
+}
+
 @MainActor
 enum PickerMediaImports {
-    static func itemMedia(from items: [PhotosPickerItem]) async throws -> [PendingMediaUpload] {
+    static func itemMedia(from items: [PhotosPickerItem]) async throws -> PreparedMediaSelection {
         try await stageBatch(items) { item, _ in
             guard let file = try await item.loadTransferable(type: PickedItemFile.self) else {
                 throw SelectionError.unavailable
@@ -23,9 +62,8 @@ enum PickerMediaImports {
         return file.upload
     }
 
-    #if os(macOS)
-    static func itemMedia(fromFiles urls: [URL]) async throws -> [PendingMediaUpload] {
-        try await stageBatch(urls) { url, remainingBytes in
+    static func itemMedia(fromFiles urls: [URL]) async throws -> PreparedMediaSelection {
+        try await stageBatch(urls, displayName: { url, _ in url.lastPathComponent }) { url, remainingBytes in
             try await PendingMediaUpload.stageFile(
                 at: url,
                 purpose: .item,
@@ -35,6 +73,7 @@ enum PickerMediaImports {
         }
     }
 
+    #if os(macOS)
     static func analysisPhoto(fromFile url: URL) async throws -> PendingMediaUpload {
         try await PendingMediaUpload.stageFile(at: url, purpose: .photoAnalysis, securityScoped: true)
     }
@@ -42,8 +81,9 @@ enum PickerMediaImports {
 
     static func stageBatch<Input>(
         _ inputs: [Input],
+        displayName: (Input, Int) -> String = { _, index in "File \(index)" },
         load: (Input, Int64) async throws -> PendingMediaUpload
-    ) async throws -> [PendingMediaUpload] {
+    ) async throws -> PreparedMediaSelection {
         let maximumFiles = MediaUploadLimits.maximumFiles
         guard (1...maximumFiles).contains(inputs.count) else {
             throw MediaUploadError.invalidFileCount(maximum: maximumFiles)
@@ -52,20 +92,40 @@ enum PickerMediaImports {
         let limit = MediaUploadLimits.maximumFileBytesPerRequest
         var remainingBytes = limit
         var uploads: [PendingMediaUpload] = []
-        for input in inputs {
+        var files: [MediaFileOutcome] = []
+        for (offset, input) in inputs.enumerated() {
             try Task.checkCancellation()
-            guard remainingBytes > 0 else {
-                throw MediaUploadError.batchTooLarge(limit: limit)
+            let index = offset + 1
+            let name = displayName(input, index)
+            do {
+                guard remainingBytes > 0 else {
+                    throw MediaUploadError.batchTooLarge(limit: limit)
+                }
+                let upload = try await load(input, remainingBytes)
+                try Task.checkCancellation()
+                guard upload.byteCount <= remainingBytes else {
+                    throw MediaUploadError.batchTooLarge(limit: limit)
+                }
+                remainingBytes -= upload.byteCount
+                uploads.append(upload)
+                files.append(MediaFileOutcome(id: index, name: upload.fileName, status: .ready))
+            } catch {
+                if Task.isCancelled || error is CancellationError { throw CancellationError() }
+                let fileName: String
+                switch error {
+                case let MediaUploadError.unsupportedType(name),
+                     let MediaUploadError.fileTooLarge(name, _),
+                     let MediaUploadError.unreadableFile(name):
+                    fileName = name
+                default:
+                    fileName = name
+                }
+                let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                files.append(MediaFileOutcome(id: index, name: fileName, status: .rejected(reason)))
             }
-            let upload = try await load(input, remainingBytes)
-            try Task.checkCancellation()
-            guard upload.byteCount <= remainingBytes else {
-                throw MediaUploadError.batchTooLarge(limit: limit)
-            }
-            remainingBytes -= upload.byteCount
-            uploads.append(upload)
         }
-        return uploads
+        try Task.checkCancellation()
+        return PreparedMediaSelection(uploads: uploads, files: files)
     }
 
     private enum SelectionError: LocalizedError {

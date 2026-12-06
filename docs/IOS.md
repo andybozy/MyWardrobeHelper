@@ -43,8 +43,9 @@ The SwiftUI companion connects to the canonical Rust backend. The app verifies t
 
 - select up to eight photos or videos for one item and optionally add a shared caption
 - JPEG, PNG, HEIC and HEIF images can be up to 20 MiB each. MP4 and MOV videos can be up to 128 MiB each. The combined files can be up to 256 MiB.
-- the app stages the selection in private temporary files, sends one upload and refreshes the item's media after success
-- the transfer reports bytes sent. Preparation and server processing have their own status. Cancel an in-progress selection or transfer to release its temporary files.
+- the app stages each selected file in private temporary storage and reports failures against its filename or selection number
+- a selection with any rejected file stays local. Choose the supported files again to send them as one atomic batch. Every accepted file appears in the item’s media when the backend confirms the upload.
+- preparation, bytes sent and server processing have separate status. Cancel Upload releases the temporary files. If the connection drops or cancellation occurs after handoff to the network, use Reload Media to check the backend before retrying.
 
 `SEC-015` is now in place:
 
@@ -150,7 +151,7 @@ Disconnect closes the active session. Forget Device removes the saved credential
 
 Open **Items** after saving a connection. A saved item appears in the list. Editing or deleting it updates the same list when you return from its detail screen. The detail screen loads item data and media separately, so a failed media request leaves the item available. Changing the saved server or navigating away discards stale results from the earlier request.
 
-The shared contract scheme tests this behavior with an injected API. The iOS simulator scheme `MyWardrobeHelperUITests` also exercises the visible create, edit and delete workflow with a temporary synthetic wardrobe. Both run through the local verification script. [Local verification](VERIFY_LOCAL.md)
+The shared contract scheme tests this behavior with an injected API. The iOS simulator scheme `MyWardrobeHelperUITests` exercises creation, editing, deletion, oversized and unsupported selections, and cancellation with a temporary synthetic wardrobe. Both run through the local verification script. [Local verification](VERIFY_LOCAL.md)
 
 ## Current limitations
 

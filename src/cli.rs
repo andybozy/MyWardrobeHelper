@@ -1,9 +1,10 @@
 use std::env;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::app;
-use crate::config::{AppConfig, ConfigOverrides, EnvConfig};
+use crate::config::{AppConfig, ConfigOverrides, DeviceEndpoint, EnvConfig};
 use crate::error::{AppError, AppResult};
 use crate::infra::{LogLevel, init_global_logger, log_operation};
 use crate::mcp;
@@ -20,6 +21,8 @@ Commands:
   init         Create the external data directory layout and run SQLite migrations.
   doctor       Check config resolution, filesystem readiness, and database schema health.
   operator login  Issue a one-time credential for the local browser login (10 minutes).
+  operator trust  Print the SHA-256 fingerprint of the public CA certificate (DER).
+  operator ca     Write the public CA certificate in binary DER to standard output.
   logs recent  Show the latest warn/error or failed request/tool records from operations.log.
   serve        Start the local HTTP server for the browser UI and JSON API.
   backup       Copy the current database file into the backups directory.
@@ -30,9 +33,10 @@ Commands:
 
 Flags:
   --data-dir PATH  Override the external data directory.
-  --host HOST      Select the loopback HTTP bind address for `run` and `serve`.
+  --host HOST      Select the bind address. Non-loopback addresses serve only the device HTTPS API.
   --port PORT      Override the HTTP bind port; the shared MCP TCP listener uses the next port.
-  --lan            Request an external device listener. An unsecured external bind is refused.
+  --lan            Enable the device HTTPS listener on base port + 2. Operator HTTP stays on loopback.
+  --tls-name NAME  Reachable DNS name or IP in the device HTTPS certificate.
   --log-level LVL  Set the operational log verbosity: error, warn, info, or debug.
 ";
 
@@ -44,6 +48,8 @@ pub enum Command {
     Doctor,
     LogsRecent,
     OperatorLogin,
+    OperatorTrust,
+    OperatorCA,
     Serve,
     Backup,
     Export,
@@ -55,6 +61,7 @@ pub enum Command {
 pub struct Cli {
     pub command: Command,
     pub config: AppConfig,
+    device: Option<DeviceEndpoint>,
 }
 
 pub async fn run() -> ExitCode {
@@ -121,6 +128,7 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
     let mut overrides = ConfigOverrides::default();
     let mut position = 0usize;
     let mut command = None;
+    let mut tls_name = env_config.tls_name.clone();
 
     while position < args.len() {
         match args[position].as_str() {
@@ -158,6 +166,9 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
                 overrides.lan = true;
                 position += 1;
             }
+            "--tls-name" => {
+                tls_name = Some(next_value(args, &mut position, "--tls-name")?.to_owned());
+            }
             "--log-level" => {
                 let value = next_value(args, &mut position, "--log-level")?;
                 overrides.log_level = Some(LogLevel::parse(value)?);
@@ -171,10 +182,17 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
                 position += 1;
             }
             "operator" => {
-                if args.get(position + 1).map(String::as_str) != Some("login") {
-                    return Err(AppError::invalid_argument("expected `operator login`"));
-                }
-                set_command(&mut command, Command::OperatorLogin)?;
+                let action = match args.get(position + 1).map(String::as_str) {
+                    Some("login") => Command::OperatorLogin,
+                    Some("trust") => Command::OperatorTrust,
+                    Some("ca") => Command::OperatorCA,
+                    _ => {
+                        return Err(AppError::invalid_argument(
+                            "expected `operator login`, `operator trust` or `operator ca`",
+                        ));
+                    }
+                };
+                set_command(&mut command, action)?;
                 position += 2;
             }
             "logs" => {
@@ -245,17 +263,18 @@ fn parse_args(args: &[String], cwd: &Path, env_config: EnvConfig) -> AppResult<C
     }
 
     let command = command.unwrap_or(Command::Run);
-    let config = AppConfig::from_sources(overrides, env_config, cwd)?;
-
-    if matches!(command, Command::Run | Command::Serve)
-        && !crate::config::is_loopback_host(&config.host)
-    {
-        return Err(AppError::config(
-            "the HTTP listener requires a loopback address; external access requires HTTPS",
-        ));
-    }
-
-    Ok(Cli { command, config })
+    let request_device = overrides.lan;
+    let mut config = AppConfig::from_sources(overrides, env_config, cwd)?;
+    let device = if matches!(command, Command::Run | Command::Serve) {
+        config.separate_device_listener(request_device, tls_name)?
+    } else {
+        None
+    };
+    Ok(Cli {
+        command,
+        config,
+        device,
+    })
 }
 
 async fn dispatch(cli: Cli) -> AppResult<()> {
@@ -278,10 +297,7 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
                 Err(error) => return Err(error),
             };
 
-            let http_server = web::serve(context.clone());
-            let mcp_server = mcp::serve_tcp(context);
-            let _ = tokio::try_join!(http_server, mcp_server)?;
-            Ok(())
+            serve_stack(context, cli.device, true).await
         }
         Command::Init => {
             let report = app::init_app(&cli.config).await?;
@@ -317,6 +333,20 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
                 "Applied SQLite migrations: {}",
                 report.applied_migration_count
             );
+            Ok(())
+        }
+        Command::OperatorTrust | Command::OperatorCA => {
+            let context = app::open_context(cli.config).await?;
+            let (certificate, fingerprint) =
+                app::device_listener::public_ca(&context.layout).await?;
+            if cli.command == Command::OperatorTrust {
+                println!("{fingerprint}");
+            } else {
+                std::io::stdout()
+                    .lock()
+                    .write_all(&certificate)
+                    .map_err(|error| AppError::io("write public CA certificate", error))?;
+            }
             Ok(())
         }
         Command::OperatorLogin => {
@@ -381,7 +411,7 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
         }
         Command::Serve => {
             let context = app::open_context(cli.config.clone()).await?;
-            web::serve(context).await
+            serve_stack(context, cli.device, false).await
         }
         Command::Backup => {
             let report = app::create_backup(&cli.config).await?;
@@ -418,6 +448,35 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
     }
 }
 
+async fn serve_stack(
+    context: app::AppContext,
+    device: Option<DeviceEndpoint>,
+    with_mcp: bool,
+) -> AppResult<()> {
+    let limits = crate::api::PairingRateLimit::default();
+    let web = web::serve_with_pairing(context.clone(), limits.clone());
+    let device_context = context.clone();
+    let tls = async move {
+        if let Some(endpoint) = device {
+            let address = tokio::net::lookup_host((endpoint.bind_host.as_str(), endpoint.port))
+                .await
+                .map_err(|error| AppError::io("resolve device listener address", error))?
+                .next()
+                .ok_or_else(|| AppError::config("no address for device listener"))?;
+            app::device_listener::serve(device_context, limits, address, endpoint.tls_name).await?;
+        }
+        Ok(())
+    };
+    let mcp = async move {
+        if with_mcp {
+            mcp::serve_tcp(context).await?;
+        }
+        Ok(())
+    };
+    tokio::try_join!(web, tls, mcp)?;
+    Ok(())
+}
+
 fn next_value<'a>(args: &'a [String], position: &mut usize, flag: &str) -> AppResult<&'a str> {
     let value_position = *position + 1;
     let Some(value) = args.get(value_position) else {
@@ -449,6 +508,8 @@ fn command_name(command: &Command) -> &'static str {
         Command::Doctor => "doctor",
         Command::LogsRecent => "logs-recent",
         Command::OperatorLogin => "operator-login",
+        Command::OperatorTrust => "operator-trust",
+        Command::OperatorCA => "operator-ca",
         Command::Serve => "serve",
         Command::Backup => "backup",
         Command::Export => "export",
@@ -501,12 +562,30 @@ mod tests {
     }
 
     #[test]
-    fn unsecured_servers_require_a_loopback_bind() {
+    fn external_address_adds_https_and_keeps_operator_on_loopback() {
         let cwd = Path::new("/tmp/local-operator-cli-fixture");
         for command in ["run", "serve"] {
-            let args = [command, "--host", "192.0.2.1"].map(String::from);
+            let args = [
+                command,
+                "--host",
+                "192.0.2.1",
+                "--tls-name",
+                "Wardrobe.Local",
+            ]
+            .map(String::from);
+            let cli = parse_args(&args, cwd, EnvConfig::default()).unwrap();
+            assert_eq!(cli.config.host, DEFAULT_HOST);
+            let endpoint = cli.device.unwrap();
+            assert_eq!(endpoint.bind_host, "192.0.2.1");
+            assert_eq!(endpoint.port, DEFAULT_PORT + 2);
+            assert_eq!(endpoint.tls_name, "wardrobe.local");
+        }
+        for identity in ["*", "https://example.test", "0.0.0.0", "bad/name"] {
+            let args = ["serve", "--tls-name", identity].map(String::from);
             assert!(parse_args(&args, cwd, EnvConfig::default()).is_err());
         }
+        let args = ["run", "--host", "127.0.0.1", "--lan", "--port", "65534"].map(String::from);
+        assert!(parse_args(&args, cwd, EnvConfig::default()).is_err());
     }
 
     #[test]

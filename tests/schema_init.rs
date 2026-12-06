@@ -81,26 +81,7 @@ fn serve_guides_clearly_when_data_dir_is_missing() {
 #[tokio::test]
 async fn v3_operator_upgrade_retires_old_approval_secrets_and_rolls_back_on_failure() {
     let sandbox = TestSandbox::new();
-    let earlier = sandbox.root.join("v3-migrations");
-    fs::create_dir_all(&earlier).unwrap();
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    for name in [
-        "0001_initial_schema.sql",
-        "0002_item_lifecycle_metadata.sql",
-        "0003_trusted_device_pairing.sql",
-    ] {
-        fs::copy(source.join(name), earlier.join(name)).unwrap();
-    }
-    let opts = SqliteConnectOptions::new()
-        .filename(sandbox.root.join("fixture.sqlite3"))
-        .create_if_missing(true);
-    let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
-    sqlx::migrate::Migrator::new(earlier)
-        .await
-        .unwrap()
-        .run(&mut conn)
-        .await
-        .unwrap();
+    let mut conn = prior_schema(&sandbox, 3).await;
     sqlx::raw_sql(
         "INSERT INTO items (id, name) VALUES ('sample', 'Example');
          INSERT INTO pairing_approvals (id, pairing_code, status, expires_at) VALUES
@@ -143,6 +124,70 @@ async fn v3_operator_upgrade_retires_old_approval_secrets_and_rolls_back_on_fail
             .await
             .unwrap();
     assert_eq!(preserved, 1);
+}
+
+#[tokio::test]
+async fn v4_upgrade_preserves_wardrobe_and_requires_repair_for_earlier_devices() {
+    let sandbox = TestSandbox::new();
+    let mut conn = prior_schema(&sandbox, 4).await;
+    sqlx::raw_sql(
+        "INSERT INTO items (id, name) VALUES ('sample', 'Example');
+         INSERT INTO trusted_devices (id, display_name, certificate_pem, certificate_fingerprint_sha256, status)
+           VALUES ('earlier','Demo','synthetic','example-old','active'),
+                  ('removed','Demo','synthetic','example-removed','revoked');
+         INSERT INTO device_sessions (id, device_id, session_token_sha256, status, transport_kind, expires_at)
+           VALUES ('earlier-lease','earlier','synthetic digest','active','http',datetime('now','+1 minute'));"
+    ).execute(&mut conn).await.unwrap();
+    sqlx::migrate!().run(&mut conn).await.unwrap();
+    let states: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, status FROM trusted_devices ORDER BY id")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(
+        states,
+        vec![
+            ("earlier".into(), "repair_required".into()),
+            ("removed".into(), "revoked".into())
+        ]
+    );
+    let lease: (String, String) =
+        sqlx::query_as("SELECT status, end_reason FROM device_sessions WHERE id='earlier-lease'")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(lease, ("closed".into(), "security-upgrade".into()));
+    let name: String = sqlx::query_scalar("SELECT name FROM items WHERE id='sample'")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(name, "Example");
+}
+
+async fn prior_schema(sandbox: &TestSandbox, version: u32) -> SqliteConnection {
+    let earlier = sandbox.root.join("prior-migrations");
+    fs::create_dir_all(&earlier).unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    for entry in fs::read_dir(source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if let Some((number, _)) = name.split_once('_')
+            && number.parse::<u32>().is_ok_and(|n| n <= version)
+        {
+            fs::copy(&path, earlier.join(name)).unwrap();
+        }
+    }
+    let opts = SqliteConnectOptions::new()
+        .filename(sandbox.root.join("fixture.sqlite3"))
+        .create_if_missing(true);
+    let mut conn = SqliteConnection::connect_with(&opts).await.unwrap();
+    sqlx::migrate::Migrator::new(earlier)
+        .await
+        .unwrap()
+        .run(&mut conn)
+        .await
+        .unwrap();
+    conn
 }
 
 struct TestSandbox {

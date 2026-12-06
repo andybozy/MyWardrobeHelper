@@ -741,3 +741,7 @@ Notes:
 ## SEC-046 — Restrict pairing to the local operator
 
 - AUTH-001. Authorize enrollment approvals, classify every route and enforce expiring single-use codes.
+
+## SEC-047 — Authenticate devices with proof and HTTPS
+
+- AUTH-002. Verify one-use P-256 challenges, enforce expiring and revocable leases, retire old enrollments, and serve the external device API over pinned HTTPS.

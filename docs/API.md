@@ -28,7 +28,9 @@ The JSON API foundation is available under `/api/v1`. It currently covers:
 - Multipart uploads: `multipart/form-data`
 - Versioning strategy: additive changes within `v1`, new base path for breaking changes later
 
-The local listener requires an operator session for pairing approval and device/session inventory. A signed-in browser can call the three suggestion endpoints. Wardrobe API operations require an active trusted-device session. The legacy certificate-only session endpoint returns `401 REPAIR_REQUIRED`. Device challenge proof and the external HTTPS listener are tracked in AUTH-002. The local browser and local MCP interfaces remain usable during this step. [Connection guide](CONNECTIONS.md)
+The local listener at `http://127.0.0.1:8787` accepts operator and paired device requests. `--lan --tls-name NAME` starts the separate device-only HTTPS listener on port 8789 by default. MCP stays on loopback at port 8788. A custom base port shifts the three listeners together. Use `operator trust` and `operator ca` with the running server's data directory to obtain the CA fingerprint and public DER certificate. [Connection guide](CONNECTIONS.md)
+
+Operator cookies authorize approval and device/session inventory and the three browser suggestion operations on the local listener. Wardrobe routes and device media downloads accept the lease via `Authorization: Bearer TOKEN`. The external listener accepts only device calls. Forwarded address and protocol headers do not determine the caller's authority or the listener type.
 
 Operational note:
 
@@ -98,7 +100,9 @@ Trusted device pairing and session primitives:
 - `POST /api/v1/pairing/complete`
 - `GET /api/v1/trusted-devices`
 - `GET /api/v1/trusted-devices/:id`
+- `DELETE /api/v1/trusted-devices/:id`
 - `GET /api/v1/device-sessions`
+- `POST /api/v1/device-sessions/challenge`
 - `POST /api/v1/device-sessions/open`
 - `POST /api/v1/device-sessions/:id/heartbeat`
 - `POST /api/v1/device-sessions/:id/close`
@@ -560,53 +564,13 @@ Response: `201 Created`
 
 Pairing approvals expire after ten minutes. The operator receives the 12-character code at issuance. Listing approvals omits it. The enrollment response contains the device private key once and carries `Cache-Control: no-store`. Invalid, expired and used codes return `401 PAIRING_INVALID`. A peer can make up to five failed attempts in ten minutes. The global limit is 30 failures in the same interval. A response of `429 RATE_LIMITED` includes the remaining delay in seconds in `Retry-After`.
 
-`POST /api/v1/device-sessions/open` returns `401 REPAIR_REQUIRED` for the retired request contract. Heartbeat and close require an authenticated lease. See the [v1 session contract](V1_CONTRACT.md#trust-and-sessions) for request and response shapes.
+For `POST /api/v1/device-sessions/challenge`, send `{"device_id":"device-example"}`. The server returns a one-time hex challenge and `"expires_in_seconds":60`. Signing and proof formats are in the [v1 session contract](V1_CONTRACT.md#trust-and-sessions). The challenge budget allows five requests per peer and 30 globally in ten minutes, shared between both listeners. Proof failures use the same limits with a separate budget.
 
-Response: `201 Created`
+`POST /api/v1/device-sessions/open` accepts the device ID, challenge, DER-encoded ECDSA signature as hex, `transport_kind`, and optional `transport_address`. Use `http` for local loopback or `https` for the external listener. Success returns HTTP 201 with `session` and `session_token`. The serialized bearer appears only in this response. The retired certificate-only request returns `401 REPAIR_REQUIRED`.
 
-```json
-{
-  "id": "tag-1779739000000-0",
-  "tag_type": "nfc",
-  "external_identifier": "04-A2-88-FF",
-  "label": "Overshirt NFC",
-  "bound_entity_type": "item",
-  "bound_entity_id": "item-1779738000000-0",
-  "notes": null,
-  "created_at": "2026-05-26 10:00:00",
-  "updated_at": "2026-05-26 10:00:00"
-}
-```
+Send `{}` with the lease bearer to `POST /api/v1/device-sessions/:id/heartbeat`. The response contains the refreshed session. Send `{"reason":"finished"}` with the same bearer to `POST /api/v1/device-sessions/:id/close` and expect 204. A valid bearer used with another lease's ID receives `403 FORBIDDEN`.
 
-`POST /api/v1/tags/resolve`
-
-Request:
-
-```json
-{
-  "tag_type": "nfc",
-  "external_identifier": "04-A2-88-FF"
-}
-```
-
-Response: `200 OK`
-
-```json
-{
-  "tag": {
-    "id": "tag-1779739000000-0",
-    "tag_type": "nfc",
-    "external_identifier": "04-A2-88-FF",
-    "label": "Overshirt NFC",
-    "bound_entity_type": "item",
-    "bound_entity_id": "item-1779738000000-0",
-    "notes": null,
-    "created_at": "2026-05-26 10:00:00",
-    "updated_at": "2026-05-26 10:00:00"
-  },
-  "entity_name": "Corduroy Overshirt"
-}
-```
+With the local operator cookie, `DELETE /api/v1/trusted-devices/:id` revokes the device and invalidates its active lease. Successful revocation returns 204. Enrollment records created before the proof migration remain visible for the operator. They require re-pairing before the device can obtain a new lease.
 
 ## Error contract
 

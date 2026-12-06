@@ -16,12 +16,29 @@ Set `wardrobe_data` to the operator's data directory. Enter the returned credent
 
 1. From the signed-in browser, open **Pair a device** to issue an approval. A local operator can also submit `POST /api/v1/pairing-approvals` with that session and the loopback origin.
 2. Transfer the displayed 12-character code to the Apple device. The backend displays it once, stores its digest and omits the code from later approval listings.
-3. Enter the code in the companion app. An approval lasts ten minutes. Completing enrollment consumes the approval and creates one trusted device in the same database transaction. The encrypted device connection delivers the certificate and private key once. The Mac and simulator can use the loopback server on the same host when the companion transport is available.
+3. Enter the code in the companion app. An approval lasts ten minutes. Completing enrollment consumes the approval and creates one trusted device in the same database transaction. The external HTTPS connection delivers the certificate and private key once. The Mac and simulator can enroll through the HTTP loopback server on the same host.
 
 Invalid, expired and consumed codes return `PAIRING_INVALID`. Enrollment limits failures to five per actual peer and 30 globally in a ten-minute window. When a limit is reached, wait the number of seconds in `Retry-After`. The operator can inspect trusted device and session inventory through the local authenticated API.
 
+## Enable HTTPS for a device on your network
+
+Set `wardrobe_tls_name` to the LAN DNS name or IP address that the device will use for the server URL. Start the server and run the trust commands locally with the same data directory.
+
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" --lan --tls-name "$wardrobe_tls_name" run
+```
+
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" operator trust
+cargo run --locked --release -- --data-dir "$wardrobe_data" operator ca > wardrobe-ca.der
+```
+
+By default, the browser and local device API use HTTP on loopback port 8787, MCP uses loopback port 8788, and the external device API uses HTTPS on port 8789. A custom base port shifts the operator, MCP and external HTTPS ports together. The `operator trust` command prints the SHA-256 fingerprint of the public CA certificate. The optional `operator ca` command writes the public certificate in DER form. Verify the fingerprint through the separate local terminal channel before entering a pairing code. The app verifies the CA, server name and chain before sending your approval or device credentials.
+
+Fresh CA certificates declare certificate-signing and revocation-list-signing Key Usage. A strict TLS client can reject a legacy CA that lacks those extensions. The server preserves an existing pinned certificate. If a replacement CA is explicitly chosen, verify its new fingerprint locally and enroll the companion again.
+
 ## Session availability and upgrade
 
-Health remains public. Device API operations require an active lease. The transitional certificate-only open endpoint returns `REPAIR_REQUIRED`. AUTH-002 adds challenge proof, usable leases, revocation and the opt-in LAN HTTPS listener. AUTH-003 adds session-bound CSRF proof to browser mutations. Browser and local MCP workflows work through the loopback stack.
+The backend issues a challenge for an enrolled device. The device signs it with its private key, the backend verifies the signature and the challenge is consumed in the same transaction that opens the lease. Send the bearer with protected requests. The heartbeat extends the lease for up to 90 seconds of idle time, capped at 24 hours from creation. Close and operator revocation invalidate the lease immediately. A valid lease can close only its own session. The session reports `http` on loopback and `https` on the device listener.
 
-The operator-login migration retires previously issued approvals and retains their history. Issue a new code after upgrading. Device-key recovery follows the existing CA identity and the [v1 migration policy](V1_CONTRACT.md#trust-and-sessions).
+The proof migration preserves wardrobe data and device history. It retires existing approvals and marks previously enrolled devices for re-pairing. Issue a new code and use an updated companion. A saved local credential is retained until the replacement for that verified origin is saved. [Trust and migration details](V1_CONTRACT.md#trust-and-sessions)

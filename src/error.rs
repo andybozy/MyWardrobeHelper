@@ -7,15 +7,53 @@ use sqlx::Error as SqlxError;
 
 pub type AppResult<T> = Result<T, AppError>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecurityError {
+    SessionRequired,
+    SessionExpired,
+    SessionClosed,
+    DeviceRevoked,
+    RepairRequired,
+    SessionProofInvalid,
+    Forbidden,
+}
+
+impl SecurityError {
+    fn public_message(self) -> (&'static str, &'static str) {
+        match self {
+            Self::SessionRequired => ("SESSION_REQUIRED", "A trusted device session is required."),
+            Self::SessionExpired => ("SESSION_EXPIRED", "The trusted device session has expired."),
+            Self::SessionClosed => ("SESSION_CLOSED", "The trusted device session has closed."),
+            Self::DeviceRevoked => ("DEVICE_REVOKED", "The trusted device has been revoked."),
+            Self::RepairRequired => (
+                "REPAIR_REQUIRED",
+                "Enroll the device again using the current client.",
+            ),
+            Self::SessionProofInvalid => (
+                "SESSION_PROOF_INVALID",
+                "The device challenge or proof is invalid.",
+            ),
+            Self::Forbidden => ("FORBIDDEN", "The caller lacks the required scope."),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum AppError {
     InvalidArgument(String),
     PairingInvalid,
+    Security(SecurityError),
     InvalidField { field: String, message: String },
     Config(String),
     Io { context: String, source: io::Error },
     Database { context: String, source: SqlxError },
     NotInitialized { data_dir: PathBuf, reason: String },
+}
+
+impl From<SecurityError> for AppError {
+    fn from(error: SecurityError) -> Self {
+        Self::Security(error)
+    }
 }
 
 impl AppError {
@@ -37,6 +75,10 @@ impl AppError {
                 "The pairing code is invalid, expired or already used.".into(),
                 None,
             ),
+            Self::Security(error) => {
+                let (code, message) = error.public_message();
+                (code, message.into(), None)
+            }
             Self::NotInitialized { .. } => (
                 "SERVICE_NOT_READY",
                 "The local wardrobe backend is not initialized yet.".into(),
@@ -94,6 +136,7 @@ impl Display for AppError {
                 write!(f, "invalid argument: {message}")
             }
             Self::PairingInvalid => write!(f, "invalid, expired or used pairing code"),
+            Self::Security(error) => f.write_str(error.public_message().1),
             Self::Config(message) => write!(f, "configuration error: {message}"),
             Self::Io { context, source } => write!(f, "{context}: {source}"),
             Self::Database { context, source } => write!(f, "{context}: {source}"),

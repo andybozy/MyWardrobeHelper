@@ -1,10 +1,15 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair};
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
+};
 use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use sha2::{Digest, Sha256};
+use time::{Duration, OffsetDateTime};
 use x509_parser::prelude::X509Certificate;
 
 use crate::error::{AppError, AppResult};
@@ -19,9 +24,15 @@ pub struct TrustedDeviceAuthority {
 
 struct Issuer {
     public_pem: String,
+    public_der: Vec<u8>,
     certificate: rcgen::Certificate,
     key: KeyPair,
     fingerprint: [u8; 32],
+}
+
+pub(crate) struct ServerCertificate {
+    pub(crate) chain: Vec<Vec<u8>>,
+    pub(crate) private_key: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +131,51 @@ impl TrustedDeviceAuthority {
         })
     }
 
+    pub(crate) fn public_ca_der(&self) -> AppResult<Vec<u8>> {
+        Ok(self.issuer(&[])?.public_der)
+    }
+
+    pub(crate) fn is_valid_tls_name(name: &str) -> bool {
+        match name.parse::<IpAddr>() {
+            Ok(ip) => !ip.is_unspecified() && !ip.is_multicast(),
+            Err(_) => valid_dns_name(name),
+        }
+    }
+
+    pub(crate) fn issue_server_certificate(
+        &self,
+        tls_name: &str,
+        now: OffsetDateTime,
+    ) -> AppResult<ServerCertificate> {
+        if !Self::is_valid_tls_name(tls_name) {
+            return Err(AppError::invalid_argument(
+                "TLS certificate name must be one DNS hostname or IP address",
+            ));
+        }
+
+        let issuer = self.issuer(&[])?;
+        let mut params = CertificateParams::new(vec![tls_name.to_owned()])
+            .map_err(|_| AppError::invalid_argument("invalid TLS certificate name"))?;
+        params.distinguished_name = DistinguishedName::new();
+        params
+            .distinguished_name
+            .push(DnType::CommonName, "MyWardrobeHelper Device HTTPS");
+        params.not_before = now - Duration::minutes(5);
+        params.not_after = now + Duration::days(30);
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        params.use_authority_key_identifier_extension = true;
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
+            .map_err(|_| AppError::config("could not generate TLS server key"))?;
+        let leaf = params
+            .signed_by(&key, &issuer.certificate, &issuer.key)
+            .map_err(|_| AppError::config("could not sign TLS server certificate"))?;
+        Ok(ServerCertificate {
+            chain: vec![leaf.der().to_vec(), issuer.public_der],
+            private_key: key.serialize_der(),
+        })
+    }
+
     fn issuer(&self, enrolled_certificates: &[String]) -> AppResult<Issuer> {
         let root = self
             .certs_root
@@ -198,6 +254,7 @@ impl TrustedDeviceAuthority {
             .map_err(|_| AppError::config("invalid local CA issuer"))?;
         Ok(Issuer {
             public_pem,
+            public_der: pem.contents,
             certificate,
             key,
             fingerprint,
@@ -211,6 +268,7 @@ impl TrustedDeviceAuthority {
             .distinguished_name
             .push(DnType::CommonName, "MyWardrobeHelper Local CA");
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
 
         let ca_key = KeyPair::generate()
             .map_err(|error| AppError::config(format!("generate CA keypair: {error}")))?;
@@ -225,6 +283,31 @@ impl TrustedDeviceAuthority {
 
         Ok((cert_pem, key_pem))
     }
+}
+
+fn valid_dns_name(name: &str) -> bool {
+    let last_label = name.rsplit('.').next().unwrap_or_default();
+    let numeric_tail = last_label.bytes().all(|byte| byte.is_ascii_digit())
+        || last_label
+            .strip_prefix("0x")
+            .or_else(|| last_label.strip_prefix("0X"))
+            .is_some_and(|tail| tail.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    name.len() <= 253
+        && !numeric_tail
+        && name.split('.').all(|label| {
+            label.len() <= 63
+                && label
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && label
+                    .as_bytes()
+                    .last()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
 }
 
 fn private_options() -> OpenOptions {

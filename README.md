@@ -19,6 +19,20 @@ cargo run --locked --release -- --data-dir "$wardrobe_data" operator login
 
 Set `wardrobe_data` to the directory passed to the running server. The credential is valid for one login within ten minutes. Issuing another immediately invalidates the first.
 
+For a physical iPhone or iPad, start the device HTTPS listener and obtain the CA fingerprint locally. Set `wardrobe_tls_name` to the LAN address or DNS name the device will use.
+
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" --lan --tls-name "$wardrobe_tls_name" run
+```
+
+In a second terminal:
+
+```bash
+cargo run --locked --release -- --data-dir "$wardrobe_data" operator trust
+```
+
+Enter the printed CA fingerprint and `https://<server-name>:8789` in the app, save the profile, then enter the code issued from **Pair a device** in the local browser. By default the operator browser stays on `http://127.0.0.1:8787`, the local MCP bridge uses port 8788, and the HTTPS API uses port 8789. With a custom `--port`, these are the base port, base + 1 and base + 2. `operator ca` writes the public CA certificate in DER format to standard output. The private issuing key stays in the server's data directory.
+
 When upgrading an existing data directory, first verify its ownership and the saved CA files locally. The server requires the certificate directory and private key to be accessible only to their owner. For an existing directory and key that you own, these commands repair their Unix modes:
 
 ```bash
@@ -35,7 +49,7 @@ Four first-class surfaces share the same backend service layer:
 - Local browser UI rendered by the Rust backend
 - Versioned JSON API under `/api/v1`
 - Embedded MCP server exposed by `mywardrobehelper mcp serve`
-- Native SwiftUI iOS companion app that consumes the JSON API
+- Native SwiftUI iOS and macOS companion apps that consume the JSON API
 
 Constraints for this repository:
 
@@ -151,7 +165,7 @@ Overrides:
 - `--host HOST`
 - `--port PORT`
 - `--data-dir PATH`
-- External device access requires verified HTTPS. The HTTP listener accepts a loopback address.
+- `--lan` enables the optional device HTTPS listener. Use `--tls-name` or `MYWARDROBEHELPER_TLS_NAME` for the reachable certificate name or IP.
 - `--log-level LEVEL`
 - `MYWARDROBEHELPER_HOST`
 - `MYWARDROBEHELPER_PORT`

@@ -9,7 +9,9 @@ const GLOBAL: usize = 30;
 
 #[derive(Clone, Default)]
 pub struct PairingRateLimit {
-    state: Arc<Mutex<Window>>,
+    enrollment: Arc<Mutex<Window>>,
+    session_challenges: Arc<Mutex<Window>>,
+    proof_failures: Arc<Mutex<Window>>,
 }
 
 #[derive(Default)]
@@ -25,18 +27,34 @@ struct Entry {
 }
 
 pub(super) struct Attempt {
-    limiter: PairingRateLimit,
+    window: Arc<Mutex<Window>>,
     id: u64,
-    failed: bool,
+    retained: bool,
 }
 
 impl PairingRateLimit {
     pub(super) fn reserve(&self, peer: IpAddr) -> Result<Attempt, Duration> {
-        self.reserve_at(peer.to_canonical(), Instant::now())
+        Self::reserve_at(&self.enrollment, peer.to_canonical(), Instant::now())
     }
 
-    fn reserve_at(&self, peer: IpAddr, now: Instant) -> Result<Attempt, Duration> {
-        let mut state = self.state.lock().expect("pairing rate limit");
+    pub(super) fn reserve_challenge(&self, peer: IpAddr) -> Result<Attempt, Duration> {
+        Self::reserve_at(
+            &self.session_challenges,
+            peer.to_canonical(),
+            Instant::now(),
+        )
+    }
+
+    pub(super) fn reserve_proof(&self, peer: IpAddr) -> Result<Attempt, Duration> {
+        Self::reserve_at(&self.proof_failures, peer.to_canonical(), Instant::now())
+    }
+
+    fn reserve_at(
+        window: &Arc<Mutex<Window>>,
+        peer: IpAddr,
+        now: Instant,
+    ) -> Result<Attempt, Duration> {
+        let mut state = window.lock().expect("pairing rate limit");
         state
             .attempts
             .retain(|entry| now.saturating_duration_since(entry.started_at) < WINDOW);
@@ -62,24 +80,23 @@ impl PairingRateLimit {
             started_at: now,
         });
         Ok(Attempt {
-            limiter: self.clone(),
+            window: window.clone(),
             id,
-            failed: false,
+            retained: false,
         })
     }
 }
 
 impl Attempt {
-    pub(super) fn record_failure(mut self) {
-        self.failed = true;
+    pub(super) fn retain(mut self) {
+        self.retained = true;
     }
 }
 
 impl Drop for Attempt {
     fn drop(&mut self) {
-        if !self.failed {
-            self.limiter
-                .state
+        if !self.retained {
+            self.window
                 .lock()
                 .expect("pairing rate limit")
                 .attempts
@@ -101,17 +118,20 @@ mod tests {
         for host in 1..=6 {
             for _ in 0..PER_PEER {
                 let peer = Ipv4Addr::new(192, 0, 2, host).into();
-                limiter.reserve_at(peer, start).unwrap().record_failure();
+                PairingRateLimit::reserve_at(&limiter.enrollment, peer, start)
+                    .unwrap()
+                    .retain();
             }
         }
         let seventh_peer = Ipv4Addr::new(192, 0, 2, 7).into();
         let one_minute_later = start + Duration::from_secs(60);
-        let wait = limiter
-            .clone()
-            .reserve_at(seventh_peer, one_minute_later)
-            .err();
+        let shared = limiter.clone();
+        let wait =
+            PairingRateLimit::reserve_at(&shared.enrollment, seventh_peer, one_minute_later).err();
         assert_eq!(wait, Some(Duration::from_secs(540)));
-        assert!(limiter.reserve_at(seventh_peer, start + WINDOW).is_ok());
+        assert!(
+            PairingRateLimit::reserve_at(&limiter.enrollment, seventh_peer, start + WINDOW).is_ok()
+        );
     }
 
     #[test]
@@ -123,6 +143,7 @@ mod tests {
             .collect();
         let mapped = Ipv4Addr::LOCALHOST.to_ipv6_mapped().into();
         assert!(limiter.reserve(mapped).is_err());
+        assert!(limiter.reserve_proof(peer).is_ok());
         reservations.pop();
         assert!(limiter.reserve(peer).is_ok());
     }

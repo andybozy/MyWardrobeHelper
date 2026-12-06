@@ -550,8 +550,15 @@ fn loopback_address(host: &str, port: u16) -> AppResult<(SocketAddr, String)> {
 }
 
 pub async fn serve(context: AppContext) -> AppResult<()> {
+    serve_with_pairing(context, api::PairingRateLimit::default()).await
+}
+
+pub async fn serve_with_pairing(
+    context: AppContext,
+    pairing: api::PairingRateLimit,
+) -> AppResult<()> {
     let (bind, authority) = loopback_address(&context.config.host, context.config.port)?;
-    let router = loopback_router(context, api::PairingRateLimit::default());
+    let router = loopback_router(context, pairing);
     let listener = TcpListener::bind(bind)
         .await
         .map_err(|error| AppError::io("bind local browser listener", error))?;
@@ -566,6 +573,22 @@ pub async fn serve(context: AppContext) -> AppResult<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await
     .map_err(|error| AppError::io("run local browser server", error))
+}
+
+pub fn external_device_router(context: AppContext, pairing: api::PairingRateLimit) -> Router {
+    media_routes(&context)
+        .route_layer(middleware::from_fn_with_state(
+            context.service.clone(),
+            api::require_device,
+        ))
+        .nest("/api/v1", api::device_router(context, pairing))
+        .layer(middleware::from_fn(request_logging_middleware))
+}
+
+fn media_routes(context: &AppContext) -> Router {
+    Router::new()
+        .route("/media/{*path}", get(media_file_handler))
+        .with_state(MediaStorage::new(context.layout.root.clone()))
 }
 
 pub fn loopback_router(context: AppContext, pairing: api::PairingRateLimit) -> Router {
@@ -585,6 +608,12 @@ pub fn loopback_router(context: AppContext, pairing: api::PairingRateLimit) -> R
             context: context.clone(),
             operator_sessions: boundary.sessions.clone(),
         })
+        .merge(
+            media_routes(&context).route_layer(middleware::from_fn_with_state(
+                context.service.clone(),
+                require_local_media_access,
+            )),
+        )
         .nest("/api/v1", api::loopback_router(context, pairing))
         .layer(middleware::from_fn_with_state(boundary, loopback_boundary))
         .layer(middleware::from_fn(request_logging_middleware))
@@ -638,7 +667,6 @@ fn operator_browser_routes() -> Router<WebState> {
             post(trip_item_delete_handler),
         )
         .route("/status", get(status_handler))
-        .route("/media/{*path}", get(media_file_handler))
         .route(
             "/devices/pairing",
             get(operator_pairing_page).post(operator_pairing_handler),
@@ -656,6 +684,32 @@ async fn require_operator(request: Request, next: Next) -> Response {
         Redirect::to("/login").into_response()
     };
     no_store(response)
+}
+
+async fn require_local_media_access(
+    state: State<crate::services::WardrobeService>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.headers().contains_key(header::AUTHORIZATION) {
+        return api::require_device(state, request, next).await;
+    }
+    let browser_navigation = request
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').any(|range| {
+                range
+                    .split(';')
+                    .next()
+                    .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("text/html"))
+            })
+        });
+    if browser_navigation {
+        return require_operator(request, next).await;
+    }
+    api::require_operator_or_device(state, request, next).await
 }
 
 async fn loopback_boundary(
@@ -738,12 +792,14 @@ fn operator_cookie(headers: &HeaderMap) -> Option<&str> {
 
 #[cfg(test)]
 fn router(context: AppContext) -> Router {
+    let media = media_routes(&context);
     public_browser_routes()
         .merge(operator_browser_routes())
         .with_state(WebState {
             context,
             operator_sessions: OperatorSessions::default(),
         })
+        .merge(media)
 }
 
 fn cookie_value<'a>(cookie_header: &'a str, key: &str) -> Option<&'a str> {
@@ -1691,10 +1747,9 @@ async fn item_analysis_script_handler() -> impl IntoResponse {
 }
 
 async fn media_file_handler(
-    State(state): State<WebState>,
+    State(storage): State<MediaStorage>,
     Path(path): Path<String>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let storage = MediaStorage::new(state.context.layout.root.clone());
     let relative_path = format!("media/{path}");
     let bytes = storage
         .read_relative(&relative_path)
@@ -1705,7 +1760,13 @@ async fn media_file_handler(
         .essence_str()
         .to_string();
 
-    Ok(([(header::CONTENT_TYPE, content_type)], bytes))
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "private, no-store".into()),
+        ],
+        bytes,
+    ))
 }
 
 fn render_template<T: Template>(template: &T) -> Result<Html<String>, StatusCode> {
@@ -2177,7 +2238,7 @@ fn internal_error_status(_error: AppError) -> StatusCode {
     StatusCode::INTERNAL_SERVER_ERROR
 }
 
-async fn shutdown_signal() {
+pub(crate) async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
@@ -2302,6 +2363,7 @@ mod tests {
                 .clone()
                 .oneshot(
                     local_request(Method::GET, path)
+                        .header(header::ACCEPT, "text/html,application/xhtml+xml")
                         .header(header::COOKIE, "mwh_operator=invalid-fixture")
                         .body(Body::empty())
                         .unwrap(),
@@ -2311,6 +2373,22 @@ mod tests {
             assert_eq!(response.status(), StatusCode::SEE_OTHER);
             assert_eq!(response.headers()[header::LOCATION], "/login");
         }
+        let unavailable = app
+            .clone()
+            .oneshot(
+                local_request(Method::GET, "/media/items/fixture.jpg")
+                    .header(header::ACCEPT, "text/html")
+                    .header(header::AUTHORIZATION, "Bearer invalid-fixture")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unavailable.status(), StatusCode::UNAUTHORIZED);
+        let body = to_bytes(unavailable.into_body(), 2048).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], "SESSION_REQUIRED");
+
         let unknown = app
             .oneshot(
                 local_request(Method::GET, "/unclassified")

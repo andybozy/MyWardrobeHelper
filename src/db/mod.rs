@@ -23,6 +23,7 @@ const EXPECTED_TABLES: &[&str] = &[
     "device_sessions",
     "operator_login",
     "authority_anchor",
+    "device_challenges",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

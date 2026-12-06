@@ -123,7 +123,7 @@ Backend setup and operator access are described in [Connections](CONNECTIONS.md)
 
 ## Base URL configuration
 
-Enter only the scheme, host and optional port in Connection. For example, enter `https://wardrobe.local:8787` when the Mac's server certificate covers that name, or use its LAN IP when the certificate covers that address. A physical iPhone or iPad requires HTTPS and a reachable LAN address. The simulator and native Mac may also use a configured same-Mac loopback API.
+Enter only the scheme, host and optional port in Connection. For example, enter `https://wardrobe.local:8789` when the Mac's server certificate covers that name, or use its LAN IP when the certificate covers that address. A physical iPhone or iPad requires HTTPS and a reachable LAN address. The simulator and native Mac may also use a configured same-Mac loopback API.
 
 For HTTPS, ask the operator for the server CA's SHA-256 fingerprint and enter it before saving. Save verifies trust for a changed origin or fingerprint. The app compares the public CA in the presented chain against the fingerprint and verifies the server name, expiry and chain. It sends secrets only after that verification. If the certificate changes, confirm the new fingerprint with the operator and pair again.
 

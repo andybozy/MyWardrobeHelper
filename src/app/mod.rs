@@ -1,4 +1,5 @@
 mod authority;
+pub(crate) mod device_listener;
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;

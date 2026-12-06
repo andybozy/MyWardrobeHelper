@@ -1,19 +1,18 @@
+mod device_sessions;
 pub mod operator_login;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rand::distr::{Alphanumeric, SampleString};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::domain::{
-    AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, DeviceSessionLease,
-    EXTERNAL_ITEM_SUGGESTION_FORMAT, HealthSnapshot, Item, ItemFilter, ItemMedia,
-    ItemPhotoAnalysisSuggestion, Location, MoveItemInput, MoveItemResult, Movement, NewItem,
-    NewItemMediaInput, NewLocation, NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem,
-    OpenDeviceSessionInput, PairingApproval, PhysicalTag, RefreshDeviceSessionInput,
+    AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, EXTERNAL_ITEM_SUGGESTION_FORMAT,
+    HealthSnapshot, Item, ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location,
+    MoveItemInput, MoveItemResult, Movement, NewItem, NewItemMediaInput, NewLocation,
+    NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem, PairingApproval, PhysicalTag,
     ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, TrustedDevice,
     TrustedDeviceBundle, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
     UpdateTripItemInput,
@@ -891,128 +890,9 @@ impl WardrobeService {
         self.repository.get_trusted_device(device_id).await
     }
 
-    pub async fn open_device_session(
-        &self,
-        input: OpenDeviceSessionInput,
-    ) -> AppResult<DeviceSessionLease> {
-        let device_id = require_identifier("device id", &input.device_id)?.to_string();
-        let certificate_pem = if input.certificate_pem.trim().is_empty() {
-            return Err(AppError::invalid_argument(
-                "certificate pem cannot be empty",
-            ));
-        } else {
-            input.certificate_pem
-        };
-        let transport_kind =
-            require_name("transport_kind", "transport kind", input.transport_kind)?;
-        let transport_address = normalize_optional(input.transport_address);
-
-        let device = self
-            .repository
-            .get_trusted_device(&device_id)
-            .await?
-            .ok_or_else(|| AppError::invalid_argument("trusted device does not exist"))?;
-
-        if device.status != "active" {
-            return Err(AppError::invalid_argument("trusted device is not active"));
-        }
-
-        let fingerprint = certificate_fingerprint_sha256(&certificate_pem);
-        if fingerprint != device.certificate_fingerprint_sha256 {
-            return Err(AppError::invalid_argument(
-                "certificate fingerprint does not match the trusted device",
-            ));
-        }
-
-        self.repository.expire_stale_sessions().await?;
-        self.repository
-            .close_active_sessions_for_device(&device_id, "superseded-by-new-session")
-            .await?;
-
-        let session_token = generate_session_token();
-        let session = self
-            .repository
-            .create_device_session(
-                &generate_id("session"),
-                &device_id,
-                &sha256_hex(&session_token),
-                &transport_kind,
-                transport_address.as_deref(),
-            )
-            .await?;
-        self.repository
-            .touch_trusted_device_last_seen(&device_id)
-            .await?;
-
-        let lease = DeviceSessionLease {
-            session,
-            session_token,
-        };
-        audit(
-            "session.open",
-            serde_json::json!({
-                "session_id": lease.session.id,
-                "device_id": lease.session.device_id,
-                "transport_kind": lease.session.transport_kind,
-                "transport_address": lease.session.transport_address,
-                "expires_at": lease.session.expires_at,
-            }),
-        );
-        Ok(lease)
-    }
-
     pub async fn list_device_sessions(&self) -> AppResult<Vec<DeviceSession>> {
         self.repository.expire_stale_sessions().await?;
         self.repository.list_device_sessions().await
-    }
-
-    pub async fn refresh_device_session(
-        &self,
-        session_id: &str,
-        input: RefreshDeviceSessionInput,
-    ) -> AppResult<DeviceSession> {
-        let session_id = require_identifier("session id", session_id)?;
-        let session_token = require_name("session_token", "session token", input.session_token)?;
-
-        self.repository.expire_stale_sessions().await?;
-        let existing = self
-            .repository
-            .get_active_device_session_by_token(session_id, &sha256_hex(&session_token))
-            .await?
-            .ok_or_else(|| AppError::invalid_argument("device session does not exist"))?;
-
-        let session = self
-            .repository
-            .heartbeat_device_session(&existing.id)
-            .await?;
-        self.repository
-            .touch_trusted_device_last_seen(&existing.device_id)
-            .await?;
-        audit(
-            "session.heartbeat",
-            serde_json::json!({
-                "session_id": session.id,
-                "device_id": session.device_id,
-                "expires_at": session.expires_at,
-            }),
-        );
-        Ok(session)
-    }
-
-    pub async fn close_device_session(&self, session_id: &str, reason: &str) -> AppResult<()> {
-        let session_id = require_identifier("session id", session_id)?;
-        let reason = require_name("reason", "session close reason", reason.to_string())?;
-        self.repository
-            .close_device_session(session_id, &reason)
-            .await?;
-        audit(
-            "session.close",
-            serde_json::json!({
-                "session_id": session_id,
-                "reason": reason,
-            }),
-        );
-        Ok(())
     }
 
     pub async fn create_trip(&self, input: NewTrip) -> AppResult<Trip> {
@@ -1524,23 +1404,10 @@ fn generate_id(prefix: &str) -> String {
     format!("{prefix}-{millis}-{counter}")
 }
 
-fn generate_session_token() -> String {
-    let mut rng = rand::rng();
-    Alphanumeric.sample_string(&mut rng, 48)
-}
-
-fn sha256_hex(value: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(value.as_bytes());
-    format!("{:x}", hasher.finalize())
-}
-
-fn certificate_fingerprint_sha256(certificate_pem: &str) -> String {
-    sha256_hex(certificate_pem)
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::domain::OpenDeviceSessionRequest;
+    use crate::error::SecurityError;
     use std::env;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -2387,71 +2254,108 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn pairing_and_device_session_lifecycle() {
-        let sandbox = ServiceSandbox::new();
-        let service = sandbox.service().await;
-
+    async fn pair_session_fixture(service: &WardrobeService) -> TrustedDeviceBundle {
         let approval = service
             .create_pairing_approval(NewPairingApproval {
-                requested_device_name: Some("iPhone".to_string()),
+                requested_device_name: Some("Session fixture".to_string()),
             })
             .await
-            .expect("create pairing approval");
-
-        assert_eq!(
-            service
-                .list_pairing_approvals()
-                .await
-                .expect("list approvals")
-                .len(),
-            1
-        );
+            .expect("create approval");
         assert_eq!(approval.status, "pending");
-
         let bundle = service
             .complete_pairing(CompletePairingInput {
-                pairing_code: approval.pairing_code.clone(),
-                display_name: "Andrea iPhone".to_string(),
+                pairing_code: approval.pairing_code,
+                display_name: "Session fixture device".to_string(),
             })
             .await
-            .expect("complete pairing");
-
+            .expect("enroll fixture device");
         assert_eq!(bundle.device.status, "active");
         assert!(bundle.certificate_pem.contains("BEGIN CERTIFICATE"));
         assert!(bundle.private_key_pem.contains("BEGIN PRIVATE KEY"));
-        assert_eq!(
-            service
-                .list_trusted_devices()
+        bundle
+    }
+
+    fn sign_session_fixture(
+        device_id: &str,
+        private_key_pem: &str,
+        challenge: String,
+    ) -> OpenDeviceSessionRequest {
+        use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
+
+        let key = rcgen::KeyPair::from_pem(private_key_pem).expect("parse enrolled fixture key");
+        let rng = SystemRandom::new();
+        let signing_key =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &key.serialize_der(), &rng)
+                .expect("load P-256 fixture signing key");
+        let message = format!("MyWardrobeHelper/v1/session\n{device_id}\n{challenge}");
+        let signed = signing_key
+            .sign(&rng, message.as_bytes())
+            .expect("sign challenge");
+        OpenDeviceSessionRequest {
+            device_id: device_id.into(),
+            challenge,
+            signature_der_hex: signed
+                .as_ref()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+            transport_kind: "https".into(),
+            transport_address: None,
+        }
+    }
+
+    async fn session_fixture_proof(
+        service: &WardrobeService,
+        bundle: &TrustedDeviceBundle,
+    ) -> OpenDeviceSessionRequest {
+        let challenge = service
+            .issue_session_challenge(&bundle.device.id)
+            .await
+            .expect("issue fixture challenge");
+        assert_eq!(challenge.expires_in_seconds, 60);
+        sign_session_fixture(
+            &bundle.device.id,
+            &bundle.private_key_pem,
+            challenge.challenge,
+        )
+    }
+
+    #[tokio::test]
+    async fn device_session_enforces_ownership_and_retires_previous_leases() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let bundle = pair_session_fixture(&service).await;
+        assert_eq!(service.list_trusted_devices().await.unwrap().len(), 1);
+        let proof = session_fixture_proof(&service, &bundle).await;
+        let layout = AppLayout::from_data_dir(sandbox.data_dir.clone());
+        let mut connection = crate::db::open_connection(&layout.database_file)
+            .await
+            .unwrap();
+        let challenge_digest: String = sqlx::query_scalar(
+            "SELECT challenge_sha256 FROM device_challenges WHERE device_id = ?",
+        )
+        .bind(&bundle.device.id)
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+        assert!(challenge_digest == format!("{:x}", Sha256::digest(proof.challenge.as_bytes())));
+        let first = service.open_device_session(proof).await.unwrap();
+        assert_eq!(first.session_token.len(), 64);
+        let bearer_digest: String =
+            sqlx::query_scalar("SELECT session_token_sha256 FROM device_sessions WHERE id = ?")
+                .bind(&first.session.id)
+                .fetch_one(&mut connection)
                 .await
-                .expect("list devices")
-                .len(),
-            1
+                .unwrap();
+        assert!(bearer_digest == format!("{:x}", Sha256::digest(first.session_token.as_bytes())));
+        assert!(
+            matches!(service.authorize_device_session(&first.session_token).await, Ok(session) if session.id == first.session.id)
         );
-
-        let first_session = service
-            .open_device_session(OpenDeviceSessionInput {
-                device_id: bundle.device.id.clone(),
-                certificate_pem: bundle.certificate_pem.clone(),
-                transport_kind: "tcp".to_string(),
-                transport_address: Some("127.0.0.1:9000".to_string()),
-            })
+        let second = service
+            .open_device_session(session_fixture_proof(&service, &bundle).await)
             .await
-            .expect("open first session");
-        assert_eq!(first_session.session.status, "active");
-
-        let second_session = service
-            .open_device_session(OpenDeviceSessionInput {
-                device_id: bundle.device.id.clone(),
-                certificate_pem: bundle.certificate_pem.clone(),
-                transport_kind: "tcp".to_string(),
-                transport_address: Some("127.0.0.1:9001".to_string()),
-            })
-            .await
-            .expect("open second session");
-        assert_eq!(second_session.session.status, "active");
-
-        let sessions = service.list_device_sessions().await.expect("list sessions");
+            .unwrap();
+        let sessions = service.list_device_sessions().await.unwrap();
         assert_eq!(sessions.len(), 2);
         assert_eq!(
             sessions
@@ -2460,32 +2364,203 @@ mod tests {
                 .count(),
             1
         );
-
-        let refreshed = service
-            .refresh_device_session(
-                &second_session.session.id,
-                RefreshDeviceSessionInput {
-                    session_token: second_session.session_token.clone(),
-                },
-            )
-            .await
-            .expect("refresh session");
-        assert_eq!(refreshed.id, second_session.session.id);
-
-        service
-            .close_device_session(&second_session.session.id, "manual-close")
-            .await
-            .expect("close session");
-        assert_eq!(
+        assert!(matches!(
+            service.authorize_device_session(&first.session_token).await,
+            Err(AppError::Security(SecurityError::SessionClosed))
+        ));
+        assert!(matches!(
             service
-                .list_device_sessions()
-                .await
-                .expect("list sessions after close")
-                .iter()
-                .filter(|session| session.status == "active")
-                .count(),
-            0
+                .heartbeat_device_session(&first.session.id, &second.session_token)
+                .await,
+            Err(AppError::Security(SecurityError::Forbidden))
+        ));
+        assert!(matches!(
+            service
+                .close_authorized_device_session(
+                    &first.session.id,
+                    &second.session_token,
+                    "fixture"
+                )
+                .await,
+            Err(AppError::Security(SecurityError::Forbidden))
+        ));
+        assert!(matches!(
+            service.heartbeat_device_session(&second.session.id, &second.session_token).await,
+            Ok(session) if session.id == second.session.id
+        ));
+        service
+            .close_authorized_device_session(&second.session.id, &second.session_token, "fixture")
+            .await
+            .unwrap();
+        assert!(matches!(
+            service
+                .authorize_device_session(&second.session_token)
+                .await,
+            Err(AppError::Security(SecurityError::SessionClosed))
+        ));
+    }
+
+    #[tokio::test]
+    async fn device_session_challenge_is_device_bound_expiring_and_single_use() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let bundle = pair_session_fixture(&service).await;
+        let other = pair_session_fixture(&service).await;
+        let old_proof = session_fixture_proof(&service, &bundle).await;
+        let proof = session_fixture_proof(&service, &bundle).await;
+        let wrong_key = sign_session_fixture(
+            &bundle.device.id,
+            &other.private_key_pem,
+            proof.challenge.clone(),
         );
+        assert!(matches!(
+            service.open_device_session(wrong_key).await,
+            Err(AppError::Security(SecurityError::SessionProofInvalid))
+        ));
+        assert!(matches!(
+            service.open_device_session(old_proof).await,
+            Err(AppError::Security(SecurityError::SessionProofInvalid))
+        ));
+        let layout = AppLayout::from_data_dir(sandbox.data_dir.clone());
+        let mut connection = crate::db::open_connection(&layout.database_file)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE device_challenges SET expires_at = unixepoch() WHERE device_id = ?")
+            .bind(&bundle.device.id)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.open_device_session(proof).await,
+            Err(AppError::Security(SecurityError::SessionProofInvalid))
+        ));
+        let proof = session_fixture_proof(&service, &bundle).await;
+        let mut attempts = tokio::task::JoinSet::new();
+        for _ in 0..8 {
+            let service = service.clone();
+            let proof = proof.clone();
+            attempts.spawn(async move { service.open_device_session(proof).await });
+        }
+        let mut opened = 0;
+        while let Some(attempt) = attempts.join_next().await {
+            match attempt.unwrap() {
+                Ok(_) => opened += 1,
+                Err(AppError::Security(SecurityError::SessionProofInvalid)) => (),
+                Err(error) => panic!("unexpected authentication outcome: {error}"),
+            }
+        }
+        assert_eq!(opened, 1);
+    }
+
+    #[tokio::test]
+    async fn device_session_checks_authority_and_revokes_atomically() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let bundle = pair_session_fixture(&service).await;
+        let lease = service
+            .open_device_session(session_fixture_proof(&service, &bundle).await)
+            .await
+            .unwrap();
+        let proof = session_fixture_proof(&service, &bundle).await;
+        assert!(
+            service
+                .revoke_trusted_device("missing-device")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            service.issue_session_challenge("missing-device").await,
+            Err(AppError::Security(SecurityError::SessionProofInvalid))
+        ));
+        assert!(
+            service
+                .revoke_trusted_device(&bundle.device.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(matches!(
+            service.authorize_device_session(&lease.session_token).await,
+            Err(AppError::Security(SecurityError::DeviceRevoked))
+        ));
+        assert!(matches!(
+            service.open_device_session(proof).await,
+            Err(AppError::Security(SecurityError::DeviceRevoked))
+        ));
+        let layout = AppLayout::from_data_dir(sandbox.data_dir.clone());
+        let mut connection = crate::db::open_connection(&layout.database_file)
+            .await
+            .unwrap();
+        let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM device_challenges")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+        assert_eq!(pending, 0);
+        let legacy = pair_session_fixture(&service).await;
+        sqlx::query("UPDATE trusted_devices SET status = 'repair_required' WHERE id = ?")
+            .bind(&legacy.device.id)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.issue_session_challenge(&legacy.device.id).await,
+            Err(AppError::Security(SecurityError::RepairRequired))
+        ));
+    }
+
+    #[tokio::test]
+    async fn device_session_heartbeat_caps_expiry_and_never_resurrects() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let bundle = pair_session_fixture(&service).await;
+        let lease = service
+            .open_device_session(session_fixture_proof(&service, &bundle).await)
+            .await
+            .unwrap();
+        let layout = AppLayout::from_data_dir(sandbox.data_dir.clone());
+        let mut connection = crate::db::open_connection(&layout.database_file)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE device_sessions
+             SET started_at = datetime('now', '-23 hours', '-59 minutes', '-30 seconds')
+             WHERE id = ?",
+        )
+        .bind(&lease.session.id)
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        assert!(
+            service
+                .heartbeat_device_session(&lease.session.id, &lease.session_token)
+                .await
+                .is_ok()
+        );
+        let lifetime: i64 = sqlx::query_scalar(
+            "SELECT unixepoch(expires_at) - unixepoch(started_at) FROM device_sessions WHERE id = ?",
+        )
+        .bind(&lease.session.id).fetch_one(&mut connection).await.unwrap();
+        assert_eq!(lifetime, 24 * 60 * 60);
+        sqlx::query("UPDATE device_sessions SET expires_at = CURRENT_TIMESTAMP WHERE id = ?")
+            .bind(&lease.session.id)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        assert!(matches!(
+            service
+                .heartbeat_device_session(&lease.session.id, &lease.session_token)
+                .await,
+            Err(AppError::Security(SecurityError::SessionExpired))
+        ));
+        sqlx::query("UPDATE device_sessions
+                     SET started_at = datetime('now', '-24 hours'), expires_at = datetime('now', '+1 hour')
+                     WHERE id = ?")
+            .bind(&lease.session.id).execute(&mut connection).await.unwrap();
+        assert!(matches!(
+            service.authorize_device_session(&lease.session_token).await,
+            Err(AppError::Security(SecurityError::SessionExpired))
+        ));
     }
 
     #[tokio::test]

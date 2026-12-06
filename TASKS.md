@@ -32,9 +32,9 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | TEST-APPLE-001 | P0 | Tooling deficiency | DONE | Apple/shared | CON-001 | Cross-platform contract/model test harness |
 | CON-002 | P0 | Contract deficiency | DONE | Shared contract | CON-001, TEST-APPLE-001 | Canonical cross-transport contract and fixtures |
 | AUTH-001 | P0 | Security blocker | DONE | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
-| AUTH-002 | P0 | Security blocker | READY | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
-| AUTH-003 | P0 | Security blocker | BLOCKED | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
-| SAFE-001 | P0 | Security blocker | BLOCKED | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
+| AUTH-002 | P0 | Security blocker | DONE | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
+| AUTH-003 | P0 | Security blocker | READY | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
+| SAFE-001 | P0 | Security blocker | READY | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
 | PATCH-001 | P0 | Reproduced defect | BLOCKED | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
 | MEDIA-001 | P0 | Reproduced defect | BLOCKED | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
@@ -369,7 +369,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### AUTH-002 — Require credential possession and use sessions
 
-- Status: `READY` after SEC-046
+- Status: `DONE` in SEC-047
 - Owner: server security owner
 - Affected paths: trusted-device authority/service/repository and migrations if required, API middleware/routes, server contract docs/tests; no Apple source
 - Dependencies: AUTH-001, CON-002
@@ -381,10 +381,11 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
   - Existing device rows have an explicit safe migration/re-pair strategy.
 - Verification: proof/replay negative tests, expiry/heartbeat/close/revoke tests, migration fixture, and loopback contract-fixture integration tests. IOS-002 separately owns client credential/profile/session presentation against the frozen interface; cross-branch integration reruns both suites.
 - Baseline evidence: service compares only SHA-256 of supplied certificate PEM; ordinary API calls ignore session token.
+- Completion evidence: 2026-12-06, V-RUST passed 122 tests. Both Apple platform contract test actions passed. Swift URLSession and CryptoKit, strict OpenSSL and the Rust TLS client verified the actual loopback HTTPS endpoint and CA. The Apple client enrolled, signed a challenge, accessed wardrobe data, renewed and closed its lease. Migration fixtures retained wardrobe rows and existing revoked devices.
 
 ### AUTH-003 — Protect server-rendered mutations against CSRF
 
-- Status: `BLOCKED` by AUTH-002
+- Status: `READY` after SEC-047
 - Owner: web security owner
 - Affected paths: `src/web/mod.rs`, templates/forms, middleware/session code, web integration tests, security documentation
 - Dependencies: AUTH-002
@@ -398,7 +399,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### SAFE-001 — Secure local storage and diagnostics
 
-- Status: `BLOCKED` by AUTH-002
+- Status: `READY` after SEC-047
 - Owner: server infrastructure owner
 - Affected paths: `src/app/mod.rs`, `src/infra/trusted_device_authority.rs`, logging/server-info handlers, doctor checks, Unix-specific tests, docs
 - Dependencies: AUTH-002

@@ -22,6 +22,13 @@ pub struct AppConfig {
     pub log_level: LogLevel,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeviceEndpoint {
+    pub bind_host: String,
+    pub port: u16,
+    pub tls_name: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfigOverrides {
     pub host: Option<String>,
@@ -33,6 +40,7 @@ pub struct ConfigOverrides {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvConfig {
+    pub tls_name: Option<String>,
     pub host: Option<String>,
     pub port: Option<u16>,
     pub data_dir: Option<PathBuf>,
@@ -81,11 +89,66 @@ impl AppConfig {
         })
     }
 
+    pub(crate) fn separate_device_listener(
+        &mut self,
+        requested: bool,
+        tls_name: Option<String>,
+    ) -> AppResult<Option<DeviceEndpoint>> {
+        let host = self
+            .host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(&self.host)
+            .to_owned();
+        if !requested && tls_name.is_none() && is_loopback_host(&host) {
+            self.host = if host.eq_ignore_ascii_case("localhost") {
+                DEFAULT_HOST.into()
+            } else {
+                host
+            };
+            return Ok(None);
+        }
+        let wildcard = host.parse::<IpAddr>().is_ok_and(|ip| ip.is_unspecified());
+        let name = match (tls_name, wildcard) {
+            (Some(name), _) => name,
+            (None, false) => host.clone(),
+            (None, true) => discover_lan_ip().map(|ip| ip.to_string()).ok_or_else(|| {
+                AppError::config("supply --tls-name with the reachable server name or IP")
+            })?,
+        };
+        let name = name.to_ascii_lowercase();
+        if !crate::infra::TrustedDeviceAuthority::is_valid_tls_name(&name) {
+            return Err(AppError::invalid_argument(
+                "TLS identity must be a DNS name or a reachable IP address",
+            ));
+        }
+        let port = self
+            .port
+            .checked_add(2)
+            .ok_or_else(|| AppError::config("HTTPS requires a base port at most 65533"))?;
+        self.host = DEFAULT_HOST.into();
+        Ok(Some(DeviceEndpoint {
+            bind_host: host,
+            port,
+            tls_name: name,
+        }))
+    }
+
     pub fn local_url(&self) -> String {
+        if self
+            .host
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+        {
+            return format!("http://[{}]:{}", self.host, self.port);
+        }
         format!("http://127.0.0.1:{}", self.port)
     }
 
     pub fn bind_url(&self) -> String {
+        if self.host.parse::<std::net::Ipv6Addr>().is_ok() {
+            return format!("http://[{}]:{}", self.host, self.port);
+        }
         format!("http://{}:{}", self.host, self.port)
     }
 
@@ -104,6 +167,7 @@ impl EnvConfig {
     pub fn from_process_env() -> AppResult<Self> {
         Ok(Self {
             host: read_env_string(ENV_HOST),
+            tls_name: read_env_string("MYWARDROBEHELPER_TLS_NAME"),
             port: read_env_port(ENV_PORT)?,
             data_dir: env::var_os(ENV_DATA_DIR).map(PathBuf::from),
             log_level: read_env_log_level(ENV_LOG_LEVEL)?,

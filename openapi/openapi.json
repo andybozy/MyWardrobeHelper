@@ -17,7 +17,6 @@
       "post": {
         "summary": "Issue a single-use device challenge",
         "operationId": "createSessionChallenge",
-        "x-runtime-task": "AUTH-002",
         "x-access": "proof",
         "security": [],
         "requestBody": {
@@ -1431,7 +1430,6 @@
       "delete": {
         "summary": "Revoke a trusted device and its leases",
         "operationId": "revokeTrustedDevice",
-        "x-runtime-task": "AUTH-002",
         "x-access": "operator",
         "security": [
           {"operatorSession": [], "operatorCSRF": []}

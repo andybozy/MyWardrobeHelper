@@ -17,6 +17,26 @@ pub struct SqliteWardrobeRepository {
     database_file: PathBuf,
 }
 
+pub(crate) struct DeviceSessionRecord {
+    pub(crate) session: DeviceSession,
+    pub(crate) device_status: String,
+    pub(crate) unexpired: bool,
+}
+
+const DEVICE_SESSION_COLUMNS: &str = "
+    id, device_id, status, transport_kind, transport_address, started_at,
+    last_heartbeat_at, expires_at, ended_at, end_reason
+";
+const DEVICE_SESSION_UNEXPIRED: &str = "
+    expires_at > CURRENT_TIMESTAMP
+    AND coalesce(datetime(started_at, '+24 hours'), '') > CURRENT_TIMESTAMP
+";
+const DEVICE_SESSION_ACTIVE: &str = "
+    status = 'active'
+    AND EXISTS (SELECT 1 FROM trusted_devices
+                WHERE id = device_sessions.device_id AND status = 'active')
+";
+
 const ITEM_SELECT_COLUMNS: &str = "
     id, name, category, subcategory, brand, size, color_primary, color_secondary,
     material, season, usage_contexts_json, formality, status, lifecycle_state,
@@ -1025,89 +1045,118 @@ impl SqliteWardrobeRepository {
         row.map(map_trusted_device_row).transpose()
     }
 
-    pub async fn touch_trusted_device_last_seen(&self, device_id: &str) -> AppResult<()> {
-        let mut connection = self.connect().await?;
-        sqlx::query(
-            "UPDATE trusted_devices
-             SET last_seen_at = CURRENT_TIMESTAMP
-             WHERE id = ?",
-        )
-        .bind(device_id)
-        .execute(&mut connection)
-        .await
-        .map_err(|error| AppError::database("update trusted device last seen", error))?;
-        Ok(())
-    }
-
-    pub async fn close_active_sessions_for_device(
+    pub(crate) async fn save_device_challenge(
         &self,
         device_id: &str,
-        reason: &str,
-    ) -> AppResult<()> {
+        digest: &str,
+        ttl_seconds: u32,
+    ) -> AppResult<bool> {
         let mut connection = self.connect().await?;
-        sqlx::query(
-            "UPDATE device_sessions
-             SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = ?
-             WHERE device_id = ? AND status = 'active'",
+        let result = sqlx::query(
+            "INSERT INTO device_challenges(device_id, challenge_sha256, expires_at)
+             SELECT id, ?, unixepoch() + ? FROM trusted_devices
+             WHERE id = ? AND status = 'active'
+             ON CONFLICT(device_id) DO UPDATE SET
+                 challenge_sha256 = excluded.challenge_sha256, expires_at = excluded.expires_at",
         )
-        .bind(reason)
+        .bind(digest)
+        .bind(i64::from(ttl_seconds))
         .bind(device_id)
         .execute(&mut connection)
         .await
-        .map_err(|error| AppError::database("close active device sessions", error))?;
-        Ok(())
+        .map_err(|error| AppError::database("issue device challenge", error))?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    pub(crate) async fn open_proven_session(
+        &self,
+        device_id: &str,
+        challenge_digest: &str,
+        session_id: &str,
+        bearer_digest: &str,
+        transport_kind: &str,
+        transport_address: Option<&str>,
+    ) -> AppResult<Option<DeviceSession>> {
+        let mut connection = self.connect().await?;
+        let mut transaction = connection
+            .begin()
+            .await
+            .map_err(|error| AppError::database("begin proven device session", error))?;
+        let consumed = sqlx::query(
+            "DELETE FROM device_challenges
+             WHERE device_id = ? AND challenge_sha256 = ? AND expires_at > unixepoch()
+                AND EXISTS (SELECT 1 FROM trusted_devices
+                            WHERE id = device_challenges.device_id AND status = 'active')",
+        )
+        .bind(device_id)
+        .bind(challenge_digest)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| AppError::database("consume single-use device challenge", error))?;
+        if consumed.rows_affected() != 1 {
+            transaction
+                .rollback()
+                .await
+                .map_err(|error| AppError::database("roll back unused device challenge", error))?;
+            return Ok(None);
+        }
+
+        sqlx::query(&format!(
+            "UPDATE device_sessions
+             SET status = CASE WHEN {DEVICE_SESSION_UNEXPIRED} THEN 'closed' ELSE 'expired' END,
+                 ended_at = CURRENT_TIMESTAMP,
+                 end_reason = CASE WHEN {DEVICE_SESSION_UNEXPIRED}
+                                   THEN 'superseded-by-new-session' ELSE 'heartbeat-timeout' END
+             WHERE device_id = ? AND status = 'active'"
+        ))
+        .bind(device_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| AppError::database("retire previous device session", error))?;
+
+        let row = sqlx::query(&format!(
+            "INSERT INTO device_sessions (
+                id, device_id, session_token_sha256, status, transport_kind, transport_address,
+                expires_at
+             ) VALUES (?, ?, ?, 'active', ?, ?, datetime('now', '+90 seconds'))
+             RETURNING {DEVICE_SESSION_COLUMNS}"
+        ))
+        .bind(session_id)
+        .bind(device_id)
+        .bind(bearer_digest)
+        .bind(transport_kind)
+        .bind(transport_address)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(|error| AppError::database("insert proven device session", error))?;
+        let session = map_device_session_row(row)?;
+        touch_device(&mut transaction, device_id).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| AppError::database("commit proven device session", error))?;
+        Ok(Some(session))
     }
 
     pub async fn expire_stale_sessions(&self) -> AppResult<()> {
         let mut connection = self.connect().await?;
-        sqlx::query(
+        sqlx::query(&format!(
             "UPDATE device_sessions
              SET status = 'expired', ended_at = CURRENT_TIMESTAMP, end_reason = 'heartbeat-timeout'
-             WHERE status = 'active' AND expires_at <= CURRENT_TIMESTAMP",
-        )
+             WHERE status = 'active' AND NOT ({DEVICE_SESSION_UNEXPIRED})"
+        ))
         .execute(&mut connection)
         .await
         .map_err(|error| AppError::database("expire stale sessions", error))?;
         Ok(())
     }
 
-    pub async fn create_device_session(
-        &self,
-        session_id: &str,
-        device_id: &str,
-        session_token_sha256: &str,
-        transport_kind: &str,
-        transport_address: Option<&str>,
-    ) -> AppResult<DeviceSession> {
-        let mut connection = self.connect().await?;
-        sqlx::query(
-            "INSERT INTO device_sessions (
-                id, device_id, session_token_sha256, status, transport_kind, transport_address,
-                expires_at
-             ) VALUES (?, ?, ?, 'active', ?, ?, datetime('now', '+90 seconds'))",
-        )
-        .bind(session_id)
-        .bind(device_id)
-        .bind(session_token_sha256)
-        .bind(transport_kind)
-        .bind(transport_address)
-        .execute(&mut connection)
-        .await
-        .map_err(|error| AppError::database("insert device session", error))?;
-
-        self.get_device_session(session_id).await?.ok_or_else(|| {
-            AppError::database("load device session after insert", sqlx::Error::RowNotFound)
-        })
-    }
-
     pub async fn list_device_sessions(&self) -> AppResult<Vec<DeviceSession>> {
         let mut connection = self.connect().await?;
-        let rows = sqlx::query(
-            "SELECT id, device_id, status, transport_kind, transport_address, started_at,
-                    last_heartbeat_at, expires_at, ended_at, end_reason
-             FROM device_sessions
-             ORDER BY started_at DESC, id DESC",
-        )
+        let rows = sqlx::query(&format!(
+            "SELECT {DEVICE_SESSION_COLUMNS}
+             FROM device_sessions ORDER BY started_at DESC, id DESC"
+        ))
         .fetch_all(&mut connection)
         .await
         .map_err(|error| AppError::database("list device sessions", error))?;
@@ -1117,77 +1166,130 @@ impl SqliteWardrobeRepository {
             .collect::<AppResult<Vec<_>>>()
     }
 
-    pub async fn get_device_session(&self, session_id: &str) -> AppResult<Option<DeviceSession>> {
+    pub(crate) async fn find_session_by_bearer(
+        &self,
+        bearer_digest: &str,
+    ) -> AppResult<Option<DeviceSessionRecord>> {
         let mut connection = self.connect().await?;
-        let row = sqlx::query(
-            "SELECT id, device_id, status, transport_kind, transport_address, started_at,
-                    last_heartbeat_at, expires_at, ended_at, end_reason
-             FROM device_sessions
-             WHERE id = ?",
-        )
-        .bind(session_id)
+        let row = sqlx::query(&format!(
+            "SELECT {DEVICE_SESSION_COLUMNS},
+                    ({DEVICE_SESSION_UNEXPIRED}) AS unexpired,
+                    (SELECT status FROM trusted_devices WHERE id = device_sessions.device_id) AS device_status
+             FROM device_sessions WHERE session_token_sha256 = ?"
+        ))
+        .bind(bearer_digest)
         .fetch_optional(&mut connection)
         .await
-        .map_err(|error| AppError::database("get device session", error))?;
+        .map_err(|error| AppError::database("get device session by bearer digest", error))?;
 
-        row.map(map_device_session_row).transpose()
+        row.map(|row| {
+            let device_status = row
+                .try_get("device_status")
+                .map_err(|error| AppError::database("read session's device status", error))?;
+            let unexpired = row
+                .try_get("unexpired")
+                .map_err(|error| AppError::database("read session expiration", error))?;
+            Ok(DeviceSessionRecord {
+                device_status,
+                unexpired,
+                session: map_device_session_row(row)?,
+            })
+        })
+        .transpose()
     }
 
-    pub async fn get_active_device_session_by_token(
+    pub(crate) async fn heartbeat_device_session(
         &self,
         session_id: &str,
-        session_token_sha256: &str,
+        bearer_digest: &str,
     ) -> AppResult<Option<DeviceSession>> {
         let mut connection = self.connect().await?;
-        let row = sqlx::query(
-            "SELECT id, device_id, status, transport_kind, transport_address, started_at,
-                    last_heartbeat_at, expires_at, ended_at, end_reason
-             FROM device_sessions
-             WHERE id = ? AND session_token_sha256 = ? AND status = 'active'",
-        )
-        .bind(session_id)
-        .bind(session_token_sha256)
-        .fetch_optional(&mut connection)
-        .await
-        .map_err(|error| AppError::database("get active device session by token", error))?;
-
-        row.map(map_device_session_row).transpose()
-    }
-
-    pub async fn heartbeat_device_session(&self, session_id: &str) -> AppResult<DeviceSession> {
-        let mut connection = self.connect().await?;
-        sqlx::query(
+        let mut transaction = connection
+            .begin()
+            .await
+            .map_err(|error| AppError::database("begin device heartbeat", error))?;
+        let row = sqlx::query(&format!(
             "UPDATE device_sessions
              SET last_heartbeat_at = CURRENT_TIMESTAMP,
-                 expires_at = datetime('now', '+90 seconds')
-             WHERE id = ? AND status = 'active'",
-        )
+                 expires_at = min(datetime('now', '+90 seconds'), datetime(started_at, '+24 hours'))
+             WHERE id = ? AND session_token_sha256 = ?
+                 AND {DEVICE_SESSION_ACTIVE} AND {DEVICE_SESSION_UNEXPIRED}
+             RETURNING {DEVICE_SESSION_COLUMNS}"
+        ))
         .bind(session_id)
-        .execute(&mut connection)
+        .bind(bearer_digest)
+        .fetch_optional(&mut *transaction)
         .await
-        .map_err(|error| AppError::database("heartbeat device session", error))?;
-
-        self.get_device_session(session_id).await?.ok_or_else(|| {
-            AppError::database(
-                "load device session after heartbeat",
-                sqlx::Error::RowNotFound,
-            )
-        })
+        .map_err(|error| AppError::database("heartbeat authorized device session", error))?;
+        let session = row.map(map_device_session_row).transpose()?;
+        if let Some(session) = &session {
+            touch_device(&mut transaction, &session.device_id).await?;
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| AppError::database("commit device heartbeat", error))?;
+        Ok(session)
     }
 
-    pub async fn close_device_session(&self, session_id: &str, reason: &str) -> AppResult<()> {
+    pub(crate) async fn close_device_session(
+        &self,
+        session_id: &str,
+        bearer_digest: &str,
+        reason: &str,
+    ) -> AppResult<bool> {
         let mut connection = self.connect().await?;
-        sqlx::query(
+        let result = sqlx::query(&format!(
             "UPDATE device_sessions
              SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = ?
-             WHERE id = ? AND status = 'active'",
-        )
+             WHERE id = ? AND session_token_sha256 = ?
+                 AND {DEVICE_SESSION_ACTIVE} AND {DEVICE_SESSION_UNEXPIRED}"
+        ))
         .bind(reason)
         .bind(session_id)
+        .bind(bearer_digest)
         .execute(&mut connection)
         .await
-        .map_err(|error| AppError::database("close device session", error))?;
-        Ok(())
+        .map_err(|error| AppError::database("close authorized device session", error))?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    pub(crate) async fn revoke_trusted_device(&self, device_id: &str) -> AppResult<bool> {
+        let mut connection = self.connect().await?;
+        let mut transaction = connection
+            .begin()
+            .await
+            .map_err(|error| AppError::database("begin trusted device revocation", error))?;
+        let device = sqlx::query(
+            "UPDATE trusted_devices
+             SET status = 'revoked', revoked_at = coalesce(revoked_at, CURRENT_TIMESTAMP)
+             WHERE id = ?",
+        )
+        .bind(device_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| AppError::database("revoke trusted device", error))?;
+        if device.rows_affected() == 1 {
+            sqlx::query("DELETE FROM device_challenges WHERE device_id = ?")
+                .bind(device_id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|error| AppError::database("remove revoked device challenge", error))?;
+            sqlx::query(
+                "UPDATE device_sessions
+                 SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = 'device-revoked'
+                 WHERE device_id = ? AND status = 'active'",
+            )
+            .bind(device_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| AppError::database("close revoked device sessions", error))?;
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| AppError::database("commit trusted device revocation", error))?;
+        Ok(device.rows_affected() == 1)
     }
 
     pub async fn health_snapshot(&self) -> AppResult<HealthSnapshot> {
@@ -1643,6 +1745,15 @@ fn map_trusted_device_row(row: sqlx::sqlite::SqliteRow) -> AppResult<TrustedDevi
             .try_get("notes")
             .map_err(|error| AppError::database("read trusted_device.notes", error))?,
     })
+}
+
+async fn touch_device(connection: &mut SqliteConnection, device_id: &str) -> AppResult<()> {
+    sqlx::query("UPDATE trusted_devices SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(device_id)
+        .execute(connection)
+        .await
+        .map_err(|error| AppError::database("update trusted device last seen", error))?;
+    Ok(())
 }
 
 fn map_device_session_row(row: sqlx::sqlite::SqliteRow) -> AppResult<DeviceSession> {

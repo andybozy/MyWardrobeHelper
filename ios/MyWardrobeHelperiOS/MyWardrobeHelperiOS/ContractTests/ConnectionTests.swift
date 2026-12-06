@@ -204,6 +204,7 @@ final class ConnectionTests: XCTestCase {
                 openings += 1
                 return try self.lease(openings)
             case "/api/v1/items/item-example/media":
+                XCTAssertEqual(request.timeoutInterval, 60)
                 XCTAssertTrue(request.value(forHTTPHeaderField: "Authorization") == self.bearer(openings))
                 XCTAssertEqual(request.httpMethod, "POST")
                 XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data;") == true)
@@ -232,7 +233,7 @@ final class ConnectionTests: XCTestCase {
     }
 
     @MainActor
-    func testPhotoAnalysisUsesAuthenticatedFileUpload() async throws {
+    func testPhotoAnalysisUsesAuthenticatedFileUploadAndKeepsGatewayTimeout() async throws {
         let (client, baseURL) = try await setup(key: P256.Signing.PrivateKey())
         var requests = 0
         ConnectionProtocol.handler = { request in
@@ -243,11 +244,18 @@ final class ConnectionTests: XCTestCase {
                 return try self.lease(1)
             case "/api/v1/items/analyze-photo":
                 XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(request.timeoutInterval, 130)
                 XCTAssertTrue(request.value(forHTTPHeaderField: "Authorization") == self.bearer(1))
                 XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data;") == true)
                 XCTAssertGreaterThan(Int(request.value(forHTTPHeaderField: "Content-Length") ?? "") ?? 0, 0)
                 requests += 1
-                return try self.json(200, ["suggestion": ["name": "Fixture suggestion", "summary": "Summary", "warnings": []]])
+                if requests == 1 {
+                    return try self.json(200, ["suggestion": ["name": "Fixture suggestion", "summary": "Summary", "warnings": []]])
+                }
+                return try self.json(504, ["error": [
+                    "code": "ANALYSIS_TIMEOUT", "message": "Photo analysis exceeded the deadline.",
+                    "request_id": "analysis-fixture",
+                ]])
             default:
                 throw URLError(.unsupportedURL)
             }
@@ -261,6 +269,16 @@ final class ConnectionTests: XCTestCase {
         let suggestion = try await client.analyzeItemPhoto(source, baseURL: baseURL)
         XCTAssertEqual(suggestion.name, "Fixture suggestion")
         XCTAssertEqual(requests, 1)
+
+        do {
+            _ = try await client.analyzeItemPhoto(source, baseURL: baseURL)
+            XCTFail("Expected the server's structured analysis timeout")
+        } catch let APIClientError.server(status, body) {
+            XCTAssertEqual(status, 504)
+            XCTAssertEqual(body.code, "ANALYSIS_TIMEOUT")
+            XCTAssertEqual(body.requestID, "analysis-fixture")
+        }
+        XCTAssertEqual(requests, 2)
     }
 
     @MainActor

@@ -11,10 +11,10 @@ use tokio::io::{
     AsyncBufReadExt, AsyncWriteExt, BufReader as AsyncBufReader, BufWriter as AsyncBufWriter,
 };
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::timeout;
 
-use crate::app::AppContext;
+use crate::app::{AppContext, shutdown};
 use crate::config::AppConfig;
 use crate::domain::patch::{
     PatchItemRequest, PatchPhysicalTagRequest, PatchTripItemRequest, PatchTripRequest,
@@ -179,7 +179,24 @@ struct ResolvePhysicalTagArgs {
 }
 
 pub async fn serve(context: AppContext) -> AppResult<()> {
-    let stdin = io::stdin();
+    let service = context.service.clone();
+    shutdown::supervise(&service, |signal| serve_stdio(context, signal)).await
+}
+
+async fn serve_stdio(context: AppContext, signal: shutdown::Shutdown) -> AppResult<()> {
+    // A standard thread may block in an idle stdin read without preventing the
+    // async server from receiving signals or the CLI process from exiting.
+    let (input, mut lines) = mpsc::channel(1);
+    thread::Builder::new()
+        .name("mcp-stdin".into())
+        .spawn(move || {
+            for line in StdBufReader::new(io::stdin().lock()).lines() {
+                if input.blocking_send(line).is_err() {
+                    break;
+                }
+            }
+        })
+        .map_err(|error| AppError::io("start MCP stdin reader", error))?;
     let stdout = io::stdout();
     let mut server = McpServer::new(context);
     let mut writer = StdBufWriter::new(stdout.lock());
@@ -193,13 +210,23 @@ pub async fn serve(context: AppContext) -> AppResult<()> {
         }),
     );
 
-    for line in StdBufReader::new(stdin.lock()).lines() {
+    let closing = shutdown::wait(signal);
+    tokio::pin!(closing);
+    loop {
+        let line = tokio::select! {
+            _ = &mut closing => return Ok(()),
+            line = lines.recv() => line,
+        };
+        let Some(line) = line else { return Ok(()) };
         let line = line.map_err(|error| AppError::io("read MCP stdin", error))?;
         if line.trim().is_empty() {
             continue;
         }
 
-        let responses = with_transport_surface("mcp", server.handle_line(&line)).await;
+        let responses = tokio::select! {
+            _ = &mut closing => return Ok(()),
+            responses = with_transport_surface("mcp", server.handle_line(&line)) => responses,
+        };
         for response in responses {
             serde_json::to_writer(&mut writer, &response)
                 .map_err(|error| AppError::config(format!("serialize MCP response: {error}")))?;
@@ -211,8 +238,6 @@ pub async fn serve(context: AppContext) -> AppResult<()> {
             .flush()
             .map_err(|error| AppError::io("flush MCP stdout", error))?;
     }
-
-    Ok(())
 }
 
 pub async fn serve_tcp(context: AppContext) -> AppResult<()> {
@@ -220,6 +245,25 @@ pub async fn serve_tcp(context: AppContext) -> AppResult<()> {
 }
 
 async fn serve_tcp_if_supported(context: AppContext, supported: bool) -> AppResult<()> {
+    let service = context.service.clone();
+    shutdown::supervise(&service, |signal| {
+        serve_tcp_with_shutdown(context, supported, signal)
+    })
+    .await
+}
+
+pub(crate) async fn serve_tcp_until_shutdown(
+    context: AppContext,
+    signal: shutdown::Shutdown,
+) -> AppResult<()> {
+    serve_tcp_with_shutdown(context, cfg!(unix), signal).await
+}
+
+async fn serve_tcp_with_shutdown(
+    context: AppContext,
+    supported: bool,
+    signal: shutdown::Shutdown,
+) -> AppResult<()> {
     if !supported {
         eprintln!(
             "MCP TCP bridge is unavailable on this platform. Use `mywardrobehelper mcp serve` over STDIO."
@@ -248,12 +292,12 @@ async fn serve_tcp_if_supported(context: AppContext, supported: bool) -> AppResu
     println!("Codex MCP: {}", tcp_url(port));
     println!("Codex bridge: cargo run --release -- mcp connect");
 
-    let shutdown = shutdown_signal();
-    tokio::pin!(shutdown);
+    let closing = shutdown::wait(signal.clone());
+    tokio::pin!(closing);
 
     loop {
         tokio::select! {
-            _ = &mut shutdown => return Ok(()),
+            _ = &mut closing => return Ok(()),
             accepted = listener.accept() => {
                 let (mut stream, _) = accepted
                     .map_err(|error| AppError::io(format!("accept MCP TCP connection on {bind_target}"), error))?;
@@ -262,14 +306,21 @@ async fn serve_tcp_if_supported(context: AppContext, supported: bool) -> AppResu
                 };
                 let session_context = context.clone();
                 let key = key.clone();
+                let session_shutdown = signal.clone();
                 tokio::spawn(async move {
-                    let authenticated = bridge::authenticate_client(&mut stream, &key, port).await.is_ok();
-                    drop(pending);
-                    if !authenticated {
-                        return;
-                    }
-                    if let Err(error) = serve_tcp_session(stream, session_context).await {
-                        eprintln!("warning: {error}");
+                    let session = async move {
+                        let authenticated = bridge::authenticate_client(&mut stream, &key, port).await.is_ok();
+                        drop(pending);
+                        if authenticated {
+                            serve_tcp_session(stream, session_context).await?;
+                        }
+                        Ok::<_, AppError>(())
+                    };
+                    tokio::select! {
+                        _ = shutdown::wait(session_shutdown) => {}
+                        result = session => if let Err(error) = result {
+                            eprintln!("warning: {error}");
+                        }
                     }
                 });
             }
@@ -369,10 +420,6 @@ async fn serve_tcp_session(stream: TcpStream, context: AppContext) -> AppResult<
     }
 
     Ok(())
-}
-
-async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
 }
 
 struct McpServer {
@@ -1950,11 +1997,10 @@ mod tests {
             assert_eq!(error["code"], code);
             assert!(!error.to_string().contains(&*sandbox.root.to_string_lossy()));
         }
-        assert_eq!(
+        assert!(
             fs::read_dir(sandbox.data_dir.join("codex"))
                 .unwrap()
-                .count(),
-            0
+                .all(|entry| entry.unwrap().file_name() == ".recovery.lock")
         );
     }
 
@@ -2213,6 +2259,7 @@ mod tests {
 set -eu
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --help) exit 0 ;;
         --image) image="$2"; shift ;;
         --output-last-message) output="$2"; shift ;;
     esac

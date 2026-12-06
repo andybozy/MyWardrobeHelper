@@ -142,6 +142,7 @@ async fn analysis_and_caption_stages_are_unlinked_when_their_guards_drop() {
     let storage = &fixture.storage;
     let mut upload = storage
         .begin_analysis(Some("/fragment/fixture.jpg"), None)
+        .await
         .unwrap();
     upload.write_chunk(IMAGE).await.unwrap();
     let staged = upload.finish().await.unwrap();
@@ -153,6 +154,7 @@ async fn analysis_and_caption_stages_are_unlinked_when_their_guards_drop() {
 
     let mut upload = storage
         .begin_analysis(None, Some("application/octet-stream"))
+        .await
         .unwrap();
     assert!(matches!(
         upload.write_chunk(MP4).await,

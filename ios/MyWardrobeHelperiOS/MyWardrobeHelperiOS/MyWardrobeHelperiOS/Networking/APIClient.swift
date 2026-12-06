@@ -253,7 +253,9 @@ struct APIClient {
         baseURL: URL
     ) async throws -> ItemPhotoAnalysisSuggestion {
         let body = try await MultipartUpload.stage(uploads: [upload], purpose: .photoAnalysis)
-        let request = body.request(path: ["api", "v1", "items", "analyze-photo"], baseURL: baseURL)
+        var request = body.request(path: ["api", "v1", "items", "analyze-photo"], baseURL: baseURL)
+        // The server budgets 60 seconds each for upload and analysis. Allow its timeout response to arrive.
+        request.timeoutInterval = 130
         let data = try await performAuthorizedUpload(request, body: body, baseURL: baseURL, progress: { _ in })
         let payload: ItemPhotoAnalysisResponse = try decode(data)
         return payload.suggestion

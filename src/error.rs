@@ -37,6 +37,37 @@ impl MediaError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnalysisError {
+    Busy,
+    Timeout,
+    Unavailable,
+    Failed,
+}
+
+impl AnalysisError {
+    fn public_message(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Busy => (
+                "ANALYSIS_BUSY",
+                "Photo analysis is busy. Wait for an analysis to finish or import a suggestion.",
+            ),
+            Self::Timeout => (
+                "ANALYSIS_TIMEOUT",
+                "Photo analysis took too long. Try another photo or import a suggestion.",
+            ),
+            Self::Unavailable => (
+                "ANALYSIS_UNAVAILABLE",
+                "Photo analysis is unavailable. Check the Codex setup or import a suggestion.",
+            ),
+            Self::Failed => (
+                "ANALYSIS_FAILED",
+                "Photo analysis failed. Try another photo or import a suggestion.",
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecurityError {
     SessionRequired,
     SessionExpired,
@@ -73,6 +104,7 @@ pub enum AppError {
     PairingInvalid,
     Security(SecurityError),
     Media(MediaError),
+    Analysis(AnalysisError),
     InvalidField {
         field: String,
         message: String,
@@ -137,6 +169,12 @@ impl From<MediaError> for AppError {
     }
 }
 
+impl From<AnalysisError> for AppError {
+    fn from(error: AnalysisError) -> Self {
+        Self::Analysis(error)
+    }
+}
+
 impl AppError {
     pub fn invalid_field(field: impl Into<String>, message: impl Into<String>) -> Self {
         Self::InvalidField {
@@ -156,6 +194,10 @@ impl AppError {
             Self::Media(MediaError::InvalidFileCount | MediaError::InvalidMultipart) => {
                 StatusCode::BAD_REQUEST
             }
+            Self::Analysis(AnalysisError::Busy) => StatusCode::TOO_MANY_REQUESTS,
+            Self::Analysis(AnalysisError::Timeout) => StatusCode::GATEWAY_TIMEOUT,
+            Self::Analysis(AnalysisError::Unavailable) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Analysis(AnalysisError::Failed) => StatusCode::BAD_GATEWAY,
             Self::Conflict { .. } => StatusCode::CONFLICT,
             Self::Security(SecurityError::Forbidden) => StatusCode::FORBIDDEN,
             Self::PairingInvalid | Self::Security(_) => StatusCode::UNAUTHORIZED,
@@ -172,6 +214,9 @@ impl AppError {
             Self::Config(_) => Some("configuration".into()),
             Self::Io { source, .. } => Some(format!("io.{:?}", source.kind())),
             Self::Database { source, .. } => Some(database_cause(source)),
+            Self::Analysis(AnalysisError::Timeout) => Some("analysis.timeout".into()),
+            Self::Analysis(AnalysisError::Unavailable) => Some("analysis.unavailable".into()),
+            Self::Analysis(AnalysisError::Failed) => Some("analysis.failed".into()),
             _ => None,
         }
     }
@@ -199,6 +244,10 @@ impl AppError {
                 (code, message.into(), None)
             }
             Self::Media(error) => {
+                let (code, message) = error.public_message();
+                (code, message.into(), None)
+            }
+            Self::Analysis(error) => {
                 let (code, message) = error.public_message();
                 (code, message.into(), None)
             }
@@ -293,6 +342,7 @@ impl Display for AppError {
             Self::PairingInvalid => write!(f, "invalid, expired or used pairing code"),
             Self::Security(error) => f.write_str(error.public_message().1),
             Self::Media(error) => f.write_str(error.public_message().1),
+            Self::Analysis(error) => f.write_str(error.public_message().1),
             Self::NotFound { message, .. } | Self::Conflict { message } => f.write_str(message),
             Self::UseMoveEndpoint => {
                 f.write_str("Use the move operation to change the current location.")
@@ -317,6 +367,44 @@ impl std::error::Error for AppError {}
 mod tests {
     use super::*;
     use sqlx::{Connection, SqliteConnection};
+
+    #[test]
+    fn analysis_error_contract_uses_fixed_messages_and_causes() {
+        for (error, status, code, cause) in [
+            (
+                AnalysisError::Busy,
+                StatusCode::TOO_MANY_REQUESTS,
+                "ANALYSIS_BUSY",
+                None,
+            ),
+            (
+                AnalysisError::Timeout,
+                StatusCode::GATEWAY_TIMEOUT,
+                "ANALYSIS_TIMEOUT",
+                Some("analysis.timeout"),
+            ),
+            (
+                AnalysisError::Unavailable,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ANALYSIS_UNAVAILABLE",
+                Some("analysis.unavailable"),
+            ),
+            (
+                AnalysisError::Failed,
+                StatusCode::BAD_GATEWAY,
+                "ANALYSIS_FAILED",
+                Some("analysis.failed"),
+            ),
+        ] {
+            let error = AppError::from(error);
+            assert_eq!(error.http_status(), status);
+            assert_eq!(error.sanitized_cause().as_deref(), cause);
+            let (public_code, message, details) = error.public_parts();
+            assert_eq!(public_code, code);
+            assert!(message.contains("import a suggestion"));
+            assert!(details.is_none());
+        }
+    }
 
     #[tokio::test]
     async fn unexpected_causes_use_only_typed_categories() {

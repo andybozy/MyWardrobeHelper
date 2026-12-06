@@ -651,6 +651,9 @@ To read a file, use its `relative_file_path` at the server origin with the same 
 
 For backend photo analysis, send one JPEG or PNG of up to 20 MiB to `POST /api/v1/items/analyze-photo`. The multipart body may include up to 1 MiB of overhead. The backend validates the photo before invoking the configured local Codex command and returns suggested item fields.
 
+Each backend process accepts two simultaneous analysis requests. An additional request receives HTTP 429 with `ANALYSIS_BUSY`. The HTTP upload has 60 seconds to arrive. Once the photo is ready, the external command has a separate 60-second deadline and its JSON reply is limited to 128 KiB. HTTP 504 (`ANALYSIS_TIMEOUT`) signals an exceeded deadline, 503 (`ANALYSIS_UNAVAILABLE`) identifies an unavailable analyzer, and 502 (`ANALYSIS_FAILED`) identifies an unsuccessful run or unreadable reply. Clients can still submit a personal ChatGPT suggestion through `POST /api/v1/items/import-suggestion`. [Analysis setup and permissions](CODEX_SETUP.md#photo-analysis-runtime)
+
+
 `GET /api/v1/items/suggestion-bootstrap` returns the backend-owned reusable prompt for a personal ChatGPT session.
 
 `POST /api/v1/items/import-suggestion` accepts:

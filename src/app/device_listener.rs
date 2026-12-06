@@ -12,7 +12,7 @@ use crate::error::{AppError, AppResult};
 use crate::infra::TrustedDeviceAuthority;
 use crate::web;
 
-use super::{AppContext, AppLayout, authority};
+use super::{AppContext, AppLayout, authority, shutdown};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const FIRST_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -23,6 +23,7 @@ pub(crate) async fn serve(
     pairing: PairingRateLimit,
     address: SocketAddr,
     tls_name: String,
+    signal: shutdown::Shutdown,
 ) -> AppResult<()> {
     // Load and validate the certificate before opening the external socket.
     let authority = authority::load(&context.layout).await?;
@@ -34,7 +35,7 @@ pub(crate) async fn serve(
     let bound = handle.listening();
     tokio::pin!(bound);
     let mut announced = false;
-    let shutdown = web::shutdown_signal();
+    let shutdown = shutdown::wait(signal);
     tokio::pin!(shutdown);
     let mut rotate = tokio::time::interval_at(
         tokio::time::Instant::now() + LEAF_ROTATION_INTERVAL,

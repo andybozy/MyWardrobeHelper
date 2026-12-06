@@ -509,6 +509,7 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
         Command::McpServe => {
             let context = app::open_context(cli.config.clone()).await?;
             context.service.recover_media().await?;
+            context.service.recover_analysis().await?;
             mcp::serve(context).await
         }
         Command::McpConnect => mcp::connect(&cli.config).await,
@@ -521,28 +522,42 @@ async fn serve_stack(
     with_mcp: bool,
 ) -> AppResult<()> {
     context.service.recover_media().await?;
-    let limits = crate::api::PairingRateLimit::default();
-    let web = web::serve_with_pairing(context.clone(), limits.clone());
-    let device_context = context.clone();
-    let tls = async move {
-        if let Some(endpoint) = device {
-            let address = tokio::net::lookup_host((endpoint.bind_host.as_str(), endpoint.port))
-                .await
-                .map_err(|error| AppError::io("resolve device listener address", error))?
-                .next()
-                .ok_or_else(|| AppError::config("no address for device listener"))?;
-            app::device_listener::serve(device_context, limits, address, endpoint.tls_name).await?;
-        }
+    context.service.recover_analysis().await?;
+    let service = context.service.clone();
+    app::shutdown::supervise(&service, |signal| async move {
+        let limits = crate::api::PairingRateLimit::default();
+        let web =
+            web::serve_with_pairing_until_shutdown(context.clone(), limits.clone(), signal.clone());
+        let device_context = context.clone();
+        let tls_signal = signal.clone();
+        let tls = async move {
+            if let Some(endpoint) = device {
+                let address = tokio::net::lookup_host((endpoint.bind_host.as_str(), endpoint.port))
+                    .await
+                    .map_err(|error| AppError::io("resolve device listener address", error))?
+                    .next()
+                    .ok_or_else(|| AppError::config("no address for device listener"))?;
+                app::device_listener::serve(
+                    device_context,
+                    limits,
+                    address,
+                    endpoint.tls_name,
+                    tls_signal,
+                )
+                .await?;
+            }
+            Ok(())
+        };
+        let mcp = async move {
+            if with_mcp {
+                mcp::serve_tcp_until_shutdown(context, signal).await?;
+            }
+            Ok(())
+        };
+        tokio::try_join!(web, tls, mcp)?;
         Ok(())
-    };
-    let mcp = async move {
-        if with_mcp {
-            mcp::serve_tcp(context).await?;
-        }
-        Ok(())
-    };
-    tokio::try_join!(web, tls, mcp)?;
-    Ok(())
+    })
+    .await
 }
 
 fn next_value<'a>(args: &'a [String], position: &mut usize, flag: &str) -> AppResult<&'a str> {

@@ -13,7 +13,7 @@ use crate::infra::media_storage::{
     MAX_BATCH_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BODY_BYTES, MAX_MEDIA_FILES, StagedMediaFile,
     VerifiedMediaFile,
 };
-use crate::infra::{LogLevel, log_operation};
+use crate::infra::{AnalysisPermit, LogLevel, log_operation};
 use crate::repositories::{
     ItemMediaListing, MediaAttachment, MediaPublication, SqliteWardrobeRepository as Repository,
 };
@@ -240,35 +240,49 @@ impl WardrobeService {
             })
     }
 
+    pub(crate) fn try_begin_photo_analysis(&self) -> AppResult<AnalysisPermit> {
+        self.codex_item_analyzer.try_begin_analysis()
+    }
+
     pub async fn analyze_item_photo(
         &self,
         input: AnalyzeItemPhotoInput,
     ) -> AppResult<ItemPhotoAnalysisSuggestion> {
-        let mut upload = self.media_storage.begin_analysis(
-            input.original_filename.as_deref(),
-            declared_mime(&input.mime_type),
-        )?;
+        let permit = self.try_begin_photo_analysis()?;
+        let mut upload = self
+            .media_storage
+            .begin_analysis(
+                input.original_filename.as_deref(),
+                declared_mime(&input.mime_type),
+            )
+            .await?;
         for chunk in input.bytes.chunks(COPY_CHUNK_BYTES) {
             upload.write_chunk(chunk).await?;
         }
         drop(input.bytes);
-        self.analyze_staged_item_photo(upload.finish().await?).await
+        self.analyze_staged_item_photo(upload.finish().await?, permit)
+            .await
     }
 
     pub async fn analyze_item_photo_path(
         &self,
         image_path: &str,
     ) -> AppResult<ItemPhotoAnalysisSuggestion> {
+        let permit = self.try_begin_photo_analysis()?;
         let image_path = require_identifier("image path", image_path)?;
-        self.analyze_staged_item_photo(self.stage_analysis_file(Path::new(image_path)).await?)
-            .await
+        self.analyze_staged_item_photo(
+            self.stage_analysis_file(Path::new(image_path)).await?,
+            permit,
+        )
+        .await
     }
 
     async fn stage_analysis_file(&self, source: &Path) -> AppResult<StagedMediaFile> {
         let mut input = open_analysis_source(source)?;
         let mut upload = self
             .media_storage
-            .begin_analysis(source.file_name().and_then(|name| name.to_str()), None)?;
+            .begin_analysis(source.file_name().and_then(|name| name.to_str()), None)
+            .await?;
         let mut bytes = vec![0; COPY_CHUNK_BYTES];
         loop {
             let count = input
@@ -286,6 +300,7 @@ impl WardrobeService {
     pub(crate) async fn analyze_staged_item_photo(
         &self,
         file: StagedMediaFile,
+        permit: AnalysisPermit,
     ) -> AppResult<ItemPhotoAnalysisSuggestion> {
         if !matches!(file.format.mime_type(), "image/jpeg" | "image/png") {
             return Err(MediaError::UnsupportedType.into());
@@ -293,7 +308,11 @@ impl WardrobeService {
         if file.file_size_bytes > MAX_IMAGE_BYTES as u64 {
             return Err(MediaError::TooLarge.into());
         }
-        normalize_suggestion_dates(self.codex_item_analyzer.analyze_staged(file).await?)
+        normalize_suggestion_dates(
+            self.codex_item_analyzer
+                .analyze_staged(file, permit)
+                .await?,
+        )
     }
 }
 

@@ -83,7 +83,7 @@ async fn read_upload(
                 let mut upload = if let Some(item_id) = item_id {
                     storage.begin_upload(item_id, filename, mime).await?
                 } else {
-                    storage.begin_analysis(filename, mime)?
+                    storage.begin_analysis(filename, mime).await?
                 };
                 while let Some(chunk) = field
                     .chunk()

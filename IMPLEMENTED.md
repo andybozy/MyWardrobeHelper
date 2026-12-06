@@ -801,3 +801,7 @@ Notes:
 ## SEC-059 — Show actionable web errors and redact diagnostics
 
 - WEB-001. Return useful HTML messages for missing resources, invalid form values, conflicts and transient service problems. Correlate unexpected API and web failures with a sanitized cause and request ID. Keep absolute paths and raw operational diagnostics in the local CLI.
+
+## SEC-060 — Bound and isolate photo analysis processes
+
+- ANALYZE-001. Give backend photo analysis a concurrency ceiling, a deadline, process-tree cleanup and recovery of abandoned private workspaces. Constrain model-operated tools to the selected photo workspace, disable unrelated integrations, validate the result and retain personal ChatGPT import. Exercise local fake processes and an isolated no-model sandbox probe.

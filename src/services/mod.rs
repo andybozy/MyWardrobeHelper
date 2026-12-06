@@ -510,6 +510,14 @@ impl WardrobeService {
         self.repository.list_item_movements(item_id).await
     }
 
+    pub(crate) async fn recover_analysis(&self) -> AppResult<()> {
+        self.codex_item_analyzer.recover().await
+    }
+
+    pub(crate) fn cancel_analysis_for_shutdown(&self) {
+        self.codex_item_analyzer.cancel_for_shutdown();
+    }
+
     pub async fn codex_item_analysis_status(&self) -> AppResult<String> {
         self.codex_item_analyzer.check_ready().await
     }
@@ -4109,7 +4117,7 @@ Hope that helps."#;
     fn write_fake_codex_script(root: &Path, payload: &str) -> PathBuf {
         let script_path = root.join("fake-codex.sh");
         let script = format!(
-            "#!/bin/sh\noutput=\"\"\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--output-last-message\" ]; then\n    output=\"$2\"\n    shift 2\n    continue\n  fi\n  shift\n done\nprintf '%s' '{}' > \"$output\"\n",
+            "#!/bin/sh\noutput=\"\"\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--help\" ]; then exit 0; fi\n  if [ \"$1\" = \"--output-last-message\" ]; then\n    output=\"$2\"\n    shift 2\n    continue\n  fi\n  shift\n done\nprintf '%s' '{}' > \"$output\"\n",
             payload.replace('\'', "'\"'\"'")
         );
         fs::write(&script_path, script).expect("write fake codex script");

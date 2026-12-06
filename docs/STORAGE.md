@@ -27,6 +27,14 @@ Starting `run`, `serve` or `mcp serve` retries interrupted work. An active uploa
 
 Migration 0006 adds publication and deletion queues. To return to an older version, stop the servers and restore a pre-upgrade SQLite snapshot, its matching media directory and its CA into a fresh data directory. Keep the original data directory until the restored instance passes `doctor` and its attachments open.
 
+## Temporary photo analysis files
+
+The backend stages the selected image under `codex/` in its data directory. During analysis, a private `analysis-*` directory holds that image, the result schema and the structured response. Finishing or cancelling the request releases these files. Starting `run`, `serve` or `mcp serve` retries interrupted cleanup, including workspaces from the previous release.
+
+The owner-only `codex/.recovery.lock` coordinates staging, analysis and recovery between backend processes. Keep the lock in place. If another process is analysing a photo, recovery defers until a later startup. Recovery preserves unfamiliar entries and symbolic links. [Analysis limits and model access](CODEX_SETUP.md#photo-analysis-runtime)
+
+Stop the service normally before upgrading. After a forced termination on Unix, a child that retained its inherited read-only lock can keep its workspace in use. Let the old analyzer exit, then restart to retry cleanup. When upgrading from a release that predates the lock, verify that the previous backend and its analyzer have both exited.
+
 ## Upgrade a legacy CA
 
 An older local CA may omit the Key Usage extension required by strict TLS clients. If your client rejects that CA after upgrading, check and repair the stored modes. Stop the HTTP and MCP servers before changing the CA. Then read and verify the current public fingerprint on the server computer.

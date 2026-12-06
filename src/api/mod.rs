@@ -28,7 +28,8 @@ use crate::domain::{
     TrustedDevice, TrustedDeviceBundle,
 };
 use crate::error::{
-    AppError, AppResult, ITEM_MISSING, LOCATION_MISSING, SecurityError, TAG_MISSING, TRIP_MISSING,
+    AnalysisError, AppError, AppResult, ITEM_MISSING, LOCATION_MISSING, SecurityError, TAG_MISSING,
+    TRIP_MISSING,
 };
 use crate::infra::ResponseLogContext;
 use crate::infra::media_storage::MediaStorage;
@@ -1003,19 +1004,34 @@ async fn delete_item_media_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+const ANALYSIS_UPLOAD_DEADLINE: Duration = Duration::from_secs(60);
+
 async fn analyze_item_photo_handler(
     State(state): State<ApiState>,
     request: Request,
 ) -> Result<Json<ItemPhotoAnalysisResponse>, ApiError> {
-    let storage = MediaStorage::new(state.context.layout.root.clone());
-    let upload = media_transport::analysis_upload(request, &storage).await?;
-    let suggestion = state
-        .context
-        .service
-        .analyze_staged_item_photo(upload)
-        .await
-        .map_err(ApiError::from)?;
+    let suggestion =
+        analyze_item_photo_request(&state.context, request, ANALYSIS_UPLOAD_DEADLINE).await?;
     Ok(Json(ItemPhotoAnalysisResponse { suggestion }))
+}
+
+async fn analyze_item_photo_request(
+    context: &AppContext,
+    request: Request,
+    upload_deadline: Duration,
+) -> AppResult<ItemPhotoAnalysisSuggestion> {
+    let service = &context.service;
+    let permit = service.try_begin_photo_analysis()?;
+    let storage = MediaStorage::new(context.layout.root.clone());
+    let upload = tokio::select! {
+        biased;
+        _ = permit.wait_for_shutdown() => return Err(AnalysisError::Unavailable.into()),
+        upload = tokio::time::timeout(
+            upload_deadline,
+            media_transport::analysis_upload(request, &storage),
+        ) => upload.map_err(|_| AnalysisError::Timeout)??,
+    };
+    service.analyze_staged_item_photo(upload, permit).await
 }
 
 async fn item_suggestion_bootstrap_handler(
@@ -2591,6 +2607,158 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn analysis_admission_precedes_body_reading_and_does_not_limit_imports() {
+        let sandbox = ApiSandbox::new();
+        let context = sandbox
+            .context_with_fake_codex(r#"{"summary":"Synthetic photo","warnings":[]}"#)
+            .await;
+        let _first = context.service.try_begin_photo_analysis().unwrap();
+        let _second = context.service.try_begin_photo_analysis().unwrap();
+        let app = loopback_router(context, PairingRateLimit::default());
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let boundary = "analysis-admission-fixture";
+        let upload_request = |operator| {
+            let reads = reads.clone();
+            let body = Body::from_stream(futures_util::stream::once(async move {
+                reads.fetch_add(1, Ordering::Relaxed);
+                Ok::<_, std::convert::Infallible>(media_fixture_request(boundary, None))
+            }));
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/items/analyze-photo")
+                .header(
+                    "content-type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                );
+            if operator {
+                request = request.extension(OperatorPrincipal);
+            }
+            request.body(body).unwrap()
+        };
+        let anonymous = app.clone().oneshot(upload_request(false)).await.unwrap();
+        assert_api_error(anonymous, StatusCode::UNAUTHORIZED, "SESSION_REQUIRED").await;
+        let overload = app.clone().oneshot(upload_request(true)).await.unwrap();
+        assert_api_error(overload, StatusCode::TOO_MANY_REQUESTS, "ANALYSIS_BUSY").await;
+        assert_eq!(reads.load(Ordering::Relaxed), 0);
+
+        let suggestion = json!({
+            "format": "MWH_ITEM_SUGGESTION_V1",
+            "suggestion": {"name": "Packed shirt", "summary": "A lightweight shirt."},
+        });
+        let import = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/items/import-suggestion")
+                    .extension(OperatorPrincipal)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"content": suggestion.to_string()}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(import.status(), StatusCode::OK);
+        let item = to_json(import.into_body()).await;
+        assert_eq!(item["suggestion"]["name"], "Packed shirt");
+    }
+
+    fn stalled_analysis_upload() -> Request<Body> {
+        use futures_util::StreamExt;
+
+        let boundary = "analysis-deadline-fixture";
+        let mut prefix = media_fixture_request(boundary, None);
+        prefix.truncate(prefix.len() - format!("\r\n--{boundary}--\r\n").len());
+        let body = Body::from_stream(
+            futures_util::stream::once(async move { Ok::<_, std::convert::Infallible>(prefix) })
+                .chain(futures_util::stream::pending()),
+        );
+        Request::builder()
+            .method("POST")
+            .uri("/items/analyze-photo")
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body)
+            .unwrap()
+    }
+
+    fn assert_only_analysis_recovery_lock(scratch: &Path) {
+        let files = fs::read_dir(scratch)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].file_name(), ".recovery.lock");
+    }
+
+    #[tokio::test]
+    async fn stalled_analysis_upload_releases_its_permit_and_discards_stage() {
+        let sandbox = ApiSandbox::new();
+        let context = sandbox
+            .context_with_fake_codex(r#"{"summary":"Synthetic photo","warnings":[]}"#)
+            .await;
+        let _held = context.service.try_begin_photo_analysis().unwrap();
+
+        let error = analyze_item_photo_request(
+            &context,
+            stalled_analysis_upload(),
+            Duration::from_millis(500),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, AppError::Analysis(AnalysisError::Timeout)));
+        assert!(context.service.try_begin_photo_analysis().is_ok());
+        assert_only_analysis_recovery_lock(&context.layout.root.join("codex"));
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_stalled_analysis_upload_and_discards_stage() {
+        let sandbox = ApiSandbox::new();
+        let context = sandbox
+            .context_with_fake_codex(r#"{"summary":"Synthetic photo","warnings":[]}"#)
+            .await;
+        let scratch = context.layout.root.join("codex");
+        let service = context.service.clone();
+        let upload = tokio::spawn(async move {
+            analyze_item_photo_request(
+                &context,
+                stalled_analysis_upload(),
+                ANALYSIS_UPLOAD_DEADLINE,
+            )
+            .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !fs::read_dir(&scratch).is_ok_and(|mut files| {
+                files.any(|file| {
+                    file.is_ok_and(|entry| {
+                        entry.file_name().to_string_lossy().starts_with(".upload-")
+                    })
+                })
+            }) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("wait for a private analysis stage");
+        service.cancel_analysis_for_shutdown();
+
+        let error = tokio::time::timeout(Duration::from_secs(3), upload)
+            .await
+            .expect("shutdown cancels the stalled upload")
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            AppError::Analysis(AnalysisError::Unavailable)
+        ));
+        assert_only_analysis_recovery_lock(&scratch);
+    }
+
+    #[tokio::test]
     async fn item_photo_analysis_route_returns_suggestion() {
         let sandbox = ApiSandbox::new();
         let app = router(
@@ -3960,7 +4128,7 @@ mod tests {
     fn write_fake_codex_script(root: &Path, payload: &str) -> PathBuf {
         let script_path = root.join("fake-codex.sh");
         let script = format!(
-            "#!/bin/sh\noutput=\"\"\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--output-last-message\" ]; then\n    output=\"$2\"\n    shift 2\n    continue\n  fi\n  shift\n done\nprintf '%s' '{}' > \"$output\"\n",
+            "#!/bin/sh\noutput=\"\"\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--help\" ]; then exit 0; fi\n  if [ \"$1\" = \"--output-last-message\" ]; then\n    output=\"$2\"\n    shift 2\n    continue\n  fi\n  shift\n done\nprintf '%s' '{}' > \"$output\"\n",
             payload.replace('\'', "'\"'\"'")
         );
         fs::write(&script_path, script).expect("write fake codex script");

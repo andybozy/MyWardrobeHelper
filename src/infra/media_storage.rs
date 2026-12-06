@@ -10,10 +10,13 @@ use std::path::{Component, Path, PathBuf};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::error::{AppError, AppResult, MediaError, io_error_path};
+use crate::infra::codex_item_analyzer::workspace;
 use crate::infra::{LogLevel, log_operation, private_fs};
 
 pub(crate) use format::{MediaFormat, detect_media_format};
-pub(crate) use staging::{CaptionSpool, MediaUpload, StagedMediaFile};
+pub(crate) use staging::{
+    CaptionSpool, MediaUpload, StagedMediaFile, remove_abandoned_analysis_stage,
+};
 
 pub(crate) const MAX_MEDIA_FILES: usize = 8;
 pub(crate) const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -107,23 +110,31 @@ impl MediaStorage {
         )
     }
 
-    pub(crate) fn begin_analysis(
+    pub(crate) async fn begin_analysis(
         &self,
         filename: Option<&str>,
         declared_mime: Option<&str>,
     ) -> AppResult<MediaUpload> {
-        self.create_directory(&self.data_dir)?;
-        let dir = self.data_dir.join("codex");
-        self.create_directory(&dir)?;
-        MediaUpload::new(
-            &self.data_dir,
-            &dir,
-            None,
-            false,
-            filename,
-            declared_mime,
-            None,
-        )
+        let storage = self.clone();
+        let filename = filename.map(str::to_owned);
+        let declared_mime = declared_mime.map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            storage.create_directory(&storage.data_dir)?;
+            let dir = storage.data_dir.join("codex");
+            storage.create_directory(&dir)?;
+            let lease = workspace::stage_lease(&dir)?;
+            MediaUpload::new(
+                &storage.data_dir,
+                &dir,
+                None,
+                false,
+                filename.as_deref(),
+                declared_mime.as_deref(),
+                Some(lease),
+            )
+        })
+        .await
+        .map_err(|_| AppError::config("private Codex upload could not be staged"))?
     }
 
     pub(crate) async fn caption_spool(&self) -> AppResult<CaptionSpool> {

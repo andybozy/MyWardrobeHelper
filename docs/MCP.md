@@ -112,6 +112,8 @@ Pass the owning trip ID to `wardrobe.update_trip_item` and `wardrobe.remove_trip
 
 Item and trip tools validate calendar dates through the backend. A date error reports `INVALID_REQUEST` and a field name in `structuredContent.error.details.field`. [Accepted dates and trip ranges](API.md#calendar-dates)
 
+`wardrobe.analyze_item_photo` shares its two process slots and 60-second deadline with HTTP analysis. Read the structured error code to decide whether to retry a busy or timed-out request or check the analyzer installation. [Analysis errors and limits](API.md#media-upload-and-download)
+
 ## Protocol flow
 
 Typical session:

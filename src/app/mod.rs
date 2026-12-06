@@ -4,6 +4,7 @@ mod snapshot;
 mod storage_permissions;
 pub use legacy_authority::{repair_legacy_ca, restore_legacy_ca};
 pub(crate) mod device_listener;
+pub(crate) mod shutdown;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -4,6 +4,7 @@ pub(crate) mod media_storage;
 pub(crate) mod private_fs;
 mod trusted_device_authority;
 
+pub(crate) use codex_item_analyzer::AnalysisPermit;
 pub use codex_item_analyzer::CodexItemAnalyzer;
 pub use logging::{
     AppLogger, ENV_LOG_LEVEL, LogLevel, LogPaths, RecentIssue, ResponseLogContext,

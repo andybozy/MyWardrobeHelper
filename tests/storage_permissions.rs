@@ -198,6 +198,7 @@ fn analysis_scratch_is_private_while_external_process_uses_it() {
 set -eu
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --help) exit 0 ;;
         --image) image="$2"; shift ;;
         --output-schema) schema="$2"; shift ;;
         --output-last-message) result="$2"; shift ;;
@@ -254,8 +255,10 @@ printf '%s\n' '{"summary":"Fixture modes verified","warnings":[]}' > "$result"
         Some(&json!("Fixture modes verified")),
         "{result}"
     );
-    assert_eq!(fs::read_dir(fixture.data.join("codex")).unwrap().count(), 0);
-    assert_mode(&fixture.data.join("codex"), 0o700);
+    let scratch = fixture.data.join("codex");
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 1);
+    assert_mode(&scratch.join(".recovery.lock"), 0o600);
+    assert_mode(&scratch, 0o700);
 }
 
 #[test]

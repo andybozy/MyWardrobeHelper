@@ -25,7 +25,7 @@ use error::{WebError, WebResult, browser_error_pages};
 use operator_sessions::{CsrfToken, OperatorSessions};
 
 use crate::api::{self, media_transport};
-use crate::app::AppContext;
+use crate::app::{AppContext, shutdown};
 use crate::domain::patch::{Change, PatchItemRequest, PatchTripItemRequest, PatchTripRequest};
 use crate::domain::{
     HealthSnapshot, Item, ItemFilter, ItemMedia, Location, Movement, NewItem, NewLocation,
@@ -478,6 +478,18 @@ pub async fn serve_with_pairing(
     context: AppContext,
     pairing: api::PairingRateLimit,
 ) -> AppResult<()> {
+    let service = context.service.clone();
+    shutdown::supervise(&service, |signal| {
+        serve_with_pairing_until_shutdown(context, pairing, signal)
+    })
+    .await
+}
+
+pub(crate) async fn serve_with_pairing_until_shutdown(
+    context: AppContext,
+    pairing: api::PairingRateLimit,
+    signal: shutdown::Shutdown,
+) -> AppResult<()> {
     let (bind, authority) = loopback_address(&context.config.host, context.config.port)?;
     let router = loopback_router(context, pairing);
     let listener = TcpListener::bind(bind)
@@ -491,7 +503,7 @@ pub async fn serve_with_pairing(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(shutdown::wait(signal))
     .await
     .map_err(|error| AppError::io("run local browser server", error))
 }
@@ -2306,10 +2318,6 @@ fn join_optional_parts<'a>(parts: impl IntoIterator<Item = Option<&'a str>>) -> 
     } else {
         values.join(" · ")
     }
-}
-
-pub(crate) async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
 }
 
 #[cfg(test)]

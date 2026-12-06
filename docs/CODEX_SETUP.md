@@ -75,13 +75,7 @@ The default runtime auto-initializes missing local state and binds to loopback. 
 
 ## Local codex binary integration
 
-The backend now also uses the local `codex` CLI for image-based item-field suggestions.
-
-That means the machine running the backend should satisfy:
-
-- `codex doctor` succeeds well enough to show configured auth
-- `codex login status` succeeds
-- the `codex` binary is available on `PATH`
+Install a compatible `codex` binary on the backend operator’s `PATH` and sign in to the intended model provider. Use `codex login status` from the backend account to check its session. The personal ChatGPT import works independently of this login.
 
 The backend validates one JPEG or PNG of up to 20 MiB, passes its private copy and the suggestion schema to the local Codex executable, and validates the structured reply. The MCP and HTTP analysis paths apply the same file policy.
 
@@ -120,6 +114,24 @@ Tradeoffs:
   both paths still converge through the backend's shared suggestion model before the item form is saved
 
 This keeps the backend as the source of truth for parsing and field normalization while reducing dependence on the backend-side local `codex` login for every item.
+
+## Photo analysis runtime
+
+The backend copies the selected JPEG or PNG into a private workspace for each request. The Codex process sends that photo and the wardrobe prompt to the configured model service using the backend operator’s login. Text embedded in the image is treated as image content. Review the suggested fields before saving an item.
+
+The backend checks that the installed Codex CLI accepts the required command options. Its named permissions profile gives model-operated tools read-only access to the staged directory and required runtime files, and disables command networking. For this run the CLI skips ordinary personal configuration and project instructions. Personal integrations, command tools and hosted search are disabled. The Codex process still needs its operator login and connectivity to the model provider. The profile was verified locally with Codex CLI 0.174.0. [Codex permission profiles](https://developers.openai.com/codex/permissions)
+
+System or organization-managed Codex settings can take precedence over command-line settings. Run the analyzer on a trusted host whose administrators permit the restricted profile and exclude additional integrations from the analysis account.
+
+On macOS, with Codex CLI installed, this optional test exercises the permissions profile using temporary synthetic files and an empty login directory. It verifies the staged file can be read, a sibling is protected, and a model-operated command cannot connect to a listening loopback socket. It does not submit a photo to a model.
+
+```bash
+cargo test --locked --all-features --lib infra::codex_item_analyzer::policy::tests::native_codex_enforces_analysis_profile -- --ignored --exact
+```
+
+Two requests can run per backend process. After 60 seconds the backend terminates the child process group and releases its private files. The backend also cleans finished and interrupted workspaces and retries stale cleanup when it starts. Run `mywardrobehelper doctor` on the backend computer to check CLI readiness. The ordinary browser status page reads the wardrobe database. [API errors and limits](API.md#media-upload-and-download)
+
+If upgrading Codex makes analysis unavailable, use manual import while restoring a compatible CLI. To roll back the backend analysis change, stop the server normally, check that its analyzer has exited and restore the previous backend binary. This change uses the existing wardrobe database schema. [Temporary file recovery](STORAGE.md#temporary-photo-analysis-files)
 
 ## Manual development workflow
 

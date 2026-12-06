@@ -208,8 +208,13 @@
             }
           },
           "413": {"$ref": "#/components/responses/APIError"},
-          "415": {"$ref": "#/components/responses/APIError"}
+          "415": {"$ref": "#/components/responses/APIError"},
+          "429": {"$ref": "#/components/responses/APIError", "description": "ANALYSIS_BUSY. Both analysis slots are occupied."},
+          "502": {"$ref": "#/components/responses/APIError", "description": "ANALYSIS_FAILED. The analyzer failed or returned an unusable reply."},
+          "503": {"$ref": "#/components/responses/APIError", "description": "ANALYSIS_UNAVAILABLE. The configured analyzer cannot start safely."},
+          "504": {"$ref": "#/components/responses/APIError", "description": "ANALYSIS_TIMEOUT. The upload or the analyzer exceeded its deadline."}
         },
+        "x-analysis-limits": {"concurrentRequestsPerProcess": 2, "uploadDeadlineSeconds": 60, "executionDeadlineSeconds": 60, "maxResultBytes": 131072},
         "x-media-policy": {
           "maxFiles": 1,
           "imageBytes": 20971520,

@@ -404,3 +404,49 @@ fn log_cleanup_failure() {
         serde_json::json!({}),
     );
 }
+
+pub(crate) fn remove_abandoned_analysis_stage(path: &Path) -> AppResult<()> {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(());
+    };
+    let Some(body) = name.strip_prefix(".upload-") else {
+        return Ok(());
+    };
+    let (stem, extension) = body
+        .split_once('.')
+        .map_or((body, None), |(stem, ext)| (stem, Some(ext)));
+    if stem.len() != 32
+        || !stem
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        || extension.is_some_and(|ext| !matches!(ext, "jpg" | "png"))
+    {
+        return Ok(());
+    }
+
+    let (identity, links) = match Identity::at_info(path, true) {
+        Ok(result) => result,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(io_error_path(
+                "inspect an abandoned Codex image stage",
+                path,
+            )(error));
+        }
+    };
+    let raw = path.with_file_name(format!(".upload-{stem}"));
+    if links != 1
+        && !match extension {
+            Some(_) => Identity::at(&raw, true).is_ok_and(|other| other == identity),
+            None => ["jpg", "png"].into_iter().any(|extension| {
+                Identity::at(&raw.with_extension(extension), true)
+                    .is_ok_and(|other| other == identity)
+            }),
+        }
+    {
+        return Err(AppError::config(
+            "abandoned Codex image stage has an unknown hard link",
+        ));
+    }
+    remove_identified(path, identity, true)
+}

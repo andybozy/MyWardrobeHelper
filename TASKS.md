@@ -43,7 +43,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | DATA-003 | P1 | Correctness defect | DONE | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
 | DATA-004 | P1 | Correctness defect | DONE | Server | DATA-003 | Real calendar-date validation |
 | WEB-001 | P1 | Correctness defect | DONE | Server/web | DATA-004 | Expected web failures stay actionable and private |
-| ANALYZE-001 | P1 | Operability/security | READY | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
+| ANALYZE-001 | P1 | Operability/security | DONE | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | DONE | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
 | IOS-002 | P1 | Required behavior | DONE | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
 | IOS-001 | P1 | Required behavior | DONE | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
@@ -51,7 +51,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | MAC-002 | P1 | Required behavior | DONE | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | DONE | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
-| CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
+| CI-001 | P1 | Tooling deficiency | READY | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
 | DOC-001 | P1 | Documentation defect | BLOCKED | Documentation | CI-001 | Accurate commands/contracts/status without local links |
 | DEP-001 | P2 | Technical debt | DEFERRED | Server/dependencies | CI-001 | Deliberate dependency and package-metadata maintenance |
 | DISC-001 | P2 | Optional improvement | DEFERRED | Apple/networking | REL-001 | Bonjour discovery |
@@ -534,7 +534,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### ANALYZE-001 — Bound Codex analysis work and clean scratch data
 
-- Status: `READY`
+- Status: `DONE` in SEC-060
 - Component: server/Codex integration
 - Owner: server analysis owner
 - Affected paths: `src/infra/codex_item_analyzer.rs`, analysis API/status call sites, configuration, focused process/scratch tests, docs
@@ -542,6 +542,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 - Acceptance criteria: analysis has explicit timeout and concurrency limits, rejects overload with a stable error, cancels/reaps child processes, and removes image/schema/result scratch artifacts after success/failure/cancellation and safe startup recovery; its least-privilege sandbox/environment and untrusted-image prompt-injection/data-read boundary are threat-modeled and tested without real credentials; protected status rendering does not run a fresh Codex login check per request.
 - Verification: fake local analyzer process tests for success/timeout/cancel/concurrency, scratch-directory assertions, process-reaping check, and repeated status requests proving no external command invocation.
 - Baseline evidence: current analyzer has no timeout/concurrency cap or scratch cleanup; unauthenticated analysis can spawn local Codex, and `/status` runs doctor/login checks on every GET.
+- Completion evidence: 2026-12-06. V-RUST passed 245 normal Rust tests. The two optional tests passed explicitly, including the production 60-second timeout (60.87s) and the no-model, empty-home Codex 0.174.0 filesystem and network probe on macOS (three successive runs). Paired HTTP and local MCP exercised overload, cancellation, cleanup, subprocess trees, strict CLI and manual import under load. V-CLI, OpenAPI and documentation checks passed. The Apple release verifier passed all four builds, both hostless suites passed (48 macOS, 43 iOS) and all three simulator UI tests passed. Windows process and policy helpers cross-compiled; their native runtime requires Windows.
 
 ### BACKUP-001 — Prove snapshot-consistent backup and export
 
@@ -622,7 +623,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### CI-001 — Add security, dependency, coverage, and contract maintenance gates
 
-- Status: `BLOCKED` by QA-001, REL-001, ANALYZE-001, and BACKUP-001
+- Status: `READY`
 - Owner: repository/tooling owner
 - Affected paths: CI/workflow config, Cargo policy files, scripts/docs
 - Dependencies: QA-001, REL-001, ANALYZE-001, BACKUP-001

@@ -613,7 +613,13 @@ fn photo_analysis_rejects_excess_overhead_before_starting_any_process() {
                 .await;
             assert_code(&result, "MEDIA_TOO_LARGE");
             let scratch = fixture.data.join("codex");
-            assert!(!scratch.exists() || std::fs::read_dir(scratch).unwrap().count() == 0);
+            if scratch.exists() {
+                for entry in std::fs::read_dir(scratch).unwrap() {
+                    let entry = entry.unwrap();
+                    assert_eq!(entry.file_name(), ".recovery.lock");
+                    assert!(entry.file_type().unwrap().is_file());
+                }
+            }
         });
         return;
     }

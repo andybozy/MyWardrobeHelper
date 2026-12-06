@@ -105,7 +105,7 @@ impl Identity {
         Self::at_info(path, private).map(|(identity, _)| identity)
     }
 
-    fn at_info(path: &Path, private: bool) -> io::Result<(Self, u64)> {
+    pub(super) fn at_info(path: &Path, private: bool) -> io::Result<(Self, u64)> {
         #[cfg(unix)]
         {
             Self::inspect_metadata(&fs::symlink_metadata(path)?, private)

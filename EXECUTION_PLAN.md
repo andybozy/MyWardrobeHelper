@@ -131,6 +131,8 @@ Prospective Prompt-3 mapping (actual sibling paths are recorded before creation 
 
 Every worktree begins from the same milestone integration commit and records its exact base. If a frozen contract changes, dependent worktrees stop and rebase only after the contract owner updates fixtures and the decision log.
 
+The four M2 worktrees start at SEC-045 commit `f56db37`. Their physical roots are /private/tmp/mywardrobehelper-08b056f-m2/server, /private/tmp/mywardrobehelper-08b056f-m2/ios, /private/tmp/mywardrobehelper-08b056f-m2/macos and /private/tmp/mywardrobehelper-08b056f-m2/quality. The coordinator owns integration and project membership for each new test source. SEC-046 maps to AUTH-001, SEC-047 to AUTH-002, SEC-048 to AUTH-003, SEC-049 to SAFE-001, SEC-050 to IOS-002, SEC-051 to MAC-001 and SEC-052 to QA-001. Each accepted task is integrated as a separate unit; later server tasks begin when their dependencies pass.
+
 ## Contract and compatibility decisions
 
 The following constraints are fixed for planning. M1 turns the unresolved details into reviewed, testable contract decisions before behavior changes.
@@ -294,6 +296,7 @@ The explicitly deferred P2 tasks are DEP-001, DISC-001, SCAN-001, PARITY-001, CA
 - [x] 2026-12-06 16:35 CET — TEST-APPLE-001 added a shared hostless test bundle to the existing scheme. All three tests passed on iOS and macOS.
 - [x] 2026-12-06 16:55 CET — CON-002 synchronized OpenAPI, MCP, Rust and Swift and added executable fixture parity. SEC-045 is the common base for the four M2 worktrees. Their exclusive roots will be /private/tmp/mywardrobehelper-08b056f-m2/{server,ios,macos,quality}.
 - [ ] Complete CON-002 and commit SEC-045 before the M2 handoff.
+- [x] 2026-12-06 17:03 CET — QA-001 passed V-QUALITY on component commit `a026782`. The two `bash -n` script checks, `scripts/test_verify_local.sh` and `CARGO_TARGET_DIR=/Users/andreabozzato/PycharmProjects/MyWardrobeHelper/target scripts/verify_local.sh` exited 0 with 92 Rust tests and seven XCTest cases per platform. Synthetic early and late failures preserved diagnostics and exit codes 29 and 73. The temporary simulator and data tree were removed. Revert SEC-052 to remove the standalone runner.
 
 ## Surprises and discoveries
 

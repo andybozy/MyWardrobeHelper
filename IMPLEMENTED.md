@@ -725,3 +725,7 @@ Notes:
 - Restore the mandatory Rust checks and pin the supported build toolchain.
 - Define the shared iOS and native macOS companion scope and the v1 security, error, update, and media contracts.
 - Verify Rust, OpenAPI, MCP, and Swift against shared fixtures and run unsigned Apple contract tests on both platforms.
+
+## SEC-052 — Automate local verification
+
+- QA-001. Run the frozen gates with isolated data, unsigned Apple tests, cleanup and precise failure diagnostics.

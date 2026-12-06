@@ -31,13 +31,13 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | CON-001 | P0 | Architecture blocker | DONE | Shared contract | PLAT-001 | Frozen v1 auth, PATCH, media, error, and compatibility semantics |
 | TEST-APPLE-001 | P0 | Tooling deficiency | DONE | Apple/shared | CON-001 | Cross-platform contract/model test harness |
 | CON-002 | P0 | Contract deficiency | DONE | Shared contract | CON-001, TEST-APPLE-001 | Canonical cross-transport contract and fixtures |
-| AUTH-001 | P0 | Security blocker | READY | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
+| AUTH-001 | P0 | Security blocker | IN PROGRESS | Server/API | CON-002 | Local-operator pairing and protected-route matrix |
 | AUTH-002 | P0 | Security blocker | BLOCKED | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
 | AUTH-003 | P0 | Security blocker | BLOCKED | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
 | SAFE-001 | P0 | Security blocker | BLOCKED | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
 | PATCH-001 | P0 | Reproduced defect | BLOCKED | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
 | MEDIA-001 | P0 | Reproduced defect | BLOCKED | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
-| MAC-001 | P0 | Reproduced defect | READY | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
+| MAC-001 | P0 | Reproduced defect | IN PROGRESS | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
 | DATA-001 | P1 | Correctness defect | BLOCKED | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | BLOCKED | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | BLOCKED | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
@@ -45,11 +45,11 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | BLOCKED | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
-| IOS-002 | P1 | Required behavior | READY | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
+| IOS-002 | P1 | Required behavior | IN PROGRESS | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
 | IOS-001 | P1 | Required behavior | BLOCKED | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
 | IOS-003 | P1 | Required behavior | BLOCKED | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
 | MAC-002 | P1 | Required behavior | BLOCKED | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
-| QA-001 | P1 | Tooling deficiency | READY | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
+| QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | BLOCKED | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
 | CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
 | DOC-001 | P1 | Documentation defect | BLOCKED | Documentation | CI-001 | Accurate commands/contracts/status without local links |
@@ -353,7 +353,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### AUTH-001 — Restrict pairing and declare protected routes
 
-- Status: `READY` after SEC-045
+- Status: `IN PROGRESS` in SEC-046
 - Owner: server security owner
 - Affected paths: `src/api/mod.rs`, `src/web/mod.rs`, `src/services/mod.rs`, authentication middleware/extractors, focused API/web tests, docs
 - Dependencies: CON-002
@@ -455,7 +455,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### MAC-001 — Establish the native macOS baseline
 
-- Status: `READY` after SEC-045
+- Status: `IN PROGRESS` in SEC-051
 - Owner: macOS owner; Xcode project changes coordinated by Apple integrator
 - Affected paths: `Features/Connection/ConnectionViewModel.swift`, `Features/Items/CreateItemView.swift`, new platform adapters, macOS tests/docs; project/settings changes are requested and applied only by the coordinator
 - Dependencies: CON-002
@@ -553,7 +553,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### IOS-002 — Harden connection, profiles, and session recovery
 
-- Status: `READY` after SEC-045
+- Status: `IN PROGRESS` in SEC-050
 - Owner: shared Apple transport owner
 - Affected paths: `ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS/Networking/APIClient.swift`, Keychain/profile/session services, iOS-owned connection tests/docs; no API models, Xcode project, or MAC-001-owned view files
 - Dependencies: CON-002
@@ -583,13 +583,14 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### QA-001 — Add a fail-fast local verification harness
 
-- Status: `READY` after SEC-045
+- Status: `DONE` in SEC-052
 - Owner: quality/infrastructure owner
 - Affected paths: a new repository-local script under `scripts/`, script-focused tests or shell validation, and its narrow usage documentation; no CI workflow, lockfile, shared contract, Xcode project, root ledger, or production source
 - Dependencies: CON-002
 - Acceptance criteria: one non-deploying fail-fast command runs the frozen Rust, contract, and unsigned Apple contract/model gates with `--locked` Cargo operations, fresh throwaway data/DerivedData, reliable cleanup, and no real credentials/services; it preserves exact component diagnostics and is safe in a parallel worktree.
 - Verification: `bash -n scripts/verify_local.sh`, a focused failure-propagation/cleanup self-test documented by the task, and `scripts/verify_local.sh`; the exact filename may change only in the accepted task plan before implementation.
 - Baseline evidence: exact commands exist only as repeated documentation blocks; no repository-local gate runner or CI exists.
+- Completion evidence: 2026-12-06, V-QUALITY plus `scripts/test_verify_local.sh` passed. Both induced task failures preserved their exit codes and removed only the test-owned simulator and temporary files.
 
 ### REL-001 — Establish Apple release readiness without deploying
 

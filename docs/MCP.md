@@ -110,6 +110,8 @@ Use the structured error on a failed relationship change. `ITEM_NOT_FOUND` and `
 
 Pass the owning trip ID to `wardrobe.update_trip_item` and `wardrobe.remove_trip_item`. A successful removal returns `removed: true`. Repeating it, or using the ID of another existing trip, returns `TRIP_ITEM_NOT_FOUND`. An unknown trip returns `TRIP_NOT_FOUND`.
 
+Item and trip tools validate calendar dates through the backend. A date error reports `INVALID_REQUEST` and a field name in `structuredContent.error.details.field`. [Accepted dates and trip ranges](API.md#calendar-dates)
+
 ## Protocol flow
 
 Typical session:

@@ -79,6 +79,8 @@ Clients use the code, status and structured fields to choose recovery behavior. 
 
 MCP domain failures return `isError: true`, human-readable text content and `structuredContent.error` with the same code, message, optional details and request ID. JSON-RPC parsing, method and protocol failures retain their JSON-RPC error shape.
 
+Date fields accept actual Gregorian dates from years 0001 through 9999. Production dates also accept a year alone. When updating a trip date, the effective end must equal or follow the effective start if both are valid. Omission preserves previously stored text, including historical malformed dates. [Calendar fields and errors](API.md#calendar-dates)
+
 ## Media
 
 | Operation | Contract |

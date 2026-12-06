@@ -18,6 +18,7 @@ use super::{
     normalize_tag_type, normalize_usage_contexts, require_name,
 };
 
+use super::dates::validate_trip_date_order;
 use super::references::{missing_trip_item, reference_field, validate_binding};
 
 impl WardrobeService {
@@ -67,8 +68,15 @@ impl WardrobeService {
             updated.name = require_name("name", "trip name", name)?;
         }
         apply_text(patch.destination, &mut updated.destination);
-        apply_text(patch.start_date, &mut updated.start_date);
-        apply_text(patch.end_date, &mut updated.end_date);
+        apply_checked(patch.start_date, &mut updated.start_date, |value| {
+            normalize_date_optional("start_date", value)
+        })?;
+        apply_checked(patch.end_date, &mut updated.end_date, |value| {
+            normalize_date_optional("end_date", value)
+        })?;
+        if updated.start_date != before.start_date || updated.end_date != before.end_date {
+            validate_trip_date_order(updated.start_date.as_deref(), updated.end_date.as_deref())?;
+        }
         apply_text(patch.trip_type, &mut updated.trip_type);
         apply_text(patch.luggage_type, &mut updated.luggage_type);
         apply_text(patch.notes, &mut updated.notes);

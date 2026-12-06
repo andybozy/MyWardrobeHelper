@@ -121,6 +121,12 @@ Trusted device pairing and session primitives:
 }
 ```
 
+## Calendar dates
+
+Item acquisition, cleaning, repair and recorded-use dates use Gregorian `YYYY-MM-DD` with years 0001 through 9999. The production date also accepts a four-digit year. For example, `2024-02-29` is valid and `2023-02-29` returns HTTP 400 with `INVALID_REQUEST` and the affected field in `details.field`. Both item-suggestion paths validate these fields before returning a suggestion.
+
+Trips use the same calendar. A trip can begin and end on the same day. When both bounds are known, an end before the start returns an error on `end_date`. PATCH compares a changed date with the saved opposite bound and accepts JSON null to clear a bound. Existing invalid text in an omitted field remains readable and can be corrected independently. The packing entry's `planned_day` and an item's `remembered_last_used` accept free text.
+
 ## Diagnostics
 
 - Every HTTP/API request is logged locally with `request_id`, route path, status, and duration.

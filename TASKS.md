@@ -41,8 +41,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | DATA-001 | P1 | Correctness defect | DONE | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | DONE | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | DONE | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
-| DATA-004 | P1 | Correctness defect | IN PROGRESS | Server | DATA-003 | Real calendar-date validation |
-| WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
+| DATA-004 | P1 | Correctness defect | DONE | Server | DATA-003 | Real calendar-date validation |
+| WEB-001 | P1 | Correctness defect | READY | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | DONE | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
 | IOS-002 | P1 | Required behavior | DONE | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
@@ -511,17 +511,18 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### DATA-004 — Validate actual calendar dates
 
-- Status: `IN PROGRESS` in SEC-058
+- Status: `DONE` in SEC-058
 - Owner: server service owner
 - Affected paths: date normalization/validation, API/MCP tests/docs; dependency change only if separately approved
 - Dependencies: DATA-003
 - Acceptance criteria: valid ISO dates round-trip; impossible dates and invalid leap days fail consistently; optional clear behavior follows PATCH-001; trip start/end dates also enforce format and documented chronological ordering.
 - Verification: boundary table tests and API/MCP error fixtures.
 - Baseline evidence: validation checks only character/position shape.
+- Completion evidence: 2026-12-06. All 214 Rust tests, locked Clippy/build, formatter, V-CLI, OpenAPI syntax and V-DOC-DIFF passed. Both REST/MCP calendar tests exercised leap centuries, true month lengths, same-day and merged trip ranges, nullable PATCH and historical independent repairs. Authenticated browser forms and both fake Codex and pasted suggestions agreed on date validation.
 
 ### WEB-001 — Preserve actionable web errors without leaking internals
 
-- Status: `BLOCKED` by DATA-004
+- Status: `READY`
 - Component: server/web
 - Owner: web behavior owner
 - Affected paths: `src/web/mod.rs`, affected templates, focused web integration tests, operator docs

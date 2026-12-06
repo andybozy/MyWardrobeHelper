@@ -18,6 +18,7 @@ use crate::repositories::{
     ItemMediaListing, MediaAttachment, MediaPublication, SqliteWardrobeRepository as Repository,
 };
 
+use super::dates::normalize_suggestion_dates;
 use super::references::reference_field;
 use super::{WardrobeService, audit, require_identifier};
 
@@ -292,7 +293,7 @@ impl WardrobeService {
         if file.file_size_bytes > MAX_IMAGE_BYTES as u64 {
             return Err(MediaError::TooLarge.into());
         }
-        self.codex_item_analyzer.analyze_staged(file).await
+        normalize_suggestion_dates(self.codex_item_analyzer.analyze_staged(file).await?)
     }
 }
 

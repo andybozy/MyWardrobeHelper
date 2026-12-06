@@ -1,3 +1,4 @@
+mod dates;
 mod device_sessions;
 mod media;
 mod media_recovery;
@@ -8,6 +9,11 @@ mod patch;
 mod references;
 
 use crate::error::{ITEM_MISSING, MEDIA_MISSING, TAG_MISSING, TRIP_MISSING};
+pub(crate) use dates::is_valid_iso_date;
+use dates::{
+    normalize_date_optional, normalize_production_date, normalize_recorded_use_dates,
+    normalize_suggestion_dates, validate_trip_date_order,
+};
 use references::{
     ReferenceKind, optional_reference, reference_field, validate_binding, validate_reference,
 };
@@ -537,40 +543,42 @@ impl WardrobeService {
             ));
         }
 
-        Ok(ItemPhotoAnalysisSuggestion {
-            name: envelope.suggestion.name,
-            category: envelope.suggestion.category,
-            subcategory: envelope.suggestion.subcategory,
-            brand: envelope.suggestion.brand,
-            size: envelope.suggestion.size,
-            color_primary: envelope.suggestion.color_primary,
-            color_secondary: envelope.suggestion.color_secondary,
-            material: envelope.suggestion.material,
-            season: envelope.suggestion.season,
-            usage_contexts: envelope.suggestion.usage_contexts,
-            formality: envelope.suggestion.formality,
-            status: envelope.suggestion.status,
-            lifecycle_state: envelope.suggestion.lifecycle_state,
-            remembered_last_used: envelope.suggestion.remembered_last_used,
-            recorded_use_dates: envelope.suggestion.recorded_use_dates,
-            production_date: envelope.suggestion.production_date,
-            acquired_on: envelope.suggestion.acquired_on,
-            purchase_price: envelope.suggestion.purchase_price,
-            acquisition_source: envelope.suggestion.acquisition_source,
-            provenance_type: envelope.suggestion.provenance_type,
-            care_instructions: envelope.suggestion.care_instructions,
-            last_cleaned_on: envelope.suggestion.last_cleaned_on,
-            last_repaired_on: envelope.suggestion.last_repaired_on,
-            needs_repair: envelope.suggestion.needs_repair,
-            condition_level: envelope.suggestion.condition_level,
-            condition_issues: envelope.suggestion.condition_issues,
-            fit_notes: envelope.suggestion.fit_notes,
-            alteration_notes: envelope.suggestion.alteration_notes,
-            notes: envelope.suggestion.notes,
-            summary: envelope.suggestion.summary,
-            warnings: envelope.suggestion.warnings,
-        }
-        .normalized())
+        normalize_suggestion_dates(
+            ItemPhotoAnalysisSuggestion {
+                name: envelope.suggestion.name,
+                category: envelope.suggestion.category,
+                subcategory: envelope.suggestion.subcategory,
+                brand: envelope.suggestion.brand,
+                size: envelope.suggestion.size,
+                color_primary: envelope.suggestion.color_primary,
+                color_secondary: envelope.suggestion.color_secondary,
+                material: envelope.suggestion.material,
+                season: envelope.suggestion.season,
+                usage_contexts: envelope.suggestion.usage_contexts,
+                formality: envelope.suggestion.formality,
+                status: envelope.suggestion.status,
+                lifecycle_state: envelope.suggestion.lifecycle_state,
+                remembered_last_used: envelope.suggestion.remembered_last_used,
+                recorded_use_dates: envelope.suggestion.recorded_use_dates,
+                production_date: envelope.suggestion.production_date,
+                acquired_on: envelope.suggestion.acquired_on,
+                purchase_price: envelope.suggestion.purchase_price,
+                acquisition_source: envelope.suggestion.acquisition_source,
+                provenance_type: envelope.suggestion.provenance_type,
+                care_instructions: envelope.suggestion.care_instructions,
+                last_cleaned_on: envelope.suggestion.last_cleaned_on,
+                last_repaired_on: envelope.suggestion.last_repaired_on,
+                needs_repair: envelope.suggestion.needs_repair,
+                condition_level: envelope.suggestion.condition_level,
+                condition_issues: envelope.suggestion.condition_issues,
+                fit_notes: envelope.suggestion.fit_notes,
+                alteration_notes: envelope.suggestion.alteration_notes,
+                notes: envelope.suggestion.notes,
+                summary: envelope.suggestion.summary,
+                warnings: envelope.suggestion.warnings,
+            }
+            .normalized(),
+        )
     }
 
     pub async fn create_location(&self, input: NewLocation) -> AppResult<Location> {
@@ -865,12 +873,17 @@ impl WardrobeService {
         let normalized = NewTrip {
             name: require_name("name", "trip name", input.name)?,
             destination: normalize_optional(input.destination),
-            start_date: normalize_optional(input.start_date),
-            end_date: normalize_optional(input.end_date),
+            start_date: normalize_date_optional("start_date", input.start_date)?,
+            end_date: normalize_date_optional("end_date", input.end_date)?,
             trip_type: normalize_optional(input.trip_type),
             luggage_type: normalize_optional(input.luggage_type),
             notes: normalize_optional(input.notes),
         };
+
+        validate_trip_date_order(
+            normalized.start_date.as_deref(),
+            normalized.end_date.as_deref(),
+        )?;
 
         let trip = self
             .repository
@@ -1138,44 +1151,6 @@ fn derive_primary_season(usage_contexts: &[String]) -> Option<String> {
     None
 }
 
-fn normalize_recorded_use_dates(values: Vec<String>) -> AppResult<Vec<String>> {
-    let mut normalized = Vec::new();
-    for value in normalize_string_list(values) {
-        let date = validate_iso_date("recorded_use_dates", &value)?.to_string();
-        if !normalized.iter().any(|existing| existing == &date) {
-            normalized.push(date);
-        }
-    }
-    normalized.sort();
-    Ok(normalized)
-}
-
-fn normalize_production_date(value: Option<String>) -> AppResult<Option<String>> {
-    let Some(value) = normalize_optional(value) else {
-        return Ok(None);
-    };
-
-    if is_iso_year(&value) || is_iso_date(&value) {
-        Ok(Some(value))
-    } else {
-        Err(AppError::invalid_field(
-            "production_date",
-            "production date must use YYYY or YYYY-MM-DD",
-        ))
-    }
-}
-
-fn normalize_date_optional(
-    field: &'static str,
-    value: Option<String>,
-) -> AppResult<Option<String>> {
-    let Some(value) = normalize_optional(value) else {
-        return Ok(None);
-    };
-
-    Ok(Some(validate_iso_date(field, &value)?.to_string()))
-}
-
 fn normalize_price_optional(value: Option<f64>) -> AppResult<Option<f64>> {
     match value {
         Some(value) if !value.is_finite() => Err(AppError::invalid_field(
@@ -1252,32 +1227,6 @@ fn normalize_string_list(values: Vec<String>) -> Vec<String> {
         }
     }
     normalized
-}
-
-fn validate_iso_date<'a>(field: &'static str, value: &'a str) -> AppResult<&'a str> {
-    if is_iso_date(value) {
-        Ok(value)
-    } else {
-        Err(AppError::invalid_field(
-            field,
-            format!("{} must use YYYY-MM-DD", field.replace('_', " ")),
-        ))
-    }
-}
-
-fn is_iso_year(value: &str) -> bool {
-    value.len() == 4 && value.chars().all(|character| character.is_ascii_digit())
-}
-
-fn is_iso_date(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
 }
 
 fn normalize_optional(value: Option<String>) -> Option<String> {
@@ -3112,6 +3061,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dates_trip_patch_checks_effective_order_and_allows_legacy_repair() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let trip_input = |start: &str, end: &str| NewTrip {
+            name: "Date fixture trip".into(),
+            destination: None,
+            start_date: Some(start.into()),
+            end_date: Some(end.into()),
+            trip_type: None,
+            luggage_type: None,
+            notes: None,
+        };
+        assert!(matches!(
+            service.create_trip(trip_input("2024-02-30", "2024-03-01")).await,
+            Err(AppError::InvalidField { field, ..}) if field == "start_date"
+        ));
+        assert!(matches!(
+            service.create_trip(trip_input("2024-03-01", "2024-02-29")).await,
+            Err(AppError::InvalidField { field, ..}) if field == "end_date"
+        ));
+        let trip = service
+            .create_trip(trip_input("2024-02-29", "2024-02-29"))
+            .await
+            .unwrap();
+        for change in [
+            serde_json::json!({"end_date":"2024-02-28"}),
+            serde_json::json!({"start_date":"2024-03-01"}),
+        ] {
+            assert!(matches!(
+                service.patch_trip(&trip.id, serde_json::from_value(change).unwrap()).await,
+                Err(AppError::InvalidField { field, ..}) if field == "end_date"
+            ));
+        }
+
+        let mut connection = service.repository.connect().await.unwrap();
+        sqlx::query("UPDATE trips SET start_date = '2024-99-99' WHERE id = ?")
+            .bind(&trip.id)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        let partially_repaired = service
+            .patch_trip(
+                &trip.id,
+                serde_json::from_value(
+                    serde_json::json!({"notes":"Fixture", "end_date":"2019-01-01"}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(partially_repaired.start_date.as_deref(), Some("2024-99-99"));
+        assert_eq!(partially_repaired.end_date.as_deref(), Some("2019-01-01"));
+        let repaired = service
+            .patch_trip(
+                &trip.id,
+                serde_json::from_value(serde_json::json!({"start_date":"2018-01-01"})).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(repaired.start_date.as_deref(), Some("2018-01-01"));
+        let cleared = service
+            .patch_trip(
+                &trip.id,
+                serde_json::from_value(serde_json::json!({"end_date":" "})).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(cleared.end_date.is_none());
+
+        // An unrelated PATCH also leaves a preexisting reversed range intact.
+        sqlx::query("UPDATE trips SET end_date = '0001-01-01' WHERE id = ?")
+            .bind(&trip.id)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        let notes = service
+            .patch_trip(
+                &trip.id,
+                serde_json::from_value(serde_json::json!({"notes":"Only notes changed"})).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(notes.start_date.as_deref(), Some("2018-01-01"));
+        assert_eq!(notes.end_date.as_deref(), Some("0001-01-01"));
+    }
+
+    #[tokio::test]
     async fn patch_trip_and_trip_item_clear_independently_and_enforce_parent() {
         let sandbox = ServiceSandbox::new();
         let service = sandbox.service().await;
@@ -3687,6 +3723,51 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn dates_both_suggestion_paths_return_the_same_field_errors() {
+        let sandbox = ServiceSandbox::new();
+        for (field, invalid) in [
+            ("recorded_use_dates", serde_json::json!(["2100-02-29"])),
+            ("production_date", serde_json::json!("0000")),
+            ("acquired_on", serde_json::json!("2024-02-30")),
+            ("last_cleaned_on", serde_json::json!("1900-02-29")),
+            ("last_repaired_on", serde_json::json!("2024-04-31")),
+        ] {
+            let suggestion = serde_json::json!({
+                "summary": "Synthetic date suggestion",
+                "warnings": [],
+                field: invalid
+            });
+            let service = sandbox
+                .service_with_fake_codex(&suggestion.to_string())
+                .await;
+            let pasted = serde_json::json!({
+                "format": EXTERNAL_ITEM_SUGGESTION_FORMAT,
+                "suggestion": suggestion
+            });
+            let manual = service
+                .import_external_item_suggestion(&pasted.to_string())
+                .unwrap_err();
+            let fake = service
+                .analyze_item_photo(AnalyzeItemPhotoInput {
+                    original_filename: Some("date-fixture.jpg".into()),
+                    mime_type: "image/jpeg".into(),
+                    bytes: include_bytes!("../../tests/fixtures/media/swatch.jpg").to_vec(),
+                })
+                .await
+                .unwrap_err();
+            let (code, message, details) = manual.public_parts();
+            assert_eq!(code, "INVALID_REQUEST");
+            assert_eq!(
+                details
+                    .as_ref()
+                    .and_then(|details| details["field"].as_str()),
+                Some(field)
+            );
+            assert_eq!(fake.public_parts(), (code, message, details));
+        }
     }
 
     #[tokio::test]

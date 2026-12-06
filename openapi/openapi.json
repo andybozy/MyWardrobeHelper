@@ -1837,11 +1837,12 @@
           "current_location_id": {"type": ["string", "null"]},
           "remembered_last_used": {"type": ["string", "null"]},
           "recorded_use_dates": {
+            "description": "Each nonblank entry is a Gregorian YYYY-MM-DD with a year from 0001 to 9999.",
             "type": "array",
             "items": {"type": "string"}
           },
-          "production_date": {"type": ["string", "null"]},
-          "acquired_on": {"type": ["string", "null"]},
+          "production_date": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD or a four-digit year from 0001 to 9999."},
+          "acquired_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
           "purchase_price": {"type": ["number", "null"]},
           "acquisition_source": {"type": ["string", "null"]},
           "provenance_type": {
@@ -1849,8 +1850,8 @@
             "enum": ["bought-new", "second-hand", "gifted", "handmade", "other", null]
           },
           "care_instructions": {"type": ["string", "null"]},
-          "last_cleaned_on": {"type": ["string", "null"]},
-          "last_repaired_on": {"type": ["string", "null"]},
+          "last_cleaned_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
+          "last_repaired_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
           "needs_repair": {"type": "boolean"},
           "condition_level": {"type": ["string", "null"], "enum": ["excellent", "good", "fair", "poor", null]},
           "condition_issues": {
@@ -1886,11 +1887,12 @@
           },
           "remembered_last_used": {"type": ["string", "null"]},
           "recorded_use_dates": {
+            "description": "Each nonblank entry is a Gregorian YYYY-MM-DD with a year from 0001 to 9999.",
             "type": "array",
             "items": {"type": "string"}
           },
-          "production_date": {"type": ["string", "null"]},
-          "acquired_on": {"type": ["string", "null"]},
+          "production_date": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD or a four-digit year from 0001 to 9999."},
+          "acquired_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
           "purchase_price": {"type": ["number", "null"]},
           "acquisition_source": {"type": ["string", "null"]},
           "provenance_type": {
@@ -1898,8 +1900,8 @@
             "enum": ["bought-new", "second-hand", "gifted", "handmade", "other", null]
           },
           "care_instructions": {"type": ["string", "null"]},
-          "last_cleaned_on": {"type": ["string", "null"]},
-          "last_repaired_on": {"type": ["string", "null"]},
+          "last_cleaned_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
+          "last_repaired_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
           "needs_repair": {"type": "boolean"},
           "condition_level": {"type": ["string", "null"], "enum": ["excellent", "good", "fair", "poor", null]},
           "condition_issues": {
@@ -1936,8 +1938,8 @@
         "properties": {
           "name": { "type": "string" },
           "destination": { "type": ["string", "null"] },
-          "start_date": { "type": ["string", "null"] },
-          "end_date": { "type": ["string", "null"] },
+          "start_date": { "type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999." },
+          "end_date": { "type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999. The end date may equal or follow the start date." },
           "trip_type": { "type": ["string", "null"] },
           "luggage_type": { "type": ["string", "null"] },
           "notes": { "type": ["string", "null"] }
@@ -1948,8 +1950,8 @@
         "properties": {
           "name": {"type": "string"},
           "destination": {"type": ["string", "null"]},
-          "start_date": {"type": ["string", "null"]},
-          "end_date": {"type": ["string", "null"]},
+          "start_date": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
+          "end_date": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999. The end date may equal or follow the start date."},
           "trip_type": {"type": ["string", "null"]},
           "luggage_type": {"type": ["string", "null"]},
           "notes": {"type": ["string", "null"]}
@@ -2168,17 +2170,18 @@
           "lifecycle_state": {"type": ["string", "null"]},
           "remembered_last_used": {"type": ["string", "null"]},
           "recorded_use_dates": {
+            "description": "Each nonblank entry is a Gregorian YYYY-MM-DD with a year from 0001 to 9999.",
             "type": "array",
             "items": {"type": "string"}
           },
-          "production_date": {"type": ["string", "null"]},
-          "acquired_on": {"type": ["string", "null"]},
+          "production_date": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD or a four-digit year from 0001 to 9999."},
+          "acquired_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
           "purchase_price": {"type": ["number", "null"]},
           "acquisition_source": {"type": ["string", "null"]},
           "provenance_type": {"type": ["string", "null"]},
           "care_instructions": {"type": ["string", "null"]},
-          "last_cleaned_on": {"type": ["string", "null"]},
-          "last_repaired_on": {"type": ["string", "null"]},
+          "last_cleaned_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
+          "last_repaired_on": {"type": ["string", "null"], "description": "Gregorian YYYY-MM-DD with a year from 0001 to 9999."},
           "needs_repair": {"type": ["boolean", "null"]}
         }
       },

@@ -1605,7 +1605,7 @@ async fn trip_create_handler(
             notes: form.notes,
         })
         .await
-        .map_err(internal_error_status)?;
+        .map_err(invalid_form_status)?;
 
     Ok(Redirect::to(&format!("/trips/{}", trip.id)))
 }
@@ -2011,7 +2011,8 @@ fn item_form_view(item: &Item) -> ItemFormView {
         remembered_last_used: item.remembered_last_used.clone().unwrap_or_default(),
         recorded_use_dates: item.recorded_use_dates.join(", "),
         production_date: item.production_date.clone().unwrap_or_default(),
-        acquired_on: item.acquired_on.clone().unwrap_or_default(),
+        acquired_on: rendered_date_value(item.acquired_on.as_deref().unwrap_or_default())
+            .to_owned(),
         purchase_price: item
             .purchase_price
             .map(|value| format!("{value:.2}"))
@@ -2019,8 +2020,10 @@ fn item_form_view(item: &Item) -> ItemFormView {
         acquisition_source: item.acquisition_source.clone().unwrap_or_default(),
         provenance_type: item.provenance_type.clone().unwrap_or_default(),
         care_instructions: item.care_instructions.clone().unwrap_or_default(),
-        last_cleaned_on: item.last_cleaned_on.clone().unwrap_or_default(),
-        last_repaired_on: item.last_repaired_on.clone().unwrap_or_default(),
+        last_cleaned_on: rendered_date_value(item.last_cleaned_on.as_deref().unwrap_or_default())
+            .to_owned(),
+        last_repaired_on: rendered_date_value(item.last_repaired_on.as_deref().unwrap_or_default())
+            .to_owned(),
         needs_repair: item.needs_repair,
         condition_level: item.condition_level.clone().unwrap_or_default(),
         condition_issues: item.condition_issues.join(", "),
@@ -2379,16 +2382,11 @@ fn changed_price(submitted: Option<String>, baseline: Option<&str>) -> AppResult
 
 fn rendered_date_value(value: &str) -> &str {
     // Invalid legacy dates display as empty in an HTML date input.
-    let mut parts = value.split('-');
-    let valid = (|| {
-        let year = parts.next()?.parse::<i32>().ok()?;
-        let month = time::Month::try_from(parts.next()?.parse::<u8>().ok()?).ok()?;
-        let day = parts.next()?.parse::<u8>().ok()?;
-        (value.len() == 10 && year > 0 && parts.next().is_none())
-            .then_some(time::Date::from_calendar_date(year, month, day).ok()?)
-    })()
-    .is_some();
-    if valid { value } else { "" }
+    if crate::services::is_valid_iso_date(value) {
+        value
+    } else {
+        ""
+    }
 }
 
 fn changed_text(submitted: Option<String>, baseline: Option<&str>) -> Change<String> {
@@ -3233,6 +3231,7 @@ mod tests {
         let page = to_bytes(response.into_body(), 262_144).await.unwrap();
         let page = std::str::from_utf8(&page).unwrap();
         assert!(page.contains(r#"name="edit_baseline""#));
+        assert!(page.contains(r#"type="date" name="acquired_on" value="""#));
         assert!(page.contains("&quot;") || page.contains("&#34;"));
 
         service
@@ -3548,6 +3547,199 @@ mod tests {
             );
             assert!(movement[0].to_location_id.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn web_calendar_date_forms_reject_invalid_dates_and_round_trip_valid_values() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let service = &context.service;
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = test_login(&app, &context.layout, None).await;
+        let submit = |path: &str, fields: &[(&str, &str)]| {
+            app.clone()
+                .oneshot(web_patch_form(path, &cookie, &csrf, fields))
+        };
+
+        for (resource, field, invalid) in [
+            ("/items", "acquired_on", "2025-02-29"),
+            ("/items", "production_date", "2024-04-31"),
+            ("/items", "recorded_use_dates", "2024-02-29, 2024-13-01"),
+            ("/trips", "start_date", "1900-02-29"),
+            ("/trips", "end_date", "2024-11-31"),
+        ] {
+            let response = submit(
+                resource,
+                &[("name", "Synthetic invalid date"), (field, invalid)],
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{field}");
+        }
+        let dates_backwards = submit(
+            "/trips",
+            &[
+                ("name", "Reversed fixture trip"),
+                ("start_date", "2024-03-01"),
+                ("end_date", "2024-02-29"),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(dates_backwards.status(), StatusCode::BAD_REQUEST);
+        assert!(service.list_items().await.unwrap().is_empty());
+        assert!(service.list_trips().await.unwrap().is_empty());
+
+        let item = submit(
+            "/items",
+            &[
+                ("name", "Synthetic item"),
+                ("acquired_on", "2024-02-29"),
+                ("production_date", "2024"),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(item.status(), StatusCode::SEE_OTHER);
+        let item_id = item.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .strip_prefix("/items/")
+            .unwrap();
+        let item_edit_path = format!("/items/{item_id}/edit");
+        let invalid_item_edit = submit(
+            &item_edit_path,
+            &[
+                ("acquired_on", "2024-02-30"),
+                ("notes", "Must stay untouched"),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(invalid_item_edit.status(), StatusCode::BAD_REQUEST);
+        let item = service.get_item(item_id).await.unwrap().unwrap();
+        assert_eq!(item.acquired_on.as_deref(), Some("2024-02-29"));
+        assert_eq!(item.production_date.as_deref(), Some("2024"));
+        assert_eq!(item.notes, None);
+        let clear_item_date = submit(&item_edit_path, &[("acquired_on", "")])
+            .await
+            .unwrap();
+        assert_eq!(clear_item_date.status(), StatusCode::SEE_OTHER);
+        assert!(
+            service
+                .get_item(item_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .acquired_on
+                .is_none()
+        );
+
+        let trip = submit(
+            "/trips",
+            &[
+                ("name", "Synthetic trip"),
+                ("start_date", "2024-02-29"),
+                ("end_date", "2024-03-01"),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(trip.status(), StatusCode::SEE_OTHER);
+        let trip_id = trip.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .strip_prefix("/trips/")
+            .unwrap();
+        let trip_edit_path = format!("/trips/{trip_id}/edit");
+        let invalid_order = submit(
+            &trip_edit_path,
+            &[
+                ("start_date", "2024-03-02"),
+                ("notes", "Must stay untouched"),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(invalid_order.status(), StatusCode::BAD_REQUEST);
+        let trip = service.get_trip(trip_id).await.unwrap().unwrap();
+        assert_eq!(trip.start_date.as_deref(), Some("2024-02-29"));
+        assert_eq!(trip.end_date.as_deref(), Some("2024-03-01"));
+        assert_eq!(trip.notes, None);
+        let clear_trip_date = submit(&trip_edit_path, &[("end_date", "")]).await.unwrap();
+        assert_eq!(clear_trip_date.status(), StatusCode::SEE_OTHER);
+        let trip = service.get_trip(trip_id).await.unwrap().unwrap();
+        assert_eq!(trip.start_date.as_deref(), Some("2024-02-29"));
+        assert!(trip.end_date.is_none());
+    }
+
+    #[tokio::test]
+    async fn web_trip_edit_preserves_unedited_historical_calendar_values() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let service = &context.service;
+        let trip = service
+            .create_trip(NewTrip {
+                name: "Synthetic historical trip".into(),
+                destination: None,
+                start_date: None,
+                end_date: None,
+                trip_type: None,
+                luggage_type: None,
+                notes: None,
+            })
+            .await
+            .unwrap();
+        let mut connection = crate::db::open_connection(&context.layout.database_file)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE trips SET start_date = '2025-02-29', end_date = '2024-12-01' WHERE id = ?",
+        )
+        .bind(&trip.id)
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        let before = service.get_trip(&trip.id).await.unwrap().unwrap();
+        let baseline = serde_json::to_string(&trip_form_view(&before)).unwrap();
+
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = test_login(&app, &context.layout, None).await;
+        let response = app
+            .clone()
+            .oneshot(
+                local_request(Method::GET, &format!("/trips/{}", trip.id))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = to_bytes(response.into_body(), 262_144).await.unwrap();
+        let html = std::str::from_utf8(&html).unwrap();
+        assert!(html.contains(r#"name="start_date" value="2025-02-29""#));
+        assert!(html.contains(r#"name="edit_baseline""#));
+
+        let response = app
+            .oneshot(web_patch_form(
+                &format!("/trips/{}/edit", trip.id),
+                &cookie,
+                &csrf,
+                &[
+                    ("edit_baseline", &baseline),
+                    ("start_date", "2025-02-29"),
+                    ("end_date", "2024-12-01"),
+                    ("notes", "Edited notes"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let after = service.get_trip(&trip.id).await.unwrap().unwrap();
+        assert_eq!(after.start_date, before.start_date);
+        assert_eq!(after.end_date, before.end_date);
+        assert_eq!(after.notes.as_deref(), Some("Edited notes"));
     }
 
     fn web_patch_form(

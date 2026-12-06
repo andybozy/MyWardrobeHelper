@@ -793,3 +793,7 @@ Notes:
 ## SEC-065 — Validate unsigned Apple release products
 
 - REL-001. Populate app icons for iOS and Mac, preserve the installed app identity, scope ATS and sandbox capabilities, ship an accurate privacy declaration, and inspect Debug/Release product contents without using distribution credentials.
+
+## SEC-058 — Validate calendar dates across wardrobe workflows
+
+- DATA-004. Validate actual Gregorian dates for item and trip inputs, chronological trip ranges and suggestion fields while preserving omitted historical values. Keep the documented production year and free-text packing day formats.

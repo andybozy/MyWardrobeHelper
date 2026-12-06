@@ -205,6 +205,7 @@ SQLite migrations live in `migrations/` and are applied during `init`. The curre
 - `cargo run --locked -- export` reads one consistent database snapshot and writes structured JSON under `exports/`
 - current JSON exports include media metadata but not the media file bytes themselves
 - media files live under `media/items/`. Keep a separate copy of the media and certificate directories for local recovery. [Backup contents and recovery](docs/BACKUP.md)
+- starting the server reconciles interrupted uploads and retries queued media deletions while preserving files still used by a wardrobe record. [Media recovery](docs/STORAGE.md#interrupted-media-operations)
 - operational logs and audit logs stay on disk under `logs/`; see [docs/LOGGING.md](docs/LOGGING.md)
 
 ## Checks

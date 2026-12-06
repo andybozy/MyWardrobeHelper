@@ -474,27 +474,43 @@ impl SqliteWardrobeRepository {
         row.map(map_item_media_row).transpose()
     }
 
-    pub async fn delete_item_media(&self, item_id: &str, media_id: &str) -> AppResult<()> {
-        let mut connection = self.connect().await?;
-        sqlx::query("DELETE FROM item_media WHERE id = ? AND item_id = ?")
-            .bind(media_id)
+    pub(crate) async fn item_media_paths_on(
+        connection: &mut SqliteConnection,
+        item_id: &str,
+    ) -> AppResult<Vec<String>> {
+        sqlx::query_scalar("SELECT relative_file_path FROM item_media WHERE item_id = ?")
             .bind(item_id)
-            .execute(&mut connection)
+            .fetch_all(connection)
             .await
-            .map_err(|error| AppError::database("delete item media", error))?;
-
-        Ok(())
+            .map_err(|error| AppError::database("list file paths for item deletion", error))
     }
 
-    pub async fn delete_item(&self, item_id: &str) -> AppResult<bool> {
-        let mut connection = self.connect().await?;
-        let result = sqlx::query("DELETE FROM items WHERE id = ?")
+    pub(crate) async fn delete_item_media_on(
+        connection: &mut SqliteConnection,
+        item_id: &str,
+        media_id: &str,
+    ) -> AppResult<Option<(String, String)>> {
+        sqlx::query_as(
+            "DELETE FROM item_media WHERE id = ? AND item_id = ?
+             RETURNING relative_file_path, media_kind",
+        )
+        .bind(media_id)
+        .bind(item_id)
+        .fetch_optional(connection)
+        .await
+        .map_err(|error| AppError::database("delete owned item media", error))
+    }
+
+    pub(crate) async fn delete_item_on(
+        connection: &mut SqliteConnection,
+        item_id: &str,
+    ) -> AppResult<bool> {
+        let deleted = sqlx::query("DELETE FROM items WHERE id = ?")
             .bind(item_id)
-            .execute(&mut connection)
+            .execute(connection)
             .await
             .map_err(|error| AppError::database("delete item", error))?;
-
-        Ok(result.rows_affected() == 1)
+        Ok(deleted.rows_affected() == 1)
     }
 
     pub async fn move_item(
@@ -976,18 +992,17 @@ impl SqliteWardrobeRepository {
         Ok(result.rows_affected() == 1)
     }
 
-    pub async fn delete_physical_tags_for_bound_entity(
-        &self,
+    pub(crate) async fn delete_physical_tags_for_bound_entity_on(
+        connection: &mut SqliteConnection,
         entity_type: &str,
         entity_id: &str,
     ) -> AppResult<u64> {
-        let mut connection = self.connect().await?;
         let result = sqlx::query(
             "DELETE FROM physical_tags WHERE bound_entity_type = ? AND bound_entity_id = ?",
         )
         .bind(entity_type)
         .bind(entity_id)
-        .execute(&mut connection)
+        .execute(connection)
         .await
         .map_err(|error| AppError::database("delete physical tags for bound entity", error))?;
 

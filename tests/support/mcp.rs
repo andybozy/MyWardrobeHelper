@@ -15,7 +15,12 @@ impl Mcp {
     pub fn new(data: &Path) -> Self {
         let executable = Path::new(env!("CARGO_BIN_EXE_mywardrobehelper"));
         let private_executable = data.parent().unwrap().join(executable.file_name().unwrap());
-        std::fs::copy(executable, &private_executable).expect("copy the MCP fixture executable");
+        // Preserve the pinned executable inode across restarts. Rewriting an
+        // executed file can invalidate its cached code signature on macOS.
+        if !private_executable.is_file() {
+            std::fs::copy(executable, &private_executable)
+                .expect("copy the MCP fixture executable");
+        }
         let mut child = Command::new(private_executable)
             .env_clear()
             .arg("--data-dir")

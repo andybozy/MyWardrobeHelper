@@ -1037,6 +1037,7 @@ dependencies = [
  "tokio-util",
  "tower",
  "x509-parser",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

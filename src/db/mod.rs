@@ -25,6 +25,8 @@ const EXPECTED_TABLES: &[&str] = &[
     "operator_login",
     "authority_anchor",
     "device_challenges",
+    "media_publications",
+    "media_deletions",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,4 +192,54 @@ async fn connect(database_file: &Path, create_if_missing: bool) -> AppResult<Sql
 
 pub async fn open_connection(database_file: &Path) -> AppResult<SqliteConnection> {
     connect(database_file, false).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::migrate::Migrate;
+
+    #[tokio::test]
+    async fn media_recovery_upgrade_preserves_existing_shared_paths() {
+        let mut connection = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        connection.ensure_migrations_table().await.unwrap();
+        for migration in MIGRATOR.iter().filter(|migration| migration.version <= 5) {
+            connection.apply(migration).await.unwrap();
+        }
+        let previous = schema_status_with_connection(&mut connection)
+            .await
+            .unwrap();
+        assert_eq!(previous.applied_migration_count, 5);
+        assert!(
+            previous
+                .missing_tables
+                .iter()
+                .any(|name| name == "media_publications")
+        );
+        sqlx::raw_sql(
+            "INSERT INTO items(id, name) VALUES('fixture', 'Test item');
+             INSERT INTO item_media(id, item_id, media_kind, relative_file_path)
+             VALUES ('first', 'fixture', 'photo', 'media/items/fixture/shared.png'),
+                    ('second', 'fixture', 'photo', 'media/items/fixture/shared.png');",
+        )
+        .execute(&mut connection)
+        .await
+        .unwrap();
+
+        for _ in 0..2 {
+            MIGRATOR.run(&mut connection).await.unwrap();
+            let current = schema_status_with_connection(&mut connection)
+                .await
+                .unwrap();
+            assert!(current.missing_tables.is_empty());
+            let counts: (i64, i64, i64) = sqlx::query_as(
+                "SELECT (SELECT COUNT(*) FROM item_media WHERE relative_file_path = 'media/items/fixture/shared.png'),
+                        (SELECT COUNT(*) FROM media_publications), (SELECT COUNT(*) FROM media_deletions)",
+            )
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+            assert_eq!(counts, (2, 0, 0));
+        }
+    }
 }

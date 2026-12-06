@@ -1,5 +1,6 @@
 mod device_sessions;
 mod media;
+mod media_recovery;
 pub(crate) use crate::repositories::ItemMediaListing;
 pub(crate) use media::AttachedMediaBatch;
 pub mod operator_login;
@@ -324,73 +325,132 @@ impl WardrobeService {
 
     pub async fn delete_item(&self, item_id: &str) -> AppResult<()> {
         let item_id = reference_field("item_id", item_id)?;
-        let item = self
-            .repository
-            .get_item(item_id)
+        let media_guard = self.media_storage.media_write_guard().await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        let item = SqliteWardrobeRepository::get_item_on(&mut transaction, item_id)
             .await?
             .ok_or(ITEM_MISSING)?;
-        let media = self.repository.list_item_media(item_id).await?;
-
-        if !self.repository.delete_item(item_id).await? {
+        let media_paths =
+            SqliteWardrobeRepository::item_media_paths_on(&mut transaction, item_id).await?;
+        if !SqliteWardrobeRepository::delete_item_on(&mut transaction, item_id).await? {
             return Err(ITEM_MISSING);
         }
-        let deleted_tag_count = self
-            .repository
-            .delete_physical_tags_for_bound_entity("item", item_id)
-            .await?;
-
-        for entry in &media {
-            self.media_storage
-                .delete_relative(&entry.relative_file_path)
+        let deleted_tag_count = SqliteWardrobeRepository::delete_physical_tags_for_bound_entity_on(
+            &mut transaction,
+            "item",
+            item_id,
+        )
+        .await?;
+        for path in &media_paths {
+            self.queue_owned_media_deletion(&mut transaction, item_id, path)
                 .await?;
         }
-        self.media_storage
-            .remove_item_media_dir_if_empty(item_id)
-            .await?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
+        drop(media_guard);
 
         audit(
             "item.delete",
             serde_json::json!({
                 "item_id": item.id,
                 "name": item.name,
-                "deleted_media_count": media.len(),
+                "deleted_media_count": media_paths.len(),
                 "deleted_bound_tag_count": deleted_tag_count,
             }),
         );
+        self.try_media_deletion_cleanup().await;
         Ok(())
     }
 
     pub async fn delete_item_media(&self, item_id: &str, media_id: &str) -> AppResult<()> {
         let item_id = reference_field("item_id", item_id)?;
-        if self.repository.get_item(item_id).await?.is_none() {
+        let media_id = reference_field("media_id", media_id)?;
+        let media_guard = self.media_storage.media_write_guard().await?;
+        let mut connection = self.repository.connect().await?;
+        let mut transaction =
+            SqliteWardrobeRepository::begin_wardrobe_write(&mut connection).await?;
+        if !SqliteWardrobeRepository::item_exists_on(&mut transaction, item_id).await? {
             return Err(ITEM_MISSING);
         }
-
-        let media_id = reference_field("media_id", media_id)?;
-        let media = self
-            .repository
-            .get_item_media_for_item(item_id, media_id)
-            .await?
-            .ok_or(MEDIA_MISSING)?;
-
-        self.repository.delete_item_media(item_id, media_id).await?;
-        self.media_storage
-            .delete_relative(&media.relative_file_path)
+        let (path, media_kind) =
+            SqliteWardrobeRepository::delete_item_media_on(&mut transaction, item_id, media_id)
+                .await?
+                .ok_or(MEDIA_MISSING)?;
+        self.queue_owned_media_deletion(&mut transaction, item_id, &path)
             .await?;
-        self.media_storage
-            .remove_item_media_dir_if_empty(item_id)
-            .await?;
+        SqliteWardrobeRepository::commit_wardrobe_transaction(transaction).await?;
+        drop(media_guard);
 
         audit(
             "item.media.delete",
             serde_json::json!({
-                "item_id": media.item_id,
-                "media_id": media.id,
-                "media_kind": media.media_kind,
-                "relative_file_path": media.relative_file_path,
+                "item_id": item_id,
+                "media_id": media_id,
+                "media_kind": media_kind,
             }),
         );
+        self.try_media_deletion_cleanup().await;
         Ok(())
+    }
+
+    async fn queue_owned_media_deletion(
+        &self,
+        transaction: &mut sqlx::SqliteConnection,
+        item_id: &str,
+        path: &str,
+    ) -> AppResult<()> {
+        if media::is_scoped_media_path(item_id, path) {
+            if SqliteWardrobeRepository::get_media_deletion_on(transaction, path)
+                .await?
+                .is_some()
+            {
+                return Ok(());
+            }
+            let mut identity = self.media_storage.queued_media_identity(item_id, path)?;
+            if let Some(current) = identity.as_deref() {
+                let pending =
+                    SqliteWardrobeRepository::list_media_deletions_on(transaction).await?;
+                for entry in pending {
+                    if self.media_storage.media_reference_may_alias(
+                        path,
+                        &entry.relative_path,
+                        Some(current),
+                    )? {
+                        // This spelling already points at a queued destination. Preserve its
+                        // original proof and leave the alias unable to authorize a removal.
+                        identity = None;
+                        break;
+                    }
+                }
+            }
+            SqliteWardrobeRepository::enqueue_media_deletion_on(
+                transaction,
+                path,
+                item_id,
+                identity.as_deref(),
+            )
+            .await?;
+        } else {
+            crate::infra::log_operation(
+                crate::infra::LogLevel::Warn,
+                "media.recovery",
+                "Ignored a stored media path outside its owning item",
+                serde_json::json!({ "item_id": item_id }),
+            );
+        }
+        Ok(())
+    }
+
+    async fn try_media_deletion_cleanup(&self) {
+        if self.collect_media_deletions().await.is_err() {
+            crate::infra::log_operation(
+                crate::infra::LogLevel::Warn,
+                "media.recovery",
+                "Committed media deletion is pending filesystem cleanup",
+                serde_json::json!({}),
+            );
+        }
     }
 
     pub async fn move_item(
@@ -1811,6 +1871,7 @@ mod tests {
         let mut upload = service
             .media_storage
             .begin_upload(item_id, Some(filename), None)
+            .await
             .unwrap();
         upload
             .write_chunk(include_bytes!("../../tests/fixtures/media/swatch.png"))
@@ -2034,6 +2095,269 @@ mod tests {
                 .data_dir
                 .join(&media_list[0].relative_file_path)
                 .is_file()
+        );
+    }
+
+    #[tokio::test]
+    async fn media_deletion_queue_failure_rolls_back_the_item_graph_and_preserves_files() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Media deletion fixture"))
+            .await
+            .unwrap();
+        let stage = stage_media_fixture(&service, &item.id, "fixture.png").await;
+        let batch = service
+            .attach_staged_media(&item.id, vec![stage], None)
+            .await
+            .unwrap();
+        let media = &batch.media[0];
+        let path = sandbox.data_dir.join(&media.relative_file_path);
+        let tag = service
+            .register_physical_tag(NewPhysicalTag {
+                tag_type: "qr".into(),
+                external_identifier: "deletion-fixture".into(),
+                label: None,
+                bound_entity_type: "item".into(),
+                bound_entity_id: item.id.clone(),
+                notes: None,
+            })
+            .await
+            .unwrap();
+        let mut connection = service.repository.connect().await.unwrap();
+        sqlx::query(
+            "CREATE TRIGGER reject_media_deletion BEFORE INSERT ON media_deletions
+             BEGIN SELECT RAISE(ABORT, 'fixture journal write failure'); END",
+        )
+        .execute(&mut connection)
+        .await
+        .unwrap();
+
+        assert!(
+            service
+                .delete_item_media(&item.id, &media.id)
+                .await
+                .is_err()
+        );
+        assert!(service.delete_item(&item.id).await.is_err());
+        assert!(service.get_item(&item.id).await.unwrap().is_some());
+        assert!(service.get_physical_tag(&tag.id).await.unwrap().is_some());
+        assert_eq!(service.list_item_media(&item.id).await.unwrap().len(), 1);
+        assert!(
+            service
+                .repository
+                .list_media_deletions()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(path.is_file());
+
+        sqlx::query("DROP TRIGGER reject_media_deletion")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        service.delete_item(&item.id).await.unwrap();
+        assert!(service.get_item(&item.id).await.unwrap().is_none());
+        assert!(service.get_physical_tag(&tag.id).await.unwrap().is_none());
+        assert!(
+            service
+                .repository
+                .list_media_deletions()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn media_deletion_waits_for_the_last_reference_and_never_queues_an_unowned_path() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let owner = service
+            .create_item(blank_new_item("Original item"))
+            .await
+            .unwrap();
+        let other = service
+            .create_item(blank_new_item("Other item"))
+            .await
+            .unwrap();
+        let stage = stage_media_fixture(&service, &owner.id, "fixture.png").await;
+        let batch = service
+            .attach_staged_media(&owner.id, vec![stage], None)
+            .await
+            .unwrap();
+        let media = &batch.media[0];
+        let path = sandbox.data_dir.join(&media.relative_file_path);
+        let mut connection = service.repository.connect().await.unwrap();
+        sqlx::query(
+            "INSERT INTO item_media (id, item_id, media_kind, relative_file_path, original_filename)
+             VALUES ('legacy-alias', ?, 'image', ?, 'fixture.png')",
+        ).bind(&other.id).bind(&media.relative_file_path).execute(&mut connection).await.unwrap();
+        assert!(matches!(
+            service.delete_item_media(&other.id, &media.id).await,
+            Err(AppError::NotFound {
+                code: "ITEM_MEDIA_NOT_FOUND",
+                ..
+            })
+        ));
+        assert!(path.is_file());
+        assert!(
+            service
+                .repository
+                .list_media_deletions()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        service.delete_item(&owner.id).await.unwrap();
+        assert!(path.is_file());
+        assert_eq!(
+            service
+                .repository
+                .list_media_deletions()
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        service
+            .delete_item_media(&other.id, "legacy-alias")
+            .await
+            .unwrap();
+        assert!(!path.exists());
+        assert!(
+            service
+                .repository
+                .list_media_deletions()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let outside_path = sandbox
+            .data_dir
+            .join(format!("media/items/{}/outside.png", other.id));
+        crate::infra::private_fs::create_dir_all(outside_path.parent().unwrap()).unwrap();
+        crate::infra::private_fs::write_new(&outside_path, b"unrelated file fixture").unwrap();
+        let third = service
+            .create_item(blank_new_item("Legacy item"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO item_media (id, item_id, media_kind, relative_file_path, original_filename)
+             VALUES ('legacy-outside', ?, 'image', ?, 'fixture.png')",
+        ).bind(&third.id).bind(format!("media/items/{}/outside.png", other.id)).execute(&mut connection).await.unwrap();
+        service
+            .delete_item_media(&third.id, "legacy-outside")
+            .await
+            .unwrap();
+        assert_eq!(fs::read(outside_path).unwrap(), b"unrelated file fixture");
+        assert!(
+            service
+                .repository
+                .list_media_deletions()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn media_deletion_queue_preserves_a_file_appearing_after_the_original_was_missing() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Media identity fixture"))
+            .await
+            .unwrap();
+        let stage = stage_media_fixture(&service, &item.id, "fixture.png").await;
+        let batch = service
+            .attach_staged_media(&item.id, vec![stage], None)
+            .await
+            .unwrap();
+        let media = &batch.media[0];
+        let path = sandbox.data_dir.join(&media.relative_file_path);
+        fs::remove_file(&path).unwrap();
+
+        let mut connection = service.repository.connect().await.unwrap();
+        sqlx::query(
+            "INSERT INTO item_media (id, item_id, media_kind, relative_file_path, original_filename)
+             VALUES ('identity-legacy-alias', ?, 'image', ?, 'fixture.png')",
+        ).bind(&item.id).bind(&media.relative_file_path).execute(&mut connection).await.unwrap();
+        service
+            .delete_item_media(&item.id, &media.id)
+            .await
+            .unwrap();
+        let existing = service.repository.list_media_deletions().await.unwrap();
+        assert_eq!(existing.len(), 1);
+        assert!(existing[0].file_identity.is_none());
+
+        crate::infra::private_fs::write_new(&path, b"replacement fixture").unwrap();
+        service
+            .delete_item_media(&item.id, "identity-legacy-alias")
+            .await
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"replacement fixture");
+        let retained = service.repository.list_media_deletions().await.unwrap();
+        assert_eq!(retained.len(), 1);
+        assert!(retained[0].file_identity.is_none());
+    }
+
+    #[tokio::test]
+    async fn media_deletion_queue_does_not_recapture_a_case_alias_of_a_replacement() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Media alias fixture"))
+            .await
+            .unwrap();
+        let stage = stage_media_fixture(&service, &item.id, "fixture.png").await;
+        let batch = service
+            .attach_staged_media(&item.id, vec![stage], None)
+            .await
+            .unwrap();
+        let media = &batch.media[0];
+        let path = sandbox.data_dir.join(&media.relative_file_path);
+        let alias = media
+            .relative_file_path
+            .strip_suffix(".png")
+            .unwrap()
+            .to_string()
+            + ".PNG";
+        if !sandbox.data_dir.join(&alias).is_file() {
+            // The alternate spelling is a distinct pathname on this volume.
+            return;
+        }
+        let mut connection = service.repository.connect().await.unwrap();
+        sqlx::query(
+            "INSERT INTO item_media (id, item_id, media_kind, relative_file_path, original_filename)
+             VALUES ('identity-case-alias', ?, 'image', ?, 'fixture.png')",
+        ).bind(&item.id).bind(&alias).execute(&mut connection).await.unwrap();
+        service
+            .delete_item_media(&item.id, &media.id)
+            .await
+            .unwrap();
+        let existing = service.repository.list_media_deletions().await.unwrap();
+        assert_eq!(existing.len(), 1);
+        assert!(existing[0].file_identity.is_some());
+
+        let retained_original = path.with_extension("original-fixture");
+        fs::rename(&path, &retained_original).unwrap();
+        crate::infra::private_fs::write_new(&path, b"case alias replacement fixture").unwrap();
+        service
+            .delete_item_media(&item.id, "identity-case-alias")
+            .await
+            .unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"case alias replacement fixture");
+        let retained = service.repository.list_media_deletions().await.unwrap();
+        assert_eq!(retained.len(), 2);
+        assert!(
+            retained
+                .iter()
+                .any(|entry| entry.relative_path == alias && entry.file_identity.is_none())
         );
     }
 

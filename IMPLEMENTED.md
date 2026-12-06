@@ -785,3 +785,7 @@ Notes:
 ## SEC-063 — Report individual media selection and transfer outcomes
 
 - IOS-003. Keep each selection or transfer error visible, enforce documented media limits, and report real byte progress and cancellation for an atomic upload batch. Exercise the normal picker/upload UI and transport with isolated fixtures.
+
+## SEC-057 — Recover interrupted media publications and deletions
+
+- DATA-003. Persist the intent of each media batch and pending deletion, scope cleanup to owned files, and reconcile interrupted operations on startup. A new forward-only migration is exercised from the prior schema. Test filesystem and database failure boundaries, live competing work, and restart idempotence.

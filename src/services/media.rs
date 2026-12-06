@@ -15,11 +15,11 @@ use crate::infra::media_storage::{
 };
 use crate::infra::{LogLevel, log_operation};
 use crate::repositories::{
-    ItemMediaListing, MediaAttachment, SqliteWardrobeRepository as Repository,
+    ItemMediaListing, MediaAttachment, MediaPublication, SqliteWardrobeRepository as Repository,
 };
 
 use super::references::reference_field;
-use super::{WardrobeService, audit, generate_id, require_identifier};
+use super::{WardrobeService, audit, require_identifier};
 
 const COPY_CHUNK_BYTES: usize = 64 * 1024;
 
@@ -45,7 +45,9 @@ impl Drop for AwaitingMediaCommit {
         // Runtime shutdown may stop the worker while SQLite is committing. Until the outcome is
         // known, preserve published files for recovery so a committed row cannot lose its file.
         if let Some(files) = self.0.take() {
-            files.into_iter().for_each(StagedMediaFile::retain);
+            files
+                .into_iter()
+                .for_each(StagedMediaFile::preserve_for_recovery);
         }
     }
 }
@@ -57,11 +59,14 @@ impl WardrobeService {
         input: NewItemMediaInput,
     ) -> AppResult<ItemMedia> {
         let item_id = reference_field("item_id", item_id)?;
-        let mut upload = self.media_storage.begin_upload(
-            item_id,
-            input.original_filename.as_deref(),
-            declared_mime(&input.mime_type),
-        )?;
+        let mut upload = self
+            .media_storage
+            .begin_upload(
+                item_id,
+                input.original_filename.as_deref(),
+                declared_mime(&input.mime_type),
+            )
+            .await?;
         for chunk in input.bytes.chunks(COPY_CHUNK_BYTES) {
             upload.write_chunk(chunk).await?;
         }
@@ -95,9 +100,18 @@ impl WardrobeService {
         let service = self.clone();
         let item_id = item_id.to_owned();
         let worker = tokio::spawn(async move {
-            service
+            let result = service
                 .persist_media_batch(item_id, files, caption, cancellation)
-                .await
+                .await;
+            if result.is_err() && service.recover_media().await.is_err() {
+                log_operation(
+                    LogLevel::Warn,
+                    "media.recovery",
+                    "Media recovery work remains queued",
+                    serde_json::json!({"operation": "upload"}),
+                );
+            }
+            result
         });
         let result = worker
             .await
@@ -113,6 +127,16 @@ impl WardrobeService {
         caption: Option<String>,
         mut cancellation: Receiver<()>,
     ) -> AppResult<AttachedMediaBatch> {
+        let publications = files
+            .iter()
+            .map(|file| publication_for(&item_id, file))
+            .collect::<AppResult<Vec<_>>>()?;
+        tokio::select! {
+            biased;
+            _ = &mut cancellation => return Err(cancelled()),
+            result = self.repository.register_media_publications(&publications) => result?,
+        }
+
         let mut connection = tokio::select! {
             biased;
             _ = &mut cancellation => return Err(cancelled()),
@@ -126,7 +150,7 @@ impl WardrobeService {
         let media = tokio::select! {
             biased;
             _ = &mut cancellation => return Err(cancelled()),
-            rows = insert_media_batch(&mut transaction, &item_id, &files, caption.as_deref()) => rows?,
+            rows = insert_media_batch(&mut transaction, &item_id, &files, &publications, caption.as_deref()) => rows?,
         };
 
         // The new files are still private from HTTP until their exact rows commit.
@@ -135,6 +159,16 @@ impl WardrobeService {
             file.publish()?;
         }
         require_request(&mut cancellation)?;
+
+        // Clearing the intent and committing the reference are one durable SQLite change.
+        for publication in &publications {
+            if !Repository::delete_media_publication_on(&mut transaction, publication).await? {
+                return Err(AppError::config(
+                    "media publication intent changed before commit",
+                ));
+            }
+            require_request(&mut cancellation)?;
+        }
 
         let mut files = AwaitingMediaCommit(Some(files));
         let committed = Repository::commit_media_attachment(transaction).await;
@@ -262,10 +296,26 @@ impl WardrobeService {
     }
 }
 
+fn publication_for(item_id: &str, file: &StagedMediaFile) -> AppResult<MediaPublication> {
+    // The verified storage path was allocated with a random 128-bit suffix. Use it for
+    // the opaque ID as well, so two runtime processes cannot allocate the same ID by clock.
+    let id = Path::new(&file.relative_file_path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| AppError::config("staged media has no canonical identifier"))?;
+    Ok(MediaPublication {
+        media_id: id.to_owned(),
+        item_id: item_id.to_owned(),
+        final_path: file.relative_file_path.clone(),
+        stage_path: file.stage_relative_path().to_owned(),
+    })
+}
+
 async fn insert_media_batch(
     connection: &mut SqliteConnection,
     item_id: &str,
     files: &[StagedMediaFile],
+    publications: &[MediaPublication],
     caption: Option<&str>,
 ) -> AppResult<Vec<ItemMedia>> {
     if !Repository::item_exists_on(connection, item_id).await? {
@@ -273,13 +323,12 @@ async fn insert_media_batch(
     }
     let start = Repository::next_media_sort_order_on(connection, item_id).await?;
     let mut media = Vec::with_capacity(files.len());
-    for (offset, file) in files.iter().enumerate() {
+    for (offset, (file, publication)) in files.iter().zip(publications).enumerate() {
         let sort_order = start
             .checked_add(offset as i64)
             .ok_or_else(|| AppError::config("item media sort order is out of range"))?;
-        let id = generate_id("media");
         let attachment = MediaAttachment {
-            id: &id,
+            id: &publication.media_id,
             item_id,
             media_kind: file.format.media_kind(),
             relative_file_path: &file.relative_file_path,
@@ -291,7 +340,7 @@ async fn insert_media_batch(
         };
         let created_at = Repository::insert_media_on(connection, &attachment).await?;
         media.push(ItemMedia {
-            id,
+            id: publication.media_id.clone(),
             item_id: item_id.into(),
             media_kind: file.format.media_kind().into(),
             relative_file_path: file.relative_file_path.clone(),
@@ -336,12 +385,14 @@ fn validate_batch(
     Ok(())
 }
 
-fn is_scoped_media_path(item_id: &str, path: &str) -> bool {
+pub(super) fn is_scoped_media_path(item_id: &str, path: &str) -> bool {
     let mut components = path.split('/');
     matches!(
         (components.next(), components.next(), components.next(), components.next(), components.next()),
         (Some("media"), Some("items"), Some(owner), Some(filename), None)
-            if owner == item_id && !matches!(filename, "" | "." | "..")
+            if owner == item_id && !owner.is_empty() && !owner.starts_with('.')
+                && !owner.contains('\\')
+                && !filename.is_empty() && !filename.starts_with('.') && !filename.contains('\\')
     )
 }
 

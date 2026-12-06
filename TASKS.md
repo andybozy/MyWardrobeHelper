@@ -40,8 +40,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
 | DATA-001 | P1 | Correctness defect | DONE | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | DONE | Server | DATA-001 | Nested mutations verify ownership and affected rows |
-| DATA-003 | P1 | Correctness defect | IN PROGRESS | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
-| DATA-004 | P1 | Correctness defect | BLOCKED | Server | DATA-003 | Real calendar-date validation |
+| DATA-003 | P1 | Correctness defect | DONE | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
+| DATA-004 | P1 | Correctness defect | READY | Server | DATA-003 | Real calendar-date validation |
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | DONE | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
@@ -50,7 +50,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | IOS-003 | P1 | Required behavior | DONE | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
 | MAC-002 | P1 | Required behavior | DONE | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
-| REL-001 | P1 | Release deficiency | READY | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
+| REL-001 | P1 | Release deficiency | IN PROGRESS | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
 | CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
 | DOC-001 | P1 | Documentation defect | BLOCKED | Documentation | CI-001 | Accurate commands/contracts/status without local links |
 | DEP-001 | P2 | Technical debt | DEFERRED | Server/dependencies | CI-001 | Deliberate dependency and package-metadata maintenance |
@@ -500,17 +500,18 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### DATA-003 — Make media metadata/file mutations failure-safe
 
-- Status: `IN PROGRESS` in SEC-057
+- Status: `DONE` in SEC-057
 - Owner: server media/persistence owner
 - Affected paths: service, repository, media storage, tests and recovery docs
 - Dependencies: DATA-002
 - Acceptance criteria: upload/delete failures cannot silently orphan or lose the only copy; multi-file behavior is explicitly atomic or returns per-file outcomes with deterministic cleanup; recovery is idempotent.
 - Verification: injected DB/filesystem failures at every boundary, restart cleanup/reconciliation, and row/file assertions.
 - Baseline evidence: current create writes file before row; delete removes row before file; compensation is absent.
+- Completion evidence: 2026-12-06. V-RUST passed all 206 tests, V-CLI, OpenAPI syntax and documentation checks passed at 4f0b0f3. The ten real restart/DB-failure cases passed in ten repeated runs. Migration 5 to 6 retained existing shared paths. Synthetic cases included file replacement, active writers, Unicode aliases, partially published batches, committed witnesses, private caption spools and a second restart. Windows file-handle identity type-checked with Rust 1.95.0.
 
 ### DATA-004 — Validate actual calendar dates
 
-- Status: `BLOCKED` by DATA-003
+- Status: `READY`
 - Owner: server service owner
 - Affected paths: date normalization/validation, API/MCP tests/docs; dependency change only if separately approved
 - Dependencies: DATA-003
@@ -608,7 +609,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### REL-001 — Establish Apple release readiness without deploying
 
-- Status: `READY`
+- Status: `IN PROGRESS` in SEC-065
 - Owner: Apple release owner; project/settings have one owner
 - Affected paths: Xcode settings, entitlements, asset catalogs, privacy manifest if required, release docs; no credentials
 - Dependencies: MAC-002, IOS-001, IOS-002, IOS-003

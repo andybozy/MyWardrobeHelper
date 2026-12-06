@@ -508,6 +508,7 @@ async fn dispatch(cli: Cli) -> AppResult<()> {
         }
         Command::McpServe => {
             let context = app::open_context(cli.config.clone()).await?;
+            context.service.recover_media().await?;
             mcp::serve(context).await
         }
         Command::McpConnect => mcp::connect(&cli.config).await,
@@ -519,6 +520,7 @@ async fn serve_stack(
     device: Option<DeviceEndpoint>,
     with_mcp: bool,
 ) -> AppResult<()> {
+    context.service.recover_media().await?;
     let limits = crate::api::PairingRateLimit::default();
     let web = web::serve_with_pairing(context.clone(), limits.clone());
     let device_context = context.clone();

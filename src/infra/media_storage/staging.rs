@@ -1,6 +1,5 @@
 use std::fmt::Write as _;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -10,6 +9,7 @@ use crate::error::{AppError, AppResult, MediaError, io_error_path};
 use crate::infra::{LogLevel, log_operation, private_fs};
 
 use super::format::{MAX_SNIFF_BYTES, MediaFormat, declared_mime_matches};
+use super::recovery::{Identity, remove_identified, sync_parent};
 use super::{MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, source_format};
 
 #[derive(Debug)]
@@ -31,6 +31,7 @@ pub(crate) struct StagedMediaFile {
     temporary: TemporaryFile,
     destination: Option<PathBuf>,
     published: Option<PathBuf>,
+    stage_relative_path: String,
     pub(crate) relative_file_path: String,
     pub(crate) original_filename: String,
     pub(crate) file_size_bytes: u64,
@@ -45,26 +46,36 @@ pub(crate) struct CaptionSpool {
 
 #[derive(Debug)]
 struct TemporaryFile {
+    data_root: PathBuf,
     path: Option<PathBuf>,
+    identity: Option<Identity>,
     new_parent: Option<PathBuf>,
+    _recovery_guard: Option<fs::File>,
 }
 
 impl MediaUpload {
     pub(super) fn new(
+        data_root: &Path,
         directory: &Path,
         relative_directory: Option<String>,
         created_directory: bool,
         original_filename: Option<&str>,
         declared_mime: Option<&str>,
+        recovery_guard: Option<fs::File>,
     ) -> AppResult<Self> {
         let mut temporary = TemporaryFile {
+            data_root: data_root.to_owned(),
             path: None,
+            identity: None,
             new_parent: created_directory.then(|| directory.to_owned()),
+            _recovery_guard: recovery_guard,
         };
         let stem = random_stem()?;
         let path = directory.join(format!(".upload-{stem}"));
-        let file = create_temporary(&path)?;
+        temporary.check_parents(&path)?;
+        let (file, identity) = create_temporary(&path)?;
         temporary.path = Some(path);
+        temporary.identity = Some(identity);
         Ok(Self {
             file,
             temporary,
@@ -139,26 +150,35 @@ impl MediaUpload {
         drop(self.file);
 
         let filename = format!("media-{}.{}", self.stem, format.extension());
-        let (relative_file_path, destination) = if let Some(directory) = self.relative_directory {
-            let destination = self.temporary.path().with_file_name(&filename);
-            (format!("{directory}/{filename}"), Some(destination))
-        } else {
-            // The local analysis CLI recognizes the file type from a canonical extension.
-            let typed_path = self.temporary.path().with_extension(format.extension());
-            fs::hard_link(self.temporary.path(), &typed_path)
-                .map_err(io_error_path("prepare typed analysis file", &typed_path))?;
-            if let Err(error) = fs::remove_file(self.temporary.path()) {
-                remove_owned_file(&typed_path);
-                return Err(AppError::io("move private analysis file", error));
-            }
-            self.temporary.path = Some(typed_path);
-            (String::new(), None)
-        };
+        let (relative_file_path, stage_relative_path, destination) =
+            if let Some(directory) = self.relative_directory {
+                let destination = self.temporary.path().with_file_name(&filename);
+                sync_parent(self.temporary.path())?;
+                (
+                    format!("{directory}/{filename}"),
+                    format!("{directory}/.upload-{}", self.stem),
+                    Some(destination),
+                )
+            } else {
+                // The local analysis CLI recognizes the file type from a canonical extension.
+                let typed_path = self.temporary.path().with_extension(format.extension());
+                fs::hard_link(self.temporary.path(), &typed_path)
+                    .map_err(io_error_path("prepare typed analysis file", &typed_path))?;
+                if let Err(error) =
+                    remove_identified(self.temporary.path(), self.temporary.identity(), true)
+                {
+                    remove_owned_file(&typed_path, self.temporary.identity());
+                    return Err(error);
+                }
+                self.temporary.path = Some(typed_path);
+                (String::new(), String::new(), None)
+            };
 
         Ok(StagedMediaFile {
             temporary: self.temporary,
             destination,
             published: None,
+            stage_relative_path,
             relative_file_path,
             original_filename: self
                 .original_filename
@@ -174,38 +194,71 @@ impl StagedMediaFile {
         self.temporary.path()
     }
 
+    pub(crate) fn stage_relative_path(&self) -> &str {
+        &self.stage_relative_path
+    }
+
     pub(crate) fn publish(&mut self) -> AppResult<()> {
         let destination = self
             .destination
             .take()
             .ok_or_else(|| AppError::config("upload has no unpublished item destination"))?;
-        // A hard link publishes on the same filesystem without overwriting an existing file.
-        fs::hard_link(self.temporary.path(), &destination)
+        let stage = self.temporary.path();
+        let identity = self.temporary.identity();
+        self.temporary.check_parents(stage)?;
+        if Identity::at(stage, true).map_err(io_error_path("check media stage ownership", stage))?
+            != identity
+        {
+            return Err(AppError::config(
+                "media staging file changed before publication",
+            ));
+        }
+
+        // Do not replace an existing destination. The private stage remains a
+        // witness for both runtime compensation and startup recovery.
+        fs::hard_link(stage, &destination)
             .map_err(io_error_path("publish verified media", &destination))?;
         self.published = Some(destination);
-        let stage = self.temporary.path();
-        fs::remove_file(stage).map_err(io_error_path("retire private media stage", stage))?;
-        self.temporary.path = None;
-        #[cfg(unix)]
+        let destination = self.published.as_deref().expect("published media path");
+        if Identity::at(destination, true).map_err(io_error_path(
+            "check media publication ownership",
+            destination,
+        ))? != identity
         {
-            let destination = self.published.as_deref().expect("published media path");
-            let parent = destination.parent().expect("item media directory");
-            fs::File::open(parent)
-                .and_then(|directory| directory.sync_all())
-                .map_err(io_error_path("synchronize item media directory", parent))?;
+            return Err(AppError::config(
+                "media publication installed a different file",
+            ));
         }
-        Ok(())
+        sync_parent(destination)
     }
 
     pub(crate) fn retain(mut self) {
         self.published.take();
+    }
+
+    pub(crate) fn preserve_for_recovery(mut self) {
+        self.published.take();
+        self.temporary.path.take();
+        self.temporary.new_parent.take();
     }
 }
 
 impl Drop for StagedMediaFile {
     fn drop(&mut self) {
         if let Some(path) = self.published.take() {
-            remove_owned_file(&path);
+            let identity = self.temporary.identity();
+            if self
+                .temporary
+                .check_parents(&path)
+                .and_then(|()| remove_identified(&path, identity, true))
+                .and_then(|()| sync_parent(&path))
+                .is_err()
+            {
+                // Keep the durable witness when final cleanup is unconfirmed.
+                self.temporary.path.take();
+                self.temporary.new_parent.take();
+                log_cleanup_failure();
+            }
         }
     }
 }
@@ -214,43 +267,89 @@ impl TemporaryFile {
     fn path(&self) -> &Path {
         self.path
             .as_deref()
-            .expect("an unpublished stage has a path")
+            .expect("a private media stage has a path")
+    }
+
+    fn check_parents(&self, path: &Path) -> AppResult<()> {
+        let directory = path
+            .parent()
+            .ok_or_else(|| AppError::config("media file has no parent"))?;
+        let relative = directory
+            .strip_prefix(&self.data_root)
+            .map_err(|_| AppError::config("media stage escaped its data directory"))?;
+        let mut parent = self.data_root.clone();
+        private_fs::ensure_directory(&parent).map_err(io_error_path(
+            "validate private media staging parent",
+            &parent,
+        ))?;
+        for component in relative.components() {
+            if !matches!(component, std::path::Component::Normal(_)) {
+                return Err(AppError::config("invalid private media staging parent"));
+            }
+            parent.push(component);
+            private_fs::ensure_directory(&parent).map_err(io_error_path(
+                "validate private media staging parent",
+                &parent,
+            ))?;
+        }
+        Ok(())
+    }
+
+    fn identity(&self) -> Identity {
+        self.identity
+            .expect("a private media stage has an identity")
     }
 }
 
 impl Drop for TemporaryFile {
     fn drop(&mut self) {
         if let Some(path) = self.path.take() {
-            remove_owned_file(&path);
+            if self.check_parents(&path).is_ok() {
+                remove_owned_file(&path, self.identity());
+            } else {
+                log_cleanup_failure();
+            }
         }
-        if let Some(directory) = self.new_parent.take() {
+        if let Some(directory) = self.new_parent.take()
+            && self.check_parents(&directory).is_ok()
+            && private_fs::ensure_directory(&directory).is_ok()
+        {
             let _ = fs::remove_dir(directory);
         }
     }
 }
 
 impl CaptionSpool {
-    pub(super) fn new(directory: &Path) -> AppResult<Self> {
+    pub(super) fn new(
+        data_root: &Path,
+        directory: &Path,
+        recovery_guard: fs::File,
+    ) -> AppResult<Self> {
         let path = directory.join(format!(".caption-{}", random_stem()?));
-        let file = create_temporary(&path)?;
+        let (file, identity) = create_temporary(&path)?;
         Ok(Self {
             file,
             _temporary: TemporaryFile {
+                data_root: data_root.to_owned(),
                 path: Some(path),
+                identity: Some(identity),
                 new_parent: None,
+                _recovery_guard: Some(recovery_guard),
             },
         })
     }
 }
 
-fn create_temporary(path: &Path) -> AppResult<tokio::fs::File> {
+fn create_temporary(path: &Path) -> AppResult<(tokio::fs::File, Identity)> {
     let file = private_fs::open_options()
         .read(true)
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(io_error_path("create private media stage", path))?;
-    Ok(tokio::fs::File::from_std(file))
+    let identity = Identity::from_file(&file, true)
+        .map_err(io_error_path("identify private media stage", path))?;
+    Ok((tokio::fs::File::from_std(file), identity))
 }
 
 fn random_stem() -> AppResult<String> {
@@ -288,15 +387,20 @@ fn sanitize_filename(input: &str) -> Option<String> {
     }
 }
 
-fn remove_owned_file(path: &Path) {
-    if let Err(error) = fs::remove_file(path)
-        && error.kind() != ErrorKind::NotFound
+fn remove_owned_file(path: &Path, identity: Identity) {
+    if remove_identified(path, identity, true)
+        .and_then(|()| sync_parent(path))
+        .is_err()
     {
-        log_operation(
-            LogLevel::Warn,
-            "media.storage",
-            "Could not discard unused media staging file",
-            serde_json::json!({"error_kind": format!("{:?}", error.kind())}),
-        );
+        log_cleanup_failure();
     }
+}
+
+fn log_cleanup_failure() {
+    log_operation(
+        LogLevel::Warn,
+        "media.storage",
+        "Could not discard unused media staging file",
+        serde_json::json!({}),
+    );
 }

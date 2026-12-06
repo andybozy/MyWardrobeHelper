@@ -26,9 +26,9 @@ The result does not deploy anything, contact a production service, add a second 
 
 The single binary enters through `src/main.rs` and `src/cli.rs`. HTTP routes in `src/web/mod.rs` and `src/api/mod.rs`, plus tools in `src/mcp/mod.rs`, call `WardrobeService` in `src/services/mod.rs`; persistence is primarily `src/repositories/sqlite.rs`, migrations, and filesystem media under `src/infra/`. That service boundary is preserved.
 
-The Apple source is one SwiftUI target under `ios/MyWardrobeHelperiOS/`. It builds for iOS, declares native macOS, and currently fails on Mac. It consumes the JSON API through Swift Codable models and `APIClient`; it must not acquire independent business rules or authoritative persistence.
+The Apple source is one SwiftUI target under `ios/MyWardrobeHelperiOS/`. At the July audit it built for iOS and failed for native macOS. The shared target now builds and passes tests on both platforms. It consumes the JSON API through Swift Codable models and `APIClient`; it must not acquire independent business rules or authoritative persistence.
 
-Current gate evidence is in `PROJECT_AUDIT.md`. The most important current failures are:
+The July baseline in `PROJECT_AUDIT.md` recorded the following failures:
 
 - Clippy exit 101 with three diagnostics;
 - anonymous LAN data and mutation routes despite pairing/session UX;
@@ -328,10 +328,14 @@ The explicitly deferred P2 tasks are DEP-001, DISC-001, SCAN-001, PARITY-001, CA
 - [x] 2026-12-06 18:52 CET — DATA-002 integrated from 81d6ca5. Actual affected rows now control success for packing entry updates/deletes and session closes. The 39 focused service tests, two HTTP/MCP transport cases, four Rust gates and disposable CLI commands all exited 0. OpenAPI describes both possible 404 codes and their requested IDs. Revert SEC-056 to restore the previous nested semantics.
 - [ ] 2026-12-06 18:52 CET — SEC-057 DATA-003 follows verified SEC-056. The coordinator owns migration 0006, src/db/mod.rs expected tables, app startup hook, documentation and rollback. Media service and storage owners coordinate exact paths. Restore a pre-migration SQLite snapshot with its matching media/CA into a fresh root to roll back, or roll forward. No down-migration runs against user data.
 - [x] 2026-12-06 18:58 CET — IOS-003 integrated from f76ed32 (second parent db58253). Per-file staging reports validation, atomic rejection or an uncertain transport outcome. V-APPLE-BUILD and hostless V-CONTRACT passed on both platforms. Three iPhone 18 Pro iOS 27 UI scenarios passed. Revert SEC-063 to restore the previous upload UI and staging behavior.
+- [ ] 2026-12-06 18:58 CET — SEC-065 REL-001 starts at the completed M5 integration commit. The coordinator owns the shared Xcode project, Info.plist, privacy manifest, app catalog, release verification and documentation on completion/item-client. An explicitly ad-hoc local copy can be used to inspect entitlements without a signing identity. Revert SEC-065 to restore prior project settings and assets while preserving the original bundle ID.
+
+- [x] 2026-12-06 19:00 CET — DATA-003 reserves forward migration 0006, extends the locked Windows SDK bindings only for stable file-handle identity, and tests independent migration from version 5. The single project settings owner for SEC-065 has the app Info.plist and project file; privacy, icon and validation-script work use disjoint paths. Windows file identity was type-checked with Rust 1.95.0 and the Windows GNU target. Windows runtime evidence requires a Windows host. Reverting SEC-057 also removes its target-specific Cargo declaration.
+- [x] 2026-12-06 19:10 CET — DATA-003 integrated from 4f0b0f3. Active uploads hold a shared file lock, stage hard links establish ownership, and durable intents make crash cleanup repeatable. Files still referenced or replaced after a deletion stay intact. All 206 Rust tests, release/CLI gates, nine storage tests and the ten real recovery cases passed. Rollback uses an independent pre-migration snapshot with matching media and CA; see docs/STORAGE.md.
 
 ## Surprises and discoveries
 
-- 2026-12-06 — Concurrent backup and reference-write fixtures exposed sporadic SQLite I/O failures. Existing checks opened independent file descriptors on the live SQLite database and its sidecars. Closing such a descriptor can release another connection's POSIX advisory locks in the same process. BACKUP-001 now also owns the narrowly scoped metadata checks in src/db/mod.rs and src/infra/private_fs.rs, preserving owner, permissions and no-link validation. The server correctness worktree will repeat its cross-process races after integrating this fix. [SQLite locking and file descriptors](https://www.sqlite.org/howtocorrupt.html#posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)
+- 2026-12-06 — Concurrent backup and reference-write fixtures exposed sporadic SQLite I/O failures. Existing checks opened independent file descriptors on the live SQLite database and its sidecars. Closing such a descriptor can release another connection's POSIX advisory locks in the same process. BACKUP-001 now also owns the narrowly scoped metadata checks in src/db/mod.rs and src/infra/private_fs.rs, preserving owner, permissions and no-link validation. The corrected build passed 25 repeated cross-process runs with 200 competing mutations. [SQLite locking and file descriptors](https://www.sqlite.org/howtocorrupt.html#posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)
 
 
 - 2026-12-06 — A disposable Chrome session verified real browser forms for AUTH-003. The M2 interoperability run used a pinned Swift session against the integrated Rust HTTPS listener, including approval through the authenticated CSRF-protected form. A private temporary SQLite database contained the created item and one closed device lease.
@@ -617,6 +621,6 @@ Do not mark a task complete because the change seems correct, a subset passes, o
 
 ## Outcomes and retrospective
 
-M1 and M2 are complete. The versioned interface, private local storage, browser sessions, paired HTTPS client, native Apple builds and local verification harness have been tested. M3 is implementing the update and media behavior of that interface.
+The contract, authorization, media transfer and Apple companion milestones have integrated (M1, M2, M3 and M5). Verified behavior includes tri-state updates, pinned device sessions over HTTPS, byte-bounded uploads, consistent SQLite backups, and item navigation and file outcomes on both Apple platforms. M4 is verifying crash recovery and the remaining backend behavior. M6 is inspecting the release products.
 
 At final product completion, replace this section with delivered behavior, deviations from decisions, final command evidence, remaining P2 work, and links to the matching SEC commits.

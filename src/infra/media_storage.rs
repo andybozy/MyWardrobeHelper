@@ -1,4 +1,5 @@
 mod format;
+mod recovery;
 mod staging;
 mod video;
 
@@ -51,7 +52,7 @@ impl MediaStorage {
         original_filename: Option<&str>,
         bytes: &[u8],
     ) -> AppResult<StoredMediaFile> {
-        let mut upload = self.begin_upload(item_id, original_filename, None)?;
+        let mut upload = self.begin_upload(item_id, original_filename, None).await?;
         upload.write_chunk(bytes).await?;
         let mut staged = upload.finish().await?;
         staged.publish()?;
@@ -64,14 +65,14 @@ impl MediaStorage {
         Ok(stored)
     }
 
-    pub(crate) fn begin_upload(
+    pub(crate) async fn begin_upload(
         &self,
         item_id: &str,
         filename: Option<&str>,
         declared_mime: Option<&str>,
     ) -> AppResult<MediaUpload> {
         let dir = self.item_directory(item_id)?;
-        self.prepare_media_root()?;
+        let recovery_guard = self.media_write_guard().await?;
         self.create_directory(&self.data_dir.join("media/items"))?;
         let mut directory = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -92,12 +93,17 @@ impl MediaStorage {
                 ));
             }
         };
+        // A concurrent first upload may have created the directory. Either
+        // publisher needs the media/items directory entry durable.
+        recovery::sync_parent(&dir)?;
         MediaUpload::new(
+            &self.data_dir,
             &dir,
             Some(format!("media/items/{item_id}")),
             created,
             filename,
             declared_mime,
+            Some(recovery_guard),
         )
     }
 
@@ -109,12 +115,20 @@ impl MediaStorage {
         self.create_directory(&self.data_dir)?;
         let dir = self.data_dir.join("codex");
         self.create_directory(&dir)?;
-        MediaUpload::new(&dir, None, false, filename, declared_mime)
+        MediaUpload::new(
+            &self.data_dir,
+            &dir,
+            None,
+            false,
+            filename,
+            declared_mime,
+            None,
+        )
     }
 
-    pub(crate) fn caption_spool(&self) -> AppResult<CaptionSpool> {
-        self.prepare_media_root()?;
-        CaptionSpool::new(&self.data_dir.join("media"))
+    pub(crate) async fn caption_spool(&self) -> AppResult<CaptionSpool> {
+        let recovery_guard = self.media_write_guard().await?;
+        CaptionSpool::new(&self.data_dir, &self.data_dir.join("media"), recovery_guard)
     }
 
     pub(crate) async fn open_verified(&self, relative_path: &str) -> AppResult<VerifiedMediaFile> {
@@ -133,7 +147,7 @@ impl MediaStorage {
         let path = self.data_dir.join(&relative);
         let file = self
             .check_media_parents(&relative)
-            .and_then(|()| private_fs::open_read(&path))
+            .and_then(|()| recovery::open_with_publication_witness(&path))
             .map_err(io_error_path("open verified media", &path))?;
         let file_size_bytes = file
             .metadata()

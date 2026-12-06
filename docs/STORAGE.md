@@ -19,6 +19,14 @@ Uploads use private temporary files on the destination filesystem. The service v
 
 Older media is checked again when opened. For example, a stored PNG recorded with a video extension is served as `image/png`. A file whose content the backend cannot verify returns HTTP 415. The operator can inspect the original file locally, convert it to a supported format and attach the converted copy. [Media formats and limits](API.md#media-upload-and-download)
 
+### Interrupted media operations
+
+The server records each validated upload in SQLite before publishing its files. The batch becomes visible when its metadata commits. Removing an attachment or an item queues the corresponding files in the same transaction that removes the records. Historical records can share a file. The server keeps it until its last reference is removed. Before deleting the bytes it checks that the current file still has the identity recorded for deletion. If a replacement occupies that path, the server preserves it and leaves a warning for the operator.
+
+Starting `run`, `serve` or `mcp serve` retries interrupted work. An active upload holds a filesystem lock while it owns a staged file. Recovery waits for a later opportunity if another process holds that lock. A deleted attachment disappears from the API immediately. If the operating system prevents final cleanup, the corresponding work remains queued and the server records a warning. Fix the underlying storage or permission issue and restart the server to retry. Keep the private stage files and the media directory together while recovering. [Backup contents and recovery](BACKUP.md)
+
+Migration 0006 adds publication and deletion queues. To return to an older version, stop the servers and restore a pre-upgrade SQLite snapshot, its matching media directory and its CA into a fresh data directory. Keep the original data directory until the restored instance passes `doctor` and its attachments open.
+
 ## Upgrade a legacy CA
 
 An older local CA may omit the Key Usage extension required by strict TLS clients. If your client rejects that CA after upgrading, check and repair the stored modes. Stop the HTTP and MCP servers before changing the CA. Then read and verify the current public fingerprint on the server computer.

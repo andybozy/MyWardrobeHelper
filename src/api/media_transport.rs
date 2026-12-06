@@ -81,7 +81,7 @@ async fn read_upload(
                 let filename = field.file_name();
                 let mime = field.content_type();
                 let mut upload = if let Some(item_id) = item_id {
-                    storage.begin_upload(item_id, filename, mime)?
+                    storage.begin_upload(item_id, filename, mime).await?
                 } else {
                     storage.begin_analysis(filename, mime)?
                 };
@@ -184,7 +184,7 @@ impl CaptionPart {
                     bytes.extend_from_slice(&chunk);
                 }
                 Self::Memory(bytes) => {
-                    let mut spool = storage.caption_spool()?;
+                    let mut spool = storage.caption_spool().await?;
                     spool.file.write_all(bytes).await.map_err(caption_io)?;
                     spool.file.write_all(&chunk).await.map_err(caption_io)?;
                     caption = Self::Disk {

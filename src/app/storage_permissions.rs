@@ -32,6 +32,7 @@ pub(super) fn inspect(layout: &AppLayout, repair: bool) -> Vec<DoctorCheck> {
     scan.file(&layout.root.join(".runtime.lock"));
 
     if scan.directory(&layout.media_root) {
+        scan.file(&layout.media_root.join(".recovery.lock"));
         scan.tree(&layout.item_media_root);
     }
     for file in scan.children(&layout.backups_root, |name| {

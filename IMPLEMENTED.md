@@ -805,3 +805,7 @@ Notes:
 ## SEC-060 — Bound and isolate photo analysis processes
 
 - ANALYZE-001. Give backend photo analysis a concurrency ceiling, a deadline, process-tree cleanup and recovery of abandoned private workspaces. Constrain model-operated tools to the selected photo workspace, disable unrelated integrations, validate the result and retain personal ChatGPT import. Exercise local fake processes and an isolated no-model sandbox probe.
+
+## SEC-066 — Automate repository quality and security checks
+
+- CI-001. Verify Rust, OpenAPI, migrations, dependency advisories and licenses, full Git history, coverage and Apple products using pinned tools on appropriate runners. Record hosted evidence before closing the unit.

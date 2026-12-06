@@ -51,8 +51,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | MAC-002 | P1 | Required behavior | DONE | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | DONE | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
-| CI-001 | P1 | Tooling deficiency | IN PROGRESS | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
-| DOC-001 | P1 | Documentation defect | BLOCKED | Documentation | CI-001 | Accurate commands/contracts/status without local links |
+| CI-001 | P1 | Tooling deficiency | DONE | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
+| DOC-001 | P1 | Documentation defect | READY | Documentation | CI-001 | Accurate commands/contracts/status without local links |
 | DEP-001 | P2 | Technical debt | DEFERRED | Server/dependencies | CI-001 | Deliberate dependency and package-metadata maintenance |
 | DISC-001 | P2 | Optional improvement | DEFERRED | Apple/networking | REL-001 | Bonjour discovery |
 | SCAN-001 | P2 | Optional improvement | DEFERRED | Apple/tags | REL-001 | Live NFC/QR scanner implementation |
@@ -209,7 +209,15 @@ The historical probes in `PROJECT_AUDIT.md` exercised anonymous baseline routes.
 
 ### V-CI
 
-No CI workflow or repository-local CI validator exists at baseline. CI-001 must add and document a non-deploying exact local validation command before execution; a hosted run requires explicit user authorization and may not be triggered implicitly.
+Run the verification phases from a complete checkout. The Rust phase needs the pinned Rust toolchain, its LLVM tools and network access to the public tool releases and advisory database. The Apple phase runs on an Apple silicon Mac with Xcode 27.2. The additional Windows process-tree command and tool versions are in [the CI guide](docs/CI.md).
+
+```bash
+scripts/verify_ci.sh lint
+scripts/verify_ci.sh rust
+scripts/verify_ci.sh apple
+```
+
+The hosted workflow uses the same commands and has read-only repository access. Publishing a revision or triggering a hosted run requires explicit operator authorization.
 
 ### V-QUALITY
 
@@ -623,17 +631,18 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### CI-001 — Add security, dependency, coverage, and contract maintenance gates
 
-- Status: `IN PROGRESS` in SEC-066
+- Status: `DONE` in SEC-066
 - Owner: repository/tooling owner
 - Affected paths: CI/workflow config, Cargo policy files, scripts/docs
 - Dependencies: QA-001, REL-001, ANALYZE-001, BACKUP-001
 - Acceptance criteria: pinned vulnerability/license checks, history-aware secret scan, dependency update policy, coverage reporting/threshold decision, contract parity, migration fixtures, and Apple tests run on appropriate trusted runners; failures are actionable and no deployment step exists.
 - Verification: local tool invocations where available plus CI dry-run/lint. An observed hosted run is required before DONE, but pushing or triggering it requires explicit user authorization; without that authority the task remains `BLOCKED` with local evidence intact.
 - Baseline evidence: audit/security/coverage tools and CI configuration absent.
+- Completion evidence: 2026-12-06. `scripts/verify_ci.sh lint`, `scripts/verify_ci.sh rust`, `scripts/verify_local.sh` and `scripts/verify_apple_release.sh` exited 0. The complete [hosted Verify run](https://github.com/andybozy/MyWardrobeHelper/actions/runs/47697193409) on 883b3eb passed Linux in 6m22s with 91.60% Rust line coverage, Apple in 9m19s with 48 native, 43 iOS contract and three UI tests, and Windows in 2m56s with the native process-tree regression. Both local platforms passed 246 ordinary Rust tests and the separate production-deadline probe. macOS line coverage was 91.65%. The history, RustSec, license, source, migration and OpenAPI checks passed.
 
 ### DOC-001 — Reconcile user/operator/developer documentation
 
-- Status: `BLOCKED` by CI-001
+- Status: `READY`
 - Owner: documentation integrator
 - Affected paths: README, `docs/API.md`, `docs/MCP.md`, `docs/CODEX_SETUP.md`, `docs/IOS.md`, Mac docs, `docs/TAGS.md`, scoped AGENTS files
 - Dependencies: CI-001

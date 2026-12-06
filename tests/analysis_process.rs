@@ -1,16 +1,23 @@
 #![cfg(unix)]
 
+#[allow(
+    dead_code,
+    reason = "this suite connects to the embedded bridge instead of MCP STDIO serve"
+)]
+#[path = "support/mcp.rs"]
+mod mcp;
 mod support;
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use mcp::Mcp;
 use serde_json::{Value, json};
 use support::{Rest, Sandbox, fixture_command};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -180,8 +187,12 @@ impl Fixture {
                     break;
                 }
                 if let Some(status) = fixture.server.0.try_wait().unwrap() {
-                    let stderr = fs::read_to_string(fixture.control.join("server.err")).unwrap();
-                    panic!("temporary CLI server exited ({status}): {stderr}");
+                    let stderr_bytes = fs::metadata(fixture.control.join("server.err"))
+                        .ok()
+                        .map(|file| file.len());
+                    panic!(
+                        "temporary CLI server exited ({status}); stderr bytes: {stderr_bytes:?}"
+                    );
                 }
                 sleep(Duration::from_millis(20)).await;
             }
@@ -201,13 +212,17 @@ impl Fixture {
 
     async fn start_request(&self, route: &str, content_type: &str, body: &[u8]) -> TcpStream {
         let address = self.addr();
-        let mut socket = TcpStream::connect(address).await.unwrap();
-        socket.write_all(format!(
-            "POST /api/v1/items/{route} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            self.bearer, body.len()
-        ).as_bytes()).await.unwrap();
-        socket.write_all(body).await.unwrap();
-        socket
+        timeout(Duration::from_secs(8), async {
+            let mut socket = TcpStream::connect(address).await.expect("connect fixture HTTP socket");
+            socket.write_all(format!(
+                "POST /api/v1/items/{route} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                self.bearer, body.len()
+            ).as_bytes()).await.expect("write fixture HTTP headers");
+            socket.write_all(body).await.expect("write fixture HTTP request body");
+            socket
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out opening fixture HTTP request for {route}"))
     }
 
     async fn start_photo(&self) -> TcpStream {
@@ -304,9 +319,10 @@ impl Fixture {
         }
     }
 
-    fn bridge(&self) -> Bridge {
+    fn bridge(&self) -> Mcp {
         let working_dir = Sandbox::new();
-        let mut child = fixture_command(&self.executable, working_dir.path())
+        let mut command = fixture_command(&self.executable, working_dir.path());
+        command
             .env("PATH", &self.bin)
             .args([
                 "--host",
@@ -316,27 +332,8 @@ impl Fixture {
                 "--data-dir",
             ])
             .arg(&self.data)
-            .args(["mcp", "connect"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let mut bridge = Bridge {
-            input: child.stdin.take().unwrap(),
-            output: BufReader::new(child.stdout.take().unwrap()),
-            _process: Process(child),
-            _working_dir: working_dir,
-        };
-        bridge.send(json!({
-            "jsonrpc":"2.0","id":1,"method":"initialize","params":{
-                "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"analysis-fixture","version":"1"}
-            }
-        }));
-        let initialized = bridge.read();
-        assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
-        bridge.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
-        bridge
+            .args(["mcp", "connect"]);
+        Mcp::spawn(command, working_dir, Some(check_mcp_frame))
     }
 }
 
@@ -380,42 +377,14 @@ fn assert_http(result: (u16, Value), status: u16, code: &str) {
     );
 }
 
-struct Bridge {
-    _process: Process,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-    _working_dir: Sandbox,
+fn check_mcp_frame(frame: &[u8]) {
+    let wire = std::str::from_utf8(frame).expect("fixture MCP wire frame must be UTF-8");
+    assert!(!wire.contains(DIAGNOSTIC));
+    assert!(!wire.contains(ENV_VALUE));
 }
 
-impl Bridge {
-    fn send(&mut self, value: Value) {
-        writeln!(self.input, "{value}").unwrap();
-        self.input.flush().unwrap();
-    }
-
-    fn read(&mut self) -> Value {
-        let mut line = String::new();
-        assert_ne!(
-            self.output.read_line(&mut line).unwrap(),
-            0,
-            "MCP bridge ended before responding"
-        );
-        assert!(!line.contains(DIAGNOSTIC));
-        assert!(!line.contains(ENV_VALUE));
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn analyze(&mut self, request_id: u64, photo: &Path) -> Value {
-        self.send(json!({
-            "jsonrpc":"2.0","id":request_id,"method":"tools/call","params":{
-                "name":"wardrobe.analyze_item_photo","arguments":{"image_path":photo}
-            }
-        }));
-        let response = self.read();
-        assert_eq!(response["id"], request_id);
-        assert!(response.get("result").is_some(), "{response}");
-        response["result"].clone()
-    }
+fn analyze_mcp(mcp: &mut Mcp, photo: &Path) -> Value {
+    mcp.tool("wardrobe.analyze_item_photo", json!({"image_path":photo}))
 }
 
 struct Receipt {
@@ -515,7 +484,7 @@ async fn successful_and_failed_analysis_are_shared_by_http_and_actual_mcp() {
     );
     assert_eq!(success["suggestion"]["name"], "Synthetic photo suggestion");
     assert_eq!(success["suggestion"]["production_date"], "2024");
-    let result = mcp.analyze(2, &photo);
+    let result = analyze_mcp(&mut mcp, &photo);
     assert_ne!(result["isError"], true, "{result}");
     assert_eq!(
         result["structuredContent"]["suggestion"],
@@ -523,7 +492,7 @@ async fn successful_and_failed_analysis_are_shared_by_http_and_actual_mcp() {
     );
     fixture.clean_scratch().await;
 
-    for (request_id, mode) in [(3, "invalid"), (4, "oversize"), (5, "failure")] {
+    for mode in ["invalid", "oversize", "failure"] {
         fixture.set_mode(mode);
         let result = timeout(
             Duration::from_secs(8),
@@ -532,7 +501,7 @@ async fn successful_and_failed_analysis_are_shared_by_http_and_actual_mcp() {
         .await
         .unwrap();
         assert_http(result, 502, "ANALYSIS_FAILED");
-        let result = mcp.analyze(request_id, &photo);
+        let result = analyze_mcp(&mut mcp, &photo);
         assert_eq!(result["isError"], true, "{result}");
         assert_eq!(
             result["structuredContent"]["error"]["code"],
@@ -549,7 +518,7 @@ async fn successful_and_failed_analysis_are_shared_by_http_and_actual_mcp() {
     .await
     .unwrap();
     assert_http(unavailable, 503, "ANALYSIS_UNAVAILABLE");
-    let unavailable = mcp.analyze(6, &photo);
+    let unavailable = analyze_mcp(&mut mcp, &photo);
     assert_eq!(unavailable["isError"], true, "{unavailable}");
     assert_eq!(
         unavailable["structuredContent"]["error"]["code"],
@@ -596,16 +565,12 @@ async fn overload_and_cancellation_keep_permits_until_the_process_group_and_work
     let photo = fixture.control.join("valid-mcp-photo.png");
     fs::write(&photo, PNG).unwrap();
     let mut bridge = fixture.bridge();
-    let (bridge, overloaded) = timeout(
-        Duration::from_secs(5),
-        tokio::task::spawn_blocking(move || {
-            let response = bridge.analyze(2, &photo);
-            (bridge, response)
-        }),
-    )
-    .await
-    .expect("overloaded MCP request must return immediately")
-    .unwrap();
+    let started = Instant::now();
+    let overloaded = analyze_mcp(&mut bridge, &photo);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "overloaded MCP request must return immediately"
+    );
     assert_eq!(overloaded["isError"], true, "{overloaded}");
     assert_eq!(
         overloaded["structuredContent"]["error"]["code"],

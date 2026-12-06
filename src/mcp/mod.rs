@@ -1,5 +1,4 @@
-use std::io::{self, BufRead, BufReader as StdBufReader, BufWriter as StdBufWriter, Write};
-use std::net::Shutdown;
+use std::io::{self, BufRead, BufReader as StdBufReader, BufWriter as StdBufWriter, Read, Write};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -8,7 +7,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use tokio::io::{
-    AsyncBufReadExt, AsyncWriteExt, BufReader as AsyncBufReader, BufWriter as AsyncBufWriter,
+    AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader as AsyncBufReader,
+    BufWriter as AsyncBufWriter,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc};
@@ -339,38 +339,69 @@ pub async fn connect(config: &AppConfig) -> AppResult<()> {
             AppError::io(format!("connect to MCP TCP listener at {address}"), error)
         })?;
     bridge::authenticate_server(&mut stream, &key, port).await?;
-    let mut stream = stream
-        .into_std()
-        .map_err(|error| AppError::io("take MCP TCP stream", error))?;
-    stream
-        .set_nonblocking(false)
-        .map_err(|error| AppError::io("configure MCP TCP stream for STDIO forwarding", error))?;
-    let mut read_stream = stream
-        .try_clone()
-        .map_err(|error| AppError::io(format!("clone MCP TCP stream for {address}"), error))?;
+    let (mut reader, mut writer) = stream.into_split();
+    let (input, mut chunks) = mpsc::channel(1);
+    thread::Builder::new()
+        .name("mcp-connect-stdin".into())
+        .spawn(move || {
+            let mut stdin = io::stdin().lock();
+            let mut buffer = [0; 8192];
+            loop {
+                match stdin.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(size) => {
+                        if input.blocking_send(Ok(buffer[..size].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        let _ = input.blocking_send(Err(error));
+                        break;
+                    }
+                }
+            }
+        })
+        .map_err(|error| AppError::io("start MCP bridge stdin reader", error))?;
 
-    let output_thread = thread::spawn(move || -> AppResult<()> {
-        let stdout = io::stdout();
-        let mut stdout = stdout.lock();
-        io::copy(&mut read_stream, &mut stdout)
-            .map_err(|error| AppError::io("forward MCP responses to stdout", error))?;
-        stdout
-            .flush()
-            .map_err(|error| AppError::io("flush stdout", error))?;
-        Ok(())
-    });
-
-    let stdin = io::stdin();
-    let mut stdin = stdin.lock();
-    io::copy(&mut stdin, &mut stream)
-        .map_err(|error| AppError::io("forward MCP requests from stdin", error))?;
-    stream.shutdown(Shutdown::Write).map_err(|error| {
-        AppError::io(format!("shutdown MCP TCP write half for {address}"), error)
-    })?;
-
-    match output_thread.join() {
-        Ok(result) => result,
-        Err(_) => Err(AppError::config("MCP TCP bridge thread panicked")),
+    let requests = async {
+        while let Some(chunk) = chunks.recv().await {
+            let chunk = chunk.map_err(|error| AppError::io("read MCP bridge stdin", error))?;
+            writer
+                .write_all(&chunk)
+                .await
+                .map_err(|error| AppError::io("forward MCP requests to TCP", error))?;
+        }
+        writer
+            .shutdown()
+            .await
+            .map_err(|error| AppError::io("shut down MCP TCP write half", error))
+    };
+    let responses = async {
+        let mut buffer = [0; 8192];
+        loop {
+            let size = reader
+                .read(&mut buffer)
+                .await
+                .map_err(|error| AppError::io("read MCP TCP responses", error))?;
+            if size == 0 {
+                return Ok(());
+            }
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(&buffer[..size])
+                .and_then(|()| stdout.flush())
+                .map_err(|error| AppError::io("forward MCP responses to stdout", error))?;
+        }
+    };
+    tokio::pin!(responses);
+    tokio::select! {
+        result = &mut responses => result,
+        result = requests => {
+            result?;
+            // Local input EOF is a half-close. Deliver any remaining responses.
+            responses.await
+        }
     }
 }
 

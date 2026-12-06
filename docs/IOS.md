@@ -139,6 +139,10 @@ The Xcode project now includes:
 
 That keeps the MVP focused on trusted local-network connectivity without introducing a cloud auth stack.
 
+## Photos and privacy
+
+Item details and notes, tag data, and the trusted-device name and identifier used for pairing are sent to the backend configured in Connection for wardrobe and pairing features. Item records and photos or videos you attach are stored there. Photo analysis is optional: the selected image goes to that backend, and its operator controls whether the backend invokes its configured Codex CLI for suggestions. Ask the operator which analysis configuration is active and review its applicable service terms; this app does not set or characterize any provider's data-handling practices. The separate manual ChatGPT path is user-directed: you choose whether to upload a photo to your personal ChatGPT chat. The app stores its connection preferences in app-only `UserDefaults`, declared under Apple's [required-reason API rules](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype); the [privacy manifest data categories](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacycollecteddatatypes) describe the app data involved.
+
 ## Connection and session recovery
 
 Test Connection reads public health. A paired Apple client can also read authenticated server info. Enter a pairing code from the local operator, complete pairing and connect. The session renews every 30 seconds in the foreground.

@@ -789,3 +789,7 @@ Notes:
 ## SEC-057 — Recover interrupted media publications and deletions
 
 - DATA-003. Persist the intent of each media batch and pending deletion, scope cleanup to owned files, and reconcile interrupted operations on startup. A new forward-only migration is exercised from the prior schema. Test filesystem and database failure boundaries, live competing work, and restart idempotence.
+
+## SEC-065 — Validate unsigned Apple release products
+
+- REL-001. Populate app icons for iOS and Mac, preserve the installed app identity, scope ATS and sandbox capabilities, ship an accurate privacy declaration, and inspect Debug/Release product contents without using distribution credentials.

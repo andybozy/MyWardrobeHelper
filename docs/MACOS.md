@@ -26,6 +26,8 @@ Use **Go → Connection**, **Go → Items** or **Go → Tags** to switch section
 - **Add Item** offers **Choose Image File** for JPEG/PNG photo analysis. **Copy Bootstrap Prompt** copies the manual suggestion prompt to the Mac clipboard. Paste the resulting JSON, import it, and review the fields before creating the wardrobe item. [Suggestion workflows](IOS.md#manual-chatgpt-flow)
 - **Tags** looks up one registered tag in the backend. Choose its type, enter its identifier, and press Return or select **Resolve from Backend**.
 
+The app displays as **MyWardrobeHelper** and uses the existing bundle identifier for upgrades. [Apple product configuration and release checks](APPLE_RELEASE.md)
+
 ## Verification
 
 Run the [Xcode discovery commands](../AGENTS.md#required-baseline-commands) from the repository root. Compile the native app unsigned with the [Debug and Release commands](../EXECUTION_PLAN.md#unsigned-apple-builds). Run the focused window, command and clipboard tests with the following command. The rest of the same suite covers profile/session behavior and file import. The [iOS guide](IOS.md#verification-note) covers simulator and device builds.

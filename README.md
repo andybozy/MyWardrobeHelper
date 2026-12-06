@@ -222,6 +222,8 @@ cargo build --locked --release --all-features
 
 For Apple builds, discover the installed Xcode, Swift compiler and available destinations on the build Mac. Use unsigned generic destinations for compilation and a locally available simulator for tests. The [iOS guide](docs/IOS.md#verification-note) has the commands. Run CLI and HTTP checks with temporary data and a loopback listener as described in the [verification instructions](AGENTS.md#required-baseline-commands).
 
+On a Mac with Xcode, run `scripts/verify_apple_release.sh` to validate the installed app identity, icons, privacy manifest, local networking and sandbox entitlements in the iOS and macOS build products. [Apple build and release checks](docs/APPLE_RELEASE.md)
+
 ## Workflow
 
 - `TODO.md` contains unfinished top-level sections only.

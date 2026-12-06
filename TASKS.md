@@ -41,7 +41,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | DATA-001 | P1 | Correctness defect | DONE | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | DONE | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | DONE | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
-| DATA-004 | P1 | Correctness defect | READY | Server | DATA-003 | Real calendar-date validation |
+| DATA-004 | P1 | Correctness defect | IN PROGRESS | Server | DATA-003 | Real calendar-date validation |
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | DONE | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
@@ -50,7 +50,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | IOS-003 | P1 | Required behavior | DONE | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
 | MAC-002 | P1 | Required behavior | DONE | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
-| REL-001 | P1 | Release deficiency | IN PROGRESS | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
+| REL-001 | P1 | Release deficiency | DONE | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
 | CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
 | DOC-001 | P1 | Documentation defect | BLOCKED | Documentation | CI-001 | Accurate commands/contracts/status without local links |
 | DEP-001 | P2 | Technical debt | DEFERRED | Server/dependencies | CI-001 | Deliberate dependency and package-metadata maintenance |
@@ -511,7 +511,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### DATA-004 — Validate actual calendar dates
 
-- Status: `READY`
+- Status: `IN PROGRESS` in SEC-058
 - Owner: server service owner
 - Affected paths: date normalization/validation, API/MCP tests/docs; dependency change only if separately approved
 - Dependencies: DATA-003
@@ -609,13 +609,14 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### REL-001 — Establish Apple release readiness without deploying
 
-- Status: `IN PROGRESS` in SEC-065
+- Status: `DONE` in SEC-065
 - Owner: Apple release owner; project/settings have one owner
 - Affected paths: Xcode settings, entitlements, asset catalogs, privacy manifest if required, release docs; no credentials
 - Dependencies: MAC-002, IOS-001, IOS-002, IOS-003
 - Acceptance criteria: support/deployment policy documented; Debug/Release Info.plists and entitlements contain required local-network behavior; app icons compile; personal team is not required for unsigned validation; identifiers/names are intentional; archive validation commands are documented but no upload occurs.
 - Verification: unsigned iOS device/simulator and macOS Release builds, `plutil`/`codesign -d --entitlements :-` artifact inspection where applicable, Assets.car/icon check, privacy checklist.
 - Baseline evidence: 26.5 targets, hardcoded team, missing built ATS key, empty icon catalog, no Mac entitlement/release policy.
+- Completion evidence: 2026-12-06. scripts/verify_apple_release.sh exited 0 on Xcode 27.2 (27B52). Four unsigned products contained the original bundle ID, neutral display name, nested local-network ATS allowance, usable icons and privacy manifest. Two disposable ad-hoc Mac products passed effective entitlement checks. V-CONTRACT passed 48 native and 43 simulator tests, and all three iOS UI scenarios passed. No archive or distribution action was run.
 
 ### CI-001 — Add security, dependency, coverage, and contract maintenance gates
 

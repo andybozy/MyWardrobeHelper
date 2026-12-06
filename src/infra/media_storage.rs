@@ -1,12 +1,32 @@
+mod format;
+mod staging;
+mod video;
+
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::error::{AppError, AppResult};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
+use crate::error::{AppError, AppResult, MediaError, io_error_path};
 use crate::infra::{LogLevel, log_operation, private_fs};
+
+pub(crate) use format::{MediaFormat, detect_media_format};
+pub(crate) use staging::{CaptionSpool, MediaUpload, StagedMediaFile};
+
+pub(crate) const MAX_MEDIA_FILES: usize = 8;
+pub(crate) const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+pub(crate) const MAX_VIDEO_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const MAX_BATCH_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_MEDIA_BODY_BYTES: usize = 257 * 1024 * 1024;
+pub(crate) const MAX_ANALYSIS_BODY_BYTES: usize = 21 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct VerifiedMediaFile {
+    pub(crate) file: tokio::fs::File,
+    pub(crate) file_size_bytes: u64,
+    pub(crate) format: MediaFormat,
+}
 
 #[derive(Debug, Clone)]
 pub struct MediaStorage {
@@ -31,66 +51,121 @@ impl MediaStorage {
         original_filename: Option<&str>,
         bytes: &[u8],
     ) -> AppResult<StoredMediaFile> {
-        let safe_original = sanitize_filename(original_filename.unwrap_or("upload.bin"));
-        let extension = Path::new(&safe_original)
-            .extension()
-            .and_then(|value| value.to_str())
-            .filter(|value| !value.is_empty())
-            .unwrap_or("bin");
-        let stored_filename = format!("{}.{extension}", unique_stem());
-        let item_dir = self.item_directory(item_id)?;
-        for dir in [
-            &self.data_dir,
-            &self.data_dir.join("media"),
-            &self.data_dir.join("media/items"),
-            &item_dir,
-        ] {
-            private_fs::create_dir_all(dir).map_err(crate::error::io_error_path(
-                "create private media directory",
-                dir,
-            ))?;
-        }
-
-        let absolute_path = item_dir.join(&stored_filename);
-        let file = private_fs::open_options()
-            .write(true)
-            .create_new(true)
-            .open(&absolute_path)
-            .map_err(crate::error::io_error_path(
-                "create private media file",
-                &absolute_path,
-            ))?;
-        let mut file = tokio::fs::File::from_std(file);
-        let write = async {
-            file.write_all(bytes).await?;
-            file.flush().await
+        let mut upload = self.begin_upload(item_id, original_filename, None)?;
+        upload.write_chunk(bytes).await?;
+        let mut staged = upload.finish().await?;
+        staged.publish()?;
+        let stored = StoredMediaFile {
+            relative_file_path: staged.relative_file_path.clone(),
+            original_filename: staged.original_filename.clone(),
+            file_size_bytes: staged.file_size_bytes as i64,
         };
-        if let Err(error) = write.await {
-            drop(file);
-            let _ = tokio::fs::remove_file(&absolute_path).await;
-            return Err(crate::error::io_error_path(
-                "write media file",
-                &absolute_path,
-            )(error));
+        staged.retain();
+        Ok(stored)
+    }
+
+    pub(crate) fn begin_upload(
+        &self,
+        item_id: &str,
+        filename: Option<&str>,
+        declared_mime: Option<&str>,
+    ) -> AppResult<MediaUpload> {
+        let dir = self.item_directory(item_id)?;
+        self.prepare_media_root()?;
+        self.create_directory(&self.data_dir.join("media/items"))?;
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            directory.mode(0o700);
         }
+        let created = match directory.create(&dir) {
+            Ok(()) => true,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                private_fs::ensure_directory(&dir)
+                    .map_err(io_error_path("validate private item media directory", &dir))?;
+                false
+            }
+            Err(error) => {
+                return Err(io_error_path("create private item media directory", &dir)(
+                    error,
+                ));
+            }
+        };
+        MediaUpload::new(
+            &dir,
+            Some(format!("media/items/{item_id}")),
+            created,
+            filename,
+            declared_mime,
+        )
+    }
 
-        log_operation(
-            LogLevel::Info,
-            "media.storage",
-            "Stored item media on disk",
-            serde_json::json!({
-                "item_id": item_id,
-                "relative_file_path": format!("media/items/{item_id}/{stored_filename}"),
-                "original_filename": safe_original,
-                "file_size_bytes": bytes.len(),
-            }),
-        );
+    pub(crate) fn begin_analysis(
+        &self,
+        filename: Option<&str>,
+        declared_mime: Option<&str>,
+    ) -> AppResult<MediaUpload> {
+        self.create_directory(&self.data_dir)?;
+        let dir = self.data_dir.join("codex");
+        self.create_directory(&dir)?;
+        MediaUpload::new(&dir, None, false, filename, declared_mime)
+    }
 
-        Ok(StoredMediaFile {
-            relative_file_path: format!("media/items/{item_id}/{stored_filename}"),
-            original_filename: safe_original,
-            file_size_bytes: bytes.len() as i64,
+    pub(crate) fn caption_spool(&self) -> AppResult<CaptionSpool> {
+        self.prepare_media_root()?;
+        CaptionSpool::new(&self.data_dir.join("media"))
+    }
+
+    pub(crate) async fn open_verified(&self, relative_path: &str) -> AppResult<VerifiedMediaFile> {
+        let relative = validate_relative_path(relative_path)?;
+        let mut components = relative.components();
+        let has_item_prefix = components.next() == Some(Component::Normal("media".as_ref()))
+            && components.next() == Some(Component::Normal("items".as_ref()));
+        let _item = components.next();
+        let filename = components.next();
+        if !has_item_prefix
+            || components.next().is_some()
+            || !matches!(filename, Some(Component::Normal(name)) if !name.to_string_lossy().starts_with('.'))
+        {
+            return Err(MediaError::UnsupportedType.into());
+        }
+        let path = self.data_dir.join(&relative);
+        let file = self
+            .check_media_parents(&relative)
+            .and_then(|()| private_fs::open_read(&path))
+            .map_err(io_error_path("open verified media", &path))?;
+        let file_size_bytes = file
+            .metadata()
+            .map_err(io_error_path("read verified media metadata", &path))?
+            .len();
+        let mut file = tokio::fs::File::from_std(file);
+        let mut prefix = vec![0; file_size_bytes.min(format::MAX_SNIFF_BYTES as u64) as usize];
+        file.read_exact(&mut prefix)
+            .await
+            .map_err(io_error_path("read verified media header", &path))?;
+        let (format, classic) = source_format(&prefix).ok_or(MediaError::UnsupportedType)?;
+        if format.is_video() {
+            video::verify_video(&mut file, file_size_bytes, classic).await?;
+        }
+        file.rewind()
+            .await
+            .map_err(io_error_path("rewind verified media", &path))?;
+        Ok(VerifiedMediaFile {
+            file,
+            file_size_bytes,
+            format,
         })
+    }
+
+    fn prepare_media_root(&self) -> AppResult<()> {
+        self.create_directory(&self.data_dir)?;
+        self.create_directory(&self.data_dir.join("media"))
+    }
+
+    fn create_directory(&self, path: &Path) -> AppResult<()> {
+        private_fs::create_dir_all(path)
+            .map_err(io_error_path("create private media directory", path))
     }
 
     pub async fn read_relative(&self, relative_file_path: &str) -> AppResult<Vec<u8>> {
@@ -230,8 +305,8 @@ impl MediaStorage {
     }
 
     fn item_directory(&self, item_id: &str) -> AppResult<PathBuf> {
-        let mut components = Path::new(item_id).components();
-        if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
+        let item_path = Path::new(item_id);
+        if item_path.file_name() != Some(item_id.as_ref()) {
             return Err(AppError::invalid_argument(
                 "media item identifier must be a single path component",
             ));
@@ -250,6 +325,13 @@ impl MediaStorage {
         }
         Ok(())
     }
+}
+
+fn source_format(prefix: &[u8]) -> Option<(MediaFormat, bool)> {
+    if let Some(format) = detect_media_format(prefix) {
+        return Some((format, false));
+    }
+    video::looks_like_classic_quicktime(prefix).then_some((MediaFormat::QuickTime, true))
 }
 
 fn validate_relative_path(relative_file_path: &str) -> AppResult<PathBuf> {
@@ -272,32 +354,5 @@ fn validate_relative_path(relative_file_path: &str) -> AppResult<PathBuf> {
     Ok(path)
 }
 
-fn sanitize_filename(input: &str) -> String {
-    let mut sanitized = String::with_capacity(input.len());
-
-    for character in input.chars() {
-        if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
-            sanitized.push(character);
-        } else if !character.is_whitespace() {
-            sanitized.push('_');
-        }
-    }
-
-    if sanitized.is_empty() {
-        "upload.bin".to_string()
-    } else {
-        sanitized
-    }
-}
-
-fn unique_stem() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or(0);
-    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
-
-    format!("media-{millis}-{counter}")
-}
+#[cfg(test)]
+mod tests;

@@ -252,18 +252,9 @@ struct APIClient {
         _ upload: PendingMediaUpload,
         baseURL: URL
     ) async throws -> ItemPhotoAnalysisSuggestion {
-        var url = baseURL
-        ["api", "v1", "items", "analyze-photo"].forEach { segment in
-            url.appendPathComponent(segment)
-        }
-
-        let boundary = "MyWardrobeHelperAnalyzeBoundary-\(UUID().uuidString)"
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.httpBody = multipartBody(for: upload, boundary: boundary)
-
-        let data = try await performAuthorizedRequest(request, baseURL: baseURL)
+        let body = try await MultipartUpload.stage(uploads: [upload], purpose: .photoAnalysis)
+        let request = body.request(path: ["api", "v1", "items", "analyze-photo"], baseURL: baseURL)
+        let data = try await performAuthorizedUpload(request, body: body, baseURL: baseURL, progress: { _ in })
         let payload: ItemPhotoAnalysisResponse = try decode(data)
         return payload.suggestion
     }
@@ -343,6 +334,13 @@ struct APIClient {
         try await transport.data(request, baseURL: baseURL, authorized: true)
     }
 
+    func performAuthorizedUpload(
+        _ request: URLRequest, body: MultipartUpload, baseURL: URL,
+        progress: @escaping @MainActor @Sendable (MediaUploadProgress) -> Void
+    ) async throws -> Data {
+        try await transport.upload(request, body: body, baseURL: baseURL, progress: progress)
+    }
+
     private func sendRequest<Response: Decodable>(
         pathSegments: [String],
         method: String = "GET",
@@ -381,20 +379,6 @@ struct APIClient {
         } catch {
             throw APIClientError.decoding(error)
         }
-    }
-
-    private func multipartBody(for upload: PendingMediaUpload, boundary: String) -> Data {
-        var body = Data()
-        let lineBreak = "\r\n"
-
-        body.append(Data("--\(boundary)\(lineBreak)".utf8))
-        body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(upload.fileName)\"\(lineBreak)".utf8))
-        body.append(Data("Content-Type: \(upload.mimeType)\(lineBreak)\(lineBreak)".utf8))
-        body.append(upload.data)
-        body.append(Data(lineBreak.utf8))
-        body.append(Data("--\(boundary)--\(lineBreak)".utf8))
-
-        return body
     }
 
     private func troubleshootingMessage(

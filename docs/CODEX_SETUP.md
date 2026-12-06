@@ -83,7 +83,7 @@ That means the machine running the backend should satisfy:
 - `codex login status` succeeds
 - the `codex` binary is available on `PATH`
 
-The backend shells out to `codex exec --image ... --output-schema ...` and treats the structured final message as the source of truth for field suggestions.
+The backend validates one JPEG or PNG of up to 20 MiB, passes its private copy and the suggestion schema to the local Codex executable, and validates the structured reply. The MCP and HTTP analysis paths apply the same file policy.
 
 ## Personal ChatGPT fallback
 

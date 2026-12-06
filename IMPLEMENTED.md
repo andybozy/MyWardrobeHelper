@@ -757,3 +757,7 @@ Notes:
 ## SEC-053 — Apply partial updates consistently
 
 - PATCH-001. Apply the frozen tri-state contract to item, trip, packing entry and physical tag updates in REST, MCP and the Apple item form. Preserve independent concurrent edits and exercise all three field states.
+
+## SEC-054 — Stream and validate wardrobe media
+
+- MEDIA-001. Enforce the existing upload, analysis and download policy on the server and Apple clients. Keep requests bounded, publish a validated batch together and support seeking in videos.

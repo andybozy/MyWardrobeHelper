@@ -67,7 +67,7 @@ Representative operation record:
 Representative failed API request record:
 
 ```json
-{"timestamp_unix_ms":1764172000999,"stream":"operations","surface":"api","level":"warn","target":"http.request","message":"HTTP request completed","request_id":"http-1764172000990-9","method":"POST","path":"/api/v1/items/analyze-photo","status":400,"duration_ms":3,"error_code":"NO_IMAGE_FILE","error_message":"One image file is required for photo analysis"}
+{"timestamp_unix_ms":1764172000999,"stream":"operations","surface":"api","level":"warn","target":"http.request","message":"HTTP request completed","request_id":"http-1764172000990-9","method":"POST","path":"/api/v1/items/analyze-photo","status":400,"duration_ms":3,"error_code":"INVALID_FILE_COUNT"}
 ```
 
 Representative audit record:

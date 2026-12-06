@@ -1,6 +1,6 @@
 mod codex_item_analyzer;
 mod logging;
-mod media_storage;
+pub(crate) mod media_storage;
 pub(crate) mod private_fs;
 mod trusted_device_authority;
 

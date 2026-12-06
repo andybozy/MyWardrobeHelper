@@ -13,6 +13,12 @@ The repair reports each changed path with its previous and new octal modes. Keep
 
 There are separate JSONL operational and audit logs. Each log stream rotates after approximately 5 MiB and retains up to three older files beside the active log. The server redacts sensitive fields and recognizable credentials before writing logs or displaying older issue summaries. Keep the directory permissions private because diagnostic records may contain operational details.
 
+## Wardrobe media
+
+Uploads use private temporary files on the destination filesystem. The service validates every file before publishing the batch and recording it in SQLite. Cancelling an upload during staging releases its temporary files. The optional caption applies to the whole batch.
+
+Older media is checked again when opened. For example, a stored PNG recorded with a video extension is served as `image/png`. A file whose content the backend cannot verify returns HTTP 415. The operator can inspect the original file locally, convert it to a supported format and attach the converted copy. [Media formats and limits](API.md#media-upload-and-download)
+
 ## Upgrade a legacy CA
 
 An older local CA may omit the Key Usage extension required by strict TLS clients. If your client rejects that CA after upgrading, check and repair the stored modes. Stop the HTTP and MCP servers before changing the CA. Then read and verify the current public fingerprint on the server computer.

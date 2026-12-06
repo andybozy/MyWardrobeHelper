@@ -46,7 +46,7 @@ struct CreateItemView: View {
     #endif
     @State private var analysisMessage = "Select a photo to let Codex suggest item fields."
     @State private var analysisWarnings: [String] = []
-    @State private var isAnalyzing = false
+    @State private var analysisTask: Task<Void, Never>?
     @State private var bootstrapPrompt = ""
     @State private var manualImportContent = ""
     @State private var manualImportMessage = "Copy the reusable bootstrap prompt into your own ChatGPT chat, upload one item photo there, then paste the JSON response here."
@@ -72,11 +72,12 @@ struct CreateItemView: View {
 
                     PhotosPicker(
                         selection: $selectedAnalysisImage,
-                        matching: .images
+                        matching: .images,
+                        preferredItemEncoding: .compatible
                     ) {
                         Label("Select Photo", systemImage: "photo")
                     }
-                    .disabled(isAnalyzing)
+                    .disabled(analysisTask != nil)
 
                     #if os(macOS)
                     Button {
@@ -84,11 +85,12 @@ struct CreateItemView: View {
                     } label: {
                         Label("Choose Image File", systemImage: "folder")
                     }
-                    .disabled(isAnalyzing)
+                    .disabled(analysisTask != nil)
                     #endif
 
-                    if isAnalyzing {
-                        ProgressView("Analyzing photo")
+                    if analysisTask != nil {
+                        ProgressView()
+                        Button("Cancel Analysis") { analysisTask?.cancel() }
                     }
                 }
 
@@ -252,82 +254,55 @@ struct CreateItemView: View {
             .fileImporter(isPresented: $showsAnalysisFilePicker, allowedContentTypes: ApplePlatform.analysisPhotoTypes) { result in
                 switch result {
                 case let .success(url):
-                    Task {
-                        await analyzePhoto(at: url)
-                    }
+                    startAnalysis { try await PickerMediaImports.analysisPhoto(fromFile: url) }
                 case let .failure(error):
                     analysisMessage = error.localizedDescription
                     analysisWarnings = []
                 }
             }
             #endif
-            .onChange(of: selectedAnalysisImage) { _, newValue in
-                guard let newValue else {
-                    return
-                }
-
-                Task {
-                    await analyzePhoto(newValue)
-                    selectedAnalysisImage = nil
-                }
+            .onChange(of: selectedAnalysisImage) { _, item in
+                guard let item else { return }
+                startAnalysis { try await PickerMediaImports.analysisPhoto(from: item) }
+            }
+            .onDisappear {
+                analysisTask?.cancel()
             }
         }
     }
 
-    #if os(macOS)
-    private func analyzePhoto(at url: URL) async {
-        do {
-            let upload = try ApplePlatform.analysisPhoto(at: url)
-            await analyzePhoto(upload)
-        } catch {
-            analysisMessage = error.localizedDescription
-            analysisWarnings = []
-        }
-    }
-    #endif
-
-    private func analyzePhoto(_ pickerItem: PhotosPickerItem) async {
-        guard let data = try? await pickerItem.loadTransferable(type: Data.self) else {
-            analysisMessage = "The selected photo could not be loaded."
-            analysisWarnings = []
-            return
-        }
-
-        let type = pickerItem.supportedContentTypes.first
-        let mimeType = type?.preferredMIMEType ?? "image/jpeg"
-        let fileExtension = type?.preferredFilenameExtension ?? "jpg"
-        let upload = PendingMediaUpload(
-            data: data,
-            fileName: "analysis-\(UUID().uuidString).\(fileExtension)",
-            mimeType: mimeType,
-            caption: nil
-        )
-
-        await analyzePhoto(upload)
-    }
-
-    private func analyzePhoto(_ upload: PendingMediaUpload) async {
+    private func startAnalysis(prepare: @escaping @MainActor () async throws -> PendingMediaUpload) {
+        guard analysisTask == nil else { return }
         guard !baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             analysisMessage = "Save a backend URL in the Connection tab first."
             analysisWarnings = []
             return
         }
 
-        guard !isAnalyzing else { return }
-        isAnalyzing = true
-        defer { isAnalyzing = false }
-
-        do {
-            let suggestion = try await itemsViewModel.analyzeItemPhoto(
-                upload: upload,
-                baseURLString: baseURLString
-            )
-            applySuggestion(suggestion)
-            analysisMessage = suggestion.summary
-            analysisWarnings = suggestion.warnings
-        } catch {
-            analysisMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            analysisWarnings = []
+        analysisWarnings = []
+        analysisMessage = "Preparing photo"
+        analysisTask = Task {
+            defer {
+                selectedAnalysisImage = nil
+                analysisTask = nil
+            }
+            do {
+                let upload = try await prepare()
+                try Task.checkCancellation()
+                analysisMessage = "Analyzing photo"
+                let suggestion = try await itemsViewModel.analyzeItemPhoto(
+                    upload: upload,
+                    baseURLString: baseURLString
+                )
+                try Task.checkCancellation()
+                applySuggestion(suggestion)
+                analysisMessage = suggestion.summary
+                analysisWarnings = suggestion.warnings
+            } catch {
+                analysisMessage = Task.isCancelled || error is CancellationError
+                    ? "Photo analysis cancelled."
+                    : (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
         }
     }
 

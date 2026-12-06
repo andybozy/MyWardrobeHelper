@@ -175,6 +175,57 @@ nonisolated final class ServerTrustDelegate: NSObject, URLSessionDelegate, URLSe
     }
 }
 
+nonisolated private final class UploadTaskDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let progress: @Sendable (Int64) -> Void
+
+    init(progress: @escaping @Sendable (Int64) -> Void) {
+        self.progress = progress
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64, totalBytesExpectedToSend: Int64
+    ) {
+        progress(totalBytesSent)
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+@MainActor
+private final class UploadProgressReporter {
+    private let total: Int64
+    private let progress: @MainActor @Sendable (MediaUploadProgress) -> Void
+    private var sent: Int64 = 0
+    private var processing = false
+    var finished = false
+
+    init(total: Int64, progress: @escaping @MainActor @Sendable (MediaUploadProgress) -> Void) {
+        self.total = total
+        self.progress = progress
+        progress(.sending(sent: 0, total: total))
+    }
+
+    func update(_ reported: Int64) {
+        let bounded = min(reported, total)
+        guard !finished, bounded > sent else { return }
+        sent = bounded
+        progress(.sending(sent: sent, total: total))
+        if sent == total { markProcessing() }
+    }
+
+    func markProcessing() {
+        guard !finished, !processing else { return }
+        processing = true
+        progress(.processing)
+    }
+}
+
 @MainActor
 final class ServerTransport {
     static let shared = ServerTransport()
@@ -184,6 +235,11 @@ final class ServerTransport {
         let connection: ServerConnection
         let session: URLSession
         let epoch: UUID
+    }
+
+    private struct UploadExchange {
+        let body: MultipartUpload
+        let delegate: UploadTaskDelegate
     }
 
     private struct Opening {
@@ -367,7 +423,28 @@ final class ServerTransport {
         try await disconnect(baseURL: baseURL)
     }
 
+    func upload(
+        _ request: URLRequest, body: MultipartUpload, baseURL: URL,
+        progress: @escaping @MainActor @Sendable (MediaUploadProgress) -> Void
+    ) async throws -> Data {
+        try Task.checkCancellation()
+        let reporter = UploadProgressReporter(total: body.byteCount, progress: progress)
+        defer { reporter.finished = true }
+        let delegate = UploadTaskDelegate { reported in
+            Task { @MainActor in reporter.update(reported) }
+        }
+        let data = try await requestData(request, baseURL: baseURL, authorized: true, upload: UploadExchange(body: body, delegate: delegate))
+        reporter.markProcessing()
+        return data
+    }
+
     func data(_ request: URLRequest, baseURL: URL, authorized: Bool) async throws -> Data {
+        try await requestData(request, baseURL: baseURL, authorized: authorized, upload: nil)
+    }
+
+    private func requestData(
+        _ request: URLRequest, baseURL: URL, authorized: Bool, upload: UploadExchange?
+    ) async throws -> Data {
         let context = try currentContext(baseURL)
         guard authorized else {
             let response = try await perform(request, context: context)
@@ -376,7 +453,7 @@ final class ServerTransport {
         }
         try checkTerminalError()
         // Writes require an active session and the user may submit again after reconnecting.
-        let mayRetry = request.httpMethod == "GET" || request.httpMethod == "HEAD"
+        let mayRetry = upload == nil && (request.httpMethod == "GET" || request.httpMethod == "HEAD")
         let previous: DeviceSessionLeaseResponse
         if mayRetry && reconnectAllowed {
             previous = try await getLease(context)
@@ -386,7 +463,7 @@ final class ServerTransport {
             throw APIClientError.sessionRequired
         }
         do {
-            return try await perform(request, context: context, bearer: previous.sessionToken)
+            return try await perform(request, context: context, bearer: previous.sessionToken, upload: upload)
         } catch let error as APIClientError where error.canReopenLease {
             if mayRetry {
                 let renewed = try await replaceLease(previous, context: context)
@@ -578,7 +655,9 @@ final class ServerTransport {
         }
     }
 
-    private func perform(_ original: URLRequest, context: Context, bearer: String? = nil) async throws -> Data {
+    private func perform(
+        _ original: URLRequest, context: Context, bearer: String? = nil, upload: UploadExchange? = nil
+    ) async throws -> Data {
         try checkCurrent(context)
         guard let url = original.url, context.connection.origin.contains(url) else {
             throw APIClientError.profileNotActive
@@ -588,7 +667,7 @@ final class ServerTransport {
             request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         }
         do {
-            let data = try await Self.fetch(request, session: context.session, pinned: context.connection.pin != nil)
+            let data = try await Self.fetch(request, session: context.session, pinned: context.connection.pin != nil, upload: upload)
             try checkCurrent(context)
             return data
         } catch {
@@ -608,9 +687,16 @@ final class ServerTransport {
         opening = nil
     }
 
-    private static func fetch(_ request: URLRequest, session: URLSession, pinned: Bool) async throws -> Data {
+    private static func fetch(
+        _ request: URLRequest, session: URLSession, pinned: Bool, upload: UploadExchange? = nil
+    ) async throws -> Data {
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response): (Data, URLResponse)
+            if let upload {
+                (data, response) = try await session.upload(for: request, fromFile: upload.body.fileURL, delegate: upload.delegate)
+            } else {
+                (data, response) = try await session.data(for: request)
+            }
             guard let response = response as? HTTPURLResponse else { throw APIClientError.invalidResponse }
             guard 200 ..< 300 ~= response.statusCode else {
                 throw APIClientError.rejection(data, response: response)

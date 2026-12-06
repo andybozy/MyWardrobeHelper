@@ -41,10 +41,10 @@ The SwiftUI companion connects to the canonical Rust backend. The app verifies t
 
 `SEC-013` is now in place:
 
-- the app can select images and videos from the photo library
-- the app uploads media to `/api/v1/items/:id/media`
-- the item detail screen refreshes backend media metadata after upload
-- visible upload progress is shown while files are sent
+- select up to eight photos or videos for one item and optionally add a shared caption
+- JPEG, PNG, HEIC and HEIF images can be up to 20 MiB each. MP4 and MOV videos can be up to 128 MiB each. The combined files can be up to 256 MiB.
+- the app stages the selection in private temporary files, sends one upload and refreshes the item's media after success
+- the transfer reports bytes sent. Preparation and server processing have their own status. Cancel an in-progress selection or transfer to release its temporary files.
 
 `SEC-015` is now in place:
 

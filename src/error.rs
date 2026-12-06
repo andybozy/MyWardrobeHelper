@@ -8,6 +8,34 @@ use sqlx::Error as SqlxError;
 pub type AppResult<T> = Result<T, AppError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaError {
+    InvalidMultipart,
+    InvalidFileCount,
+    TooLarge,
+    UnsupportedType,
+}
+
+impl MediaError {
+    fn public_message(self) -> (&'static str, &'static str) {
+        match self {
+            Self::InvalidMultipart => (
+                "INVALID_MULTIPART",
+                "The multipart upload could not be read.",
+            ),
+            Self::InvalidFileCount => (
+                "INVALID_FILE_COUNT",
+                "The number of files is outside the allowed range.",
+            ),
+            Self::TooLarge => ("MEDIA_TOO_LARGE", "The upload exceeds the size limit."),
+            Self::UnsupportedType => (
+                "UNSUPPORTED_MEDIA_TYPE",
+                "The file content or declared media type is unsupported.",
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecurityError {
     SessionRequired,
     SessionExpired,
@@ -43,6 +71,7 @@ pub enum AppError {
     InvalidArgument(String),
     PairingInvalid,
     Security(SecurityError),
+    Media(MediaError),
     InvalidField {
         field: String,
         message: String,
@@ -76,6 +105,12 @@ impl From<SecurityError> for AppError {
     }
 }
 
+impl From<MediaError> for AppError {
+    fn from(error: MediaError) -> Self {
+        Self::Media(error)
+    }
+}
+
 impl AppError {
     pub fn invalid_field(field: impl Into<String>, message: impl Into<String>) -> Self {
         Self::InvalidField {
@@ -103,6 +138,10 @@ impl AppError {
                 None,
             ),
             Self::Security(error) => {
+                let (code, message) = error.public_message();
+                (code, message.into(), None)
+            }
+            Self::Media(error) => {
                 let (code, message) = error.public_message();
                 (code, message.into(), None)
             }
@@ -164,6 +203,7 @@ impl Display for AppError {
             }
             Self::PairingInvalid => write!(f, "invalid, expired or used pairing code"),
             Self::Security(error) => f.write_str(error.public_message().1),
+            Self::Media(error) => f.write_str(error.public_message().1),
             Self::NotFound { message, .. } | Self::Conflict { message } => f.write_str(message),
             Self::UseMoveEndpoint => {
                 f.write_str("Use the move operation to change the current location.")

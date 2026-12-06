@@ -1305,7 +1305,7 @@ fn tool_definitions() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "image_path": { "type": "string", "description": "Absolute or relative path to a local image file." }
+                    "image_path": { "type": "string", "description": "Absolute or relative path to a local JPEG or PNG file, up to 20 MiB." }
                 },
                 "required": ["image_path"]
             }),
@@ -1846,8 +1846,12 @@ mod tests {
                     "warnings":[]
                 }"#,
         ));
-        let image_path = sandbox.root.join("sample.jpg");
-        fs::write(&image_path, b"fake-image-bytes").expect("write sample image");
+        let image_path = sandbox.root.join("sample.txt");
+        fs::write(
+            &image_path,
+            include_bytes!("../../tests/fixtures/media/swatch.png"),
+        )
+        .expect("write sample image");
 
         let mut server = initialized_server(context);
         let response = runtime.block_on(server.handle_line(&format!(
@@ -1862,6 +1866,57 @@ mod tests {
         assert_eq!(
             response[0]["result"]["structuredContent"]["suggestion"]["category"],
             "Outerwear"
+        );
+    }
+
+    #[test]
+    fn analyze_item_photo_tool_rejects_nonimages_and_oversize_local_files() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let sandbox = McpSandbox::new();
+        let context = runtime
+            .block_on(sandbox.context_with_fake_codex(
+                r#"{"summary":"Unexpected analysis call","warnings":[]}"#,
+            ));
+        let invalid = sandbox.root.join("invalid.png");
+        fs::write(&invalid, b"plain text").unwrap();
+        let oversize = sandbox.root.join("oversize.png");
+        fs::write(
+            &oversize,
+            include_bytes!("../../tests/fixtures/media/swatch.png"),
+        )
+        .unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&oversize)
+            .unwrap()
+            .set_len(20 * 1024 * 1024 + 1)
+            .unwrap();
+
+        let mut server = initialized_server(context);
+        for (path, code) in [
+            (invalid, "UNSUPPORTED_MEDIA_TYPE"),
+            (oversize, "MEDIA_TOO_LARGE"),
+        ] {
+            let call = json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": "wardrobe.analyze_item_photo",
+                    "arguments": { "image_path": path },
+                },
+            });
+            let response = runtime.block_on(server.handle_line(&call.to_string()));
+            assert_eq!(response[0]["result"]["isError"], true);
+            let error = &response[0]["result"]["structuredContent"]["error"];
+            assert_eq!(error["code"], code);
+            assert!(!error.to_string().contains(&*sandbox.root.to_string_lossy()));
+        }
+        assert_eq!(
+            fs::read_dir(sandbox.data_dir.join("codex"))
+                .unwrap()
+                .count(),
+            0
         );
     }
 
@@ -1999,10 +2054,10 @@ mod tests {
                     &item.id,
                     NewItemMediaInput {
                         media_kind: String::new(),
-                        original_filename: Some("delete-mcp-coat.jpg".to_string()),
-                        mime_type: "image/jpeg".to_string(),
+                        original_filename: Some("delete-mcp-coat.png".to_string()),
+                        mime_type: "image/png".to_string(),
                         caption: None,
-                        bytes: b"fake-image-bytes".to_vec(),
+                        bytes: include_bytes!("../../tests/fixtures/media/swatch.png").to_vec(),
                     },
                 )
                 .await
@@ -2116,7 +2171,21 @@ mod tests {
     fn write_fake_codex_script(root: &Path, payload: &str) -> PathBuf {
         let script_path = root.join("fake-codex.sh");
         let script = format!(
-            "#!/bin/sh\noutput=\"\"\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--output-last-message\" ]; then\n    output=\"$2\"\n    shift 2\n    continue\n  fi\n  shift\n done\nprintf '%s' '{}' > \"$output\"\n",
+            r#"#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --image) image="$2"; shift ;;
+        --output-last-message) output="$2"; shift ;;
+    esac
+    shift
+done
+case "$image" in
+    *.png) test -s "$image" ;;
+    *) exit 1 ;;
+esac
+printf '%s' '{}' > "$output"
+"#,
             payload.replace('\'', "'\"'\"'")
         );
         fs::write(&script_path, script).expect("write fake codex script");

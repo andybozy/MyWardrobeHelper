@@ -275,4 +275,17 @@ fn contract_suggestion_and_session_serialization() {
     ] {
         assert_eq!(upload[schema_key], limits[fixture_key], "{schema_key}");
     }
+    let analysis = &spec["paths"]["/items/analyze-photo"]["post"]["x-media-policy"];
+    assert_eq!(analysis["maxFiles"], 1);
+    assert_eq!(analysis["imageBytes"], limits["image_bytes"]);
+    assert_eq!(analysis["bodyBytes"], limits["analysis_body_bytes"]);
+    assert_eq!(analysis["maxOverheadBytes"], 1_048_576);
+    assert_eq!(analysis["types"], json!(["image/jpeg", "image/png"]));
+    let download = &spec["x-media-download"];
+    assert_eq!(download["disposition"], "inline");
+    assert_eq!(download["contentTypeOptions"], "nosniff");
+    assert_eq!(
+        download["contentSecurityPolicy"],
+        "default-src 'none'; sandbox"
+    );
 }

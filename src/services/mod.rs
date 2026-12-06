@@ -1,4 +1,7 @@
 mod device_sessions;
+mod media;
+pub(crate) use crate::repositories::ItemMediaListing;
+pub(crate) use media::AttachedMediaBatch;
 pub mod operator_login;
 mod patch;
 
@@ -10,12 +13,11 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::domain::{
-    AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, EXTERNAL_ITEM_SUGGESTION_FORMAT,
-    HealthSnapshot, Item, ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location,
-    MoveItemInput, MoveItemResult, Movement, NewItem, NewItemMediaInput, NewLocation,
-    NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem, PairingApproval, PhysicalTag,
-    ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem, TrustedDevice,
-    TrustedDeviceBundle, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
+    CompletePairingInput, DeviceSession, EXTERNAL_ITEM_SUGGESTION_FORMAT, HealthSnapshot, Item,
+    ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location, MoveItemInput, MoveItemResult,
+    Movement, NewItem, NewLocation, NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem,
+    PairingApproval, PhysicalTag, ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem,
+    TrustedDevice, TrustedDeviceBundle, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
     UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
@@ -328,63 +330,6 @@ impl WardrobeService {
         Ok(())
     }
 
-    pub async fn attach_item_media(
-        &self,
-        item_id: &str,
-        input: NewItemMediaInput,
-    ) -> AppResult<ItemMedia> {
-        let item_id = require_identifier("item id", item_id)?;
-        if self.repository.get_item(item_id).await?.is_none() {
-            return Err(AppError::invalid_argument(format!(
-                "item `{item_id}` does not exist"
-            )));
-        }
-
-        let normalized = NewItemMediaInput {
-            media_kind: media_kind_from_mime(&input.mime_type)?.to_string(),
-            original_filename: input.original_filename.and_then(|value| {
-                let trimmed = value.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                }
-            }),
-            mime_type: input.mime_type.trim().to_string(),
-            caption: normalize_optional(input.caption),
-            bytes: input.bytes,
-        };
-
-        let stored_file = self
-            .media_storage
-            .store_item_media(
-                item_id,
-                normalized.original_filename.as_deref(),
-                &normalized.bytes,
-            )
-            .await?;
-
-        let media = self
-            .repository
-            .add_item_media(
-                &generate_id("media"),
-                item_id,
-                &normalized,
-                &stored_file.relative_file_path,
-            )
-            .await?;
-        audit(
-            "item.media.attach",
-            serde_json::json!({
-                "item_id": media.item_id,
-                "media_id": media.id,
-                "media_kind": media.media_kind,
-                "relative_file_path": media.relative_file_path,
-            }),
-        );
-        Ok(media)
-    }
-
     pub async fn delete_item_media(&self, item_id: &str, media_id: &str) -> AppResult<()> {
         let item_id = require_identifier("item id", item_id)?;
         if self.repository.get_item(item_id).await?.is_none() {
@@ -462,36 +407,6 @@ impl WardrobeService {
         }
 
         self.repository.list_item_movements(item_id).await
-    }
-
-    pub async fn analyze_item_photo(
-        &self,
-        input: AnalyzeItemPhotoInput,
-    ) -> AppResult<ItemPhotoAnalysisSuggestion> {
-        let normalized = AnalyzeItemPhotoInput {
-            original_filename: input.original_filename.and_then(|value| {
-                let trimmed = value.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                }
-            }),
-            mime_type: require_identifier("image mime type", &input.mime_type)?.to_string(),
-            bytes: input.bytes,
-        };
-
-        self.codex_item_analyzer.analyze_upload(normalized).await
-    }
-
-    pub async fn analyze_item_photo_path(
-        &self,
-        image_path: &str,
-    ) -> AppResult<ItemPhotoAnalysisSuggestion> {
-        let image_path = require_identifier("image path", image_path)?;
-        self.codex_item_analyzer
-            .analyze_path(std::path::PathBuf::from(image_path))
-            .await
     }
 
     pub async fn codex_item_analysis_status(&self) -> AppResult<String> {
@@ -1364,18 +1279,6 @@ fn normalize_identifier_optional(field: &str, value: Option<String>) -> AppResul
     }
 }
 
-fn media_kind_from_mime(mime_type: &str) -> AppResult<&'static str> {
-    if mime_type.starts_with("image/") {
-        Ok("image")
-    } else if mime_type.starts_with("video/") {
-        Ok("video")
-    } else {
-        Err(AppError::invalid_argument(format!(
-            "unsupported media type `{mime_type}`"
-        )))
-    }
-}
-
 fn normalize_tag_type(value: &str) -> AppResult<String> {
     let normalized = require_identifier("tag type", value)?.trim().to_lowercase();
     match normalized.as_str() {
@@ -1951,6 +1854,189 @@ mod tests {
         assert_eq!(updated.status.as_deref(), Some("ready"));
     }
 
+    async fn stage_media_fixture(
+        service: &WardrobeService,
+        item_id: &str,
+        filename: &str,
+    ) -> crate::infra::media_storage::StagedMediaFile {
+        let mut upload = service
+            .media_storage
+            .begin_upload(item_id, Some(filename), None)
+            .unwrap();
+        upload
+            .write_chunk(include_bytes!("../../tests/fixtures/media/swatch.png"))
+            .await
+            .unwrap();
+        upload.finish().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn media_batch_commits_all_files_with_one_caption_and_verified_downloads() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Media fixture"))
+            .await
+            .unwrap();
+        let files = vec![
+            stage_media_fixture(&service, &item.id, "first.jpg").await,
+            stage_media_fixture(&service, &item.id, "second.png").await,
+        ];
+        let private_path = files[0].relative_file_path.clone();
+        assert!(matches!(
+            service.open_verified_media(&private_path).await,
+            Err(AppError::NotFound {
+                code: "ITEM_MEDIA_NOT_FOUND",
+                ..
+            })
+        ));
+        let saved = service
+            .attach_staged_media(&item.id, files, Some("  Shared caption  ".into()))
+            .await
+            .unwrap();
+        assert_eq!(saved.caption.as_deref(), Some("Shared caption"));
+        let entries = service.list_item_media(&item.id).await.unwrap();
+        assert_eq!(entries.len(), 2);
+        for (index, entry) in entries.iter().enumerate() {
+            assert_eq!(entry.sort_order, index as i64);
+            assert_eq!(entry.caption.as_deref(), Some("Shared caption"));
+            assert!(entry.relative_file_path.ends_with(".png"));
+            assert_eq!(entry.mime_type, "image/png");
+            let inspected = service
+                .open_verified_media(&entry.relative_file_path)
+                .await
+                .unwrap();
+            assert_eq!(inspected.format.mime_type(), "image/png");
+            assert_eq!(inspected.file_size_bytes as i64, entry.file_size_bytes);
+        }
+        let mut listing = service.item_media_listing(&item.id).await.unwrap();
+        let later = stage_media_fixture(&service, &item.id, "later.png").await;
+        service
+            .attach_staged_media(&item.id, vec![later], None)
+            .await
+            .unwrap();
+        for entry in &entries {
+            assert_eq!(listing.next().await.unwrap().as_ref(), Some(entry));
+        }
+        assert!(listing.next().await.unwrap().is_none());
+        drop(listing);
+
+        let orphan = format!("media/items/{}/fixture-orphan.png", item.id);
+        crate::infra::private_fs::write_new(
+            &sandbox.data_dir.join(&orphan),
+            include_bytes!("../../tests/fixtures/media/swatch.png"),
+        )
+        .unwrap();
+        assert!(matches!(
+            service.open_verified_media(&orphan).await,
+            Err(AppError::NotFound {
+                code: "ITEM_MEDIA_NOT_FOUND",
+                ..
+            })
+        ));
+        fs::write(
+            sandbox.data_dir.join(&private_path),
+            b"unrecognized fixture data",
+        )
+        .unwrap();
+        assert!(matches!(
+            service.open_verified_media(&private_path).await,
+            Err(AppError::Media(crate::error::MediaError::UnsupportedType))
+        ));
+    }
+
+    #[tokio::test]
+    async fn media_batch_rolls_back_after_publication_or_database_commit_failure() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Media fixture"))
+            .await
+            .unwrap();
+        let first = stage_media_fixture(&service, &item.id, "first.png").await;
+        let second = stage_media_fixture(&service, &item.id, "second.png").await;
+        let first_path = sandbox.data_dir.join(&first.relative_file_path);
+        let occupied = sandbox.data_dir.join(&second.relative_file_path);
+        crate::infra::private_fs::write_new(&occupied, b"publication fixture sentinel").unwrap();
+        assert!(
+            service
+                .attach_staged_media(&item.id, vec![first, second], None)
+                .await
+                .is_err()
+        );
+        assert!(!first_path.exists());
+        assert_eq!(
+            fs::read(&occupied).unwrap(),
+            b"publication fixture sentinel"
+        );
+        assert!(service.list_item_media(&item.id).await.unwrap().is_empty());
+
+        let layout = AppLayout::from_data_dir(sandbox.data_dir.clone());
+        let mut db = crate::db::open_connection(&layout.database_file)
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE approved_fixture (id TEXT PRIMARY KEY NOT NULL);
+             CREATE TABLE failed_media_fixture (
+                id TEXT REFERENCES approved_fixture(id) DEFERRABLE INITIALLY DEFERRED
+             );
+             CREATE TRIGGER reject_media_commit AFTER INSERT ON item_media
+             BEGIN INSERT INTO failed_media_fixture VALUES (NEW.id); END;",
+        )
+        .execute(&mut db)
+        .await
+        .unwrap();
+        let file = stage_media_fixture(&service, &item.id, "commit.png").await;
+        let published_path = sandbox.data_dir.join(&file.relative_file_path);
+        assert!(
+            service
+                .attach_staged_media(&item.id, vec![file], None)
+                .await
+                .is_err()
+        );
+        assert!(!published_path.exists());
+        assert!(service.list_item_media(&item.id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn media_batch_cancelled_before_commit_removes_stage_and_rows() {
+        use std::time::Duration;
+
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Media fixture"))
+            .await
+            .unwrap();
+        let file = stage_media_fixture(&service, &item.id, "cancelled.png").await;
+        let final_path = sandbox.data_dir.join(&file.relative_file_path);
+        let stage_path = file.path().to_owned();
+        let mut connection = service.repository.connect().await.unwrap();
+        let mutable_guard = SqliteWardrobeRepository::begin_media_attachment(&mut connection)
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(40),
+                service.attach_staged_media(&item.id, vec![file], None),
+            )
+            .await
+            .is_err()
+        );
+        SqliteWardrobeRepository::commit_media_attachment(mutable_guard)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while stage_path.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!final_path.exists());
+        assert!(service.list_item_media(&item.id).await.unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn attach_and_list_item_media() {
         let sandbox = ServiceSandbox::new();
@@ -1984,7 +2070,7 @@ mod tests {
                     original_filename: Some("shell.jpg".to_string()),
                     mime_type: "image/jpeg".to_string(),
                     caption: Some("Front".to_string()),
-                    bytes: b"fake-image-bytes".to_vec(),
+                    bytes: include_bytes!("../../tests/fixtures/media/swatch.jpg").to_vec(),
                 },
             )
             .await
@@ -2023,7 +2109,7 @@ mod tests {
                     original_filename: Some("delete-shell.jpg".to_string()),
                     mime_type: "image/jpeg".to_string(),
                     caption: None,
-                    bytes: b"fake-image-bytes".to_vec(),
+                    bytes: include_bytes!("../../tests/fixtures/media/swatch.jpg").to_vec(),
                 },
             )
             .await
@@ -2068,7 +2154,7 @@ mod tests {
                     original_filename: Some("delete-coat.jpg".to_string()),
                     mime_type: "image/jpeg".to_string(),
                     caption: Some("Front".to_string()),
-                    bytes: b"fake-image-bytes".to_vec(),
+                    bytes: include_bytes!("../../tests/fixtures/media/swatch.jpg").to_vec(),
                 },
             )
             .await
@@ -2979,7 +3065,7 @@ mod tests {
             .analyze_item_photo(AnalyzeItemPhotoInput {
                 original_filename: Some("shirt.jpg".to_string()),
                 mime_type: "image/jpeg".to_string(),
-                bytes: b"fake-image-bytes".to_vec(),
+                bytes: include_bytes!("../../tests/fixtures/media/swatch.jpg").to_vec(),
             })
             .await
             .expect("photo analysis should succeed");

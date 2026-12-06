@@ -60,44 +60,7 @@ enum ApplePlatform {
 
     #if os(macOS)
     static let analysisPhotoTypes: [UTType] = [.jpeg, .png]
-    private static let analysisPhotoByteLimit = 20 * 1024 * 1024
-
-    static func analysisPhoto(at url: URL) throws -> PendingMediaUpload {
-        let granted = url.startAccessingSecurityScopedResource()
-        defer {
-            if granted { url.stopAccessingSecurityScopedResource() }
-        }
-
-        let resources = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard resources.isRegularFile == true,
-              let type = UTType(filenameExtension: url.pathExtension),
-              analysisPhotoTypes.contains(type),
-              let mime = type.preferredMIMEType else {
-            throw AnalysisFileError.unsupported
-        }
-        guard let size = resources.fileSize, size <= analysisPhotoByteLimit else {
-            throw AnalysisFileError.tooLarge
-        }
-
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let bytes = try file.read(upToCount: analysisPhotoByteLimit + 1) ?? Data()
-        guard bytes.count <= analysisPhotoByteLimit else {
-            throw AnalysisFileError.tooLarge
-        }
-        return PendingMediaUpload(data: bytes, fileName: url.lastPathComponent, mimeType: mime, caption: nil)
-    }
-
-    private enum AnalysisFileError: LocalizedError {
-        case unsupported, tooLarge
-
-        var errorDescription: String? {
-            switch self {
-            case .unsupported: "Choose a JPEG or PNG image."
-            case .tooLarge: "Choose an image no larger than 20 MiB."
-            }
-        }
-    }
+    static let itemMediaTypes: [UTType] = [.jpeg, .png, .heic, .heif, .mpeg4Movie, .quickTimeMovie]
     #endif
 
     static var destructiveToolbarPlacement: ToolbarItemPlacement {

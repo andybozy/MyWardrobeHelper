@@ -1,10 +1,11 @@
+pub(crate) mod media_transport;
 mod pairing_limit;
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use axum::extract::{
-    ConnectInfo, DefaultBodyLimit, Extension, FromRequest, Multipart, Path, Query, Request, State,
+    ConnectInfo, DefaultBodyLimit, Extension, FromRequest, Path, Query, Request, State,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -19,15 +20,16 @@ use crate::domain::patch::{
     PatchItemRequest, PatchPhysicalTagRequest, PatchTripItemRequest, PatchTripRequest,
 };
 use crate::domain::{
-    AnalyzeItemPhotoInput, CompletePairingInput, DeviceSession, DeviceSessionLease, Item,
-    ItemFilter, ItemMedia, ItemPhotoAnalysisSuggestion, Location, MoveItemInput, Movement, NewItem,
-    NewItemMediaInput, NewLocation, NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem,
-    OpenDeviceSessionRequest, PairingApproval, PhysicalTag, RefreshDeviceSessionRequest,
-    ResolvePhysicalTagInput, ResolvedPhysicalTag, SessionChallengeRequest,
-    SessionChallengeResponse, Trip, TripItem, TrustedDevice, TrustedDeviceBundle,
+    CompletePairingInput, DeviceSession, DeviceSessionLease, Item, ItemFilter, ItemMedia,
+    ItemPhotoAnalysisSuggestion, Location, MoveItemInput, Movement, NewItem, NewLocation,
+    NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem, OpenDeviceSessionRequest,
+    PairingApproval, PhysicalTag, RefreshDeviceSessionRequest, ResolvePhysicalTagInput,
+    ResolvedPhysicalTag, SessionChallengeRequest, SessionChallengeResponse, Trip, TripItem,
+    TrustedDevice, TrustedDeviceBundle,
 };
-use crate::error::{AppError, SecurityError};
+use crate::error::{AppError, AppResult, MediaError, SecurityError};
 use crate::infra::ResponseLogContext;
+use crate::infra::media_storage::MediaStorage;
 use crate::services::WardrobeService;
 
 pub use pairing_limit::PairingRateLimit;
@@ -96,11 +98,6 @@ struct TrustedDevicesListResponse {
 #[derive(Debug, Serialize)]
 struct DeviceSessionsListResponse {
     sessions: Vec<DeviceSessionResponse>,
-}
-
-#[derive(Debug, Serialize)]
-struct ItemMediaListResponse {
-    media: Vec<ItemMediaResponse>,
 }
 
 #[derive(Debug, Serialize)]
@@ -922,93 +919,85 @@ async fn list_item_movements_handler(
 async fn list_item_media_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-) -> Result<Json<ItemMediaListResponse>, ApiError> {
-    let media = state
+) -> Result<Response, ApiError> {
+    let list = state
         .context
         .service
-        .list_item_media(&id)
+        .item_media_listing(&id)
         .await
         .map_err(item_related_error(&id))?;
-
-    Ok(Json(ItemMediaListResponse {
-        media: media.into_iter().map(ItemMediaResponse::from).collect(),
-    }))
+    let body = media_transport::list_body(list);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 async fn upload_item_media_handler(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    mut multipart: Multipart,
-) -> Result<(StatusCode, Json<ItemMediaListResponse>), ApiError> {
-    let mut caption: Option<String> = None;
-    let mut uploads = Vec::new();
-
-    while let Some(field) = multipart.next_field().await.map_err(|_| {
-        ApiError::bad_request(
-            "INVALID_MULTIPART",
-            "Multipart upload could not be parsed".to_string(),
-            None,
-        )
-    })? {
-        let field_name = field.name().unwrap_or_default().to_string();
-        if field_name == "caption" {
-            caption = field.text().await.ok();
-            continue;
-        }
-
-        if field_name != "file" {
-            continue;
-        }
-
-        let mime_type = field
-            .content_type()
-            .map(str::to_string)
-            .unwrap_or_else(|| "application/octet-stream".to_string());
-        let original_filename = field.file_name().map(str::to_string);
-        let bytes = field.bytes().await.map_err(|_| {
-            ApiError::bad_request(
-                "INVALID_MULTIPART",
-                "Uploaded media bytes could not be read".to_string(),
-                None,
-            )
-        })?;
-
-        if bytes.is_empty() {
-            continue;
-        }
-
-        uploads.push(NewItemMediaInput {
-            media_kind: String::new(),
-            original_filename,
-            mime_type,
-            caption: caption.clone(),
-            bytes: bytes.to_vec(),
-        });
-    }
-
-    if uploads.is_empty() {
-        return Err(ApiError::bad_request(
-            "NO_MEDIA_FILES",
-            "At least one image or video file is required".to_string(),
-            None,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let service = &state.context.service;
+    if service
+        .get_item(&id)
+        .await
+        .map_err(ApiError::from)?
+        .is_none()
+    {
+        return Err(ApiError::not_found(
+            "ITEM_NOT_FOUND",
+            "Item not found",
+            Some(json!({"item_id": id})),
         ));
     }
+    let storage = MediaStorage::new(state.context.layout.root.clone());
+    let upload = media_transport::item_upload(request, &storage, &id, None)
+        .await
+        .map_err(ApiError::from)?;
+    let result = service
+        .attach_staged_media(&id, upload.files, upload.caption)
+        .await
+        .map_err(item_related_error(&id))?;
+    created_media_response(result)
+}
 
-    let mut created = Vec::new();
-    for upload in uploads {
-        let media = state
-            .context
-            .service
-            .attach_item_media(&id, upload)
-            .await
-            .map_err(item_related_error(&id))?;
-        created.push(ItemMediaResponse::from(media));
-    }
-
+fn created_media_response(
+    result: crate::services::AttachedMediaBatch,
+) -> Result<Response, ApiError> {
+    let metadata = result
+        .media
+        .into_iter()
+        .map(media_metadata_prefix)
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let body = media_transport::created_body(metadata, result.caption);
     Ok((
         StatusCode::CREATED,
-        Json(ItemMediaListResponse { media: created }),
-    ))
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+fn media_metadata_prefix(media: ItemMedia) -> AppResult<Vec<u8>> {
+    let mut object = serde_json::to_value(ItemMediaResponse::from(media))
+        .map_err(|_| AppError::config("serialize media metadata"))?;
+    object
+        .as_object_mut()
+        .expect("item media serializes as an object")
+        .remove("caption");
+    let mut prefix =
+        serde_json::to_vec(&object).map_err(|_| AppError::config("encode media metadata"))?;
+    prefix.pop();
+    prefix.extend_from_slice(b",\"caption\":");
+    Ok(prefix)
 }
 
 async fn delete_item_media_handler(
@@ -1027,16 +1016,16 @@ async fn delete_item_media_handler(
 
 async fn analyze_item_photo_handler(
     State(state): State<ApiState>,
-    multipart: Multipart,
+    request: Request,
 ) -> Result<Json<ItemPhotoAnalysisResponse>, ApiError> {
-    let upload = read_analysis_upload(multipart).await?;
+    let storage = MediaStorage::new(state.context.layout.root.clone());
+    let upload = media_transport::analysis_upload(request, &storage).await?;
     let suggestion = state
         .context
         .service
-        .analyze_item_photo(upload)
+        .analyze_staged_item_photo(upload)
         .await
         .map_err(ApiError::from)?;
-
     Ok(Json(ItemPhotoAnalysisResponse { suggestion }))
 }
 
@@ -1968,49 +1957,6 @@ fn item_media_related_error<'a>(
     }
 }
 
-async fn read_analysis_upload(mut multipart: Multipart) -> Result<AnalyzeItemPhotoInput, ApiError> {
-    while let Some(field) = multipart.next_field().await.map_err(|_| {
-        ApiError::bad_request(
-            "INVALID_MULTIPART",
-            "Multipart upload could not be parsed".to_string(),
-            None,
-        )
-    })? {
-        if field.name().unwrap_or_default() != "file" {
-            continue;
-        }
-
-        let mime_type = field
-            .content_type()
-            .map(str::to_string)
-            .unwrap_or_else(|| "application/octet-stream".to_string());
-        let original_filename = field.file_name().map(str::to_string);
-        let bytes = field.bytes().await.map_err(|_| {
-            ApiError::bad_request(
-                "INVALID_MULTIPART",
-                "Uploaded image bytes could not be read".to_string(),
-                None,
-            )
-        })?;
-
-        if bytes.is_empty() {
-            continue;
-        }
-
-        return Ok(AnalyzeItemPhotoInput {
-            original_filename,
-            mime_type,
-            bytes: bytes.to_vec(),
-        });
-    }
-
-    Err(ApiError::bad_request(
-        "NO_IMAGE_FILE",
-        "One image file is required for photo analysis".to_string(),
-        None,
-    ))
-}
-
 fn trip_related_error(trip_id: &str) -> impl Fn(AppError) -> ApiError + '_ {
     move |error| match error {
         AppError::InvalidArgument(message)
@@ -2037,6 +1983,18 @@ impl ApiError {
     }
 }
 
+pub(crate) fn media_error_response(error: AppError) -> Response {
+    ApiError::from(error).into_response()
+}
+
+pub(crate) fn media_error_status(error: MediaError) -> StatusCode {
+    match error {
+        MediaError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        MediaError::UnsupportedType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        MediaError::InvalidFileCount | MediaError::InvalidMultipart => StatusCode::BAD_REQUEST,
+    }
+}
+
 impl From<AppError> for ApiError {
     fn from(value: AppError) -> Self {
         let status = match &value {
@@ -2044,6 +2002,7 @@ impl From<AppError> for ApiError {
             | AppError::InvalidField { .. }
             | AppError::UseMoveEndpoint => StatusCode::BAD_REQUEST,
             AppError::NotFound { .. } => StatusCode::NOT_FOUND,
+            AppError::Media(error) => media_error_status(*error),
             AppError::Conflict { .. } => StatusCode::CONFLICT,
             AppError::Security(SecurityError::Forbidden) => StatusCode::FORBIDDEN,
             AppError::PairingInvalid | AppError::Security(_) => StatusCode::UNAUTHORIZED,
@@ -2108,6 +2067,24 @@ mod tests {
     use crate::services::WardrobeService;
 
     use super::*;
+
+    const TEST_JPEG: &[u8] = include_bytes!("../../tests/fixtures/media/swatch.jpg");
+    const TEST_PNG: &[u8] = include_bytes!("../../tests/fixtures/media/swatch.png");
+
+    fn media_fixture_request(boundary: &str, caption: Option<&str>) -> Vec<u8> {
+        let mut body = Vec::new();
+        if let Some(caption) = caption {
+            body.extend_from_slice(format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{caption}\r\n"
+            ).as_bytes());
+        }
+        body.extend_from_slice(format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"coat.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+        ).as_bytes());
+        body.extend_from_slice(TEST_JPEG);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        body
+    }
 
     #[tokio::test]
     async fn contract_router_matches_declared_operations() {
@@ -2550,9 +2527,7 @@ mod tests {
         let item_id = created_body["id"].as_str().unwrap().to_string();
 
         let boundary = "mwh-boundary";
-        let multipart_body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\nFront view\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"coat.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nfake-image-bytes\r\n--{boundary}--\r\n"
-        );
+        let multipart_body = media_fixture_request(boundary, Some("Front view"));
 
         let upload = app
             .clone()
@@ -2618,9 +2593,7 @@ mod tests {
         let item_id = created_body["id"].as_str().unwrap().to_string();
 
         let boundary = "mwh-delete-boundary";
-        let multipart_body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"coat.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nfake-image-bytes\r\n--{boundary}--\r\n"
-        );
+        let multipart_body = media_fixture_request(boundary, None);
 
         let upload = app
             .clone()
@@ -2716,9 +2689,7 @@ mod tests {
         );
 
         let boundary = "analysis-boundary";
-        let body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"coat.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nfake-image-bytes\r\n--{boundary}--\r\n"
-        );
+        let body = media_fixture_request(boundary, None);
         let response = app
             .oneshot(
                 Request::builder()
@@ -3617,17 +3588,39 @@ mod tests {
 
         let lease =
             open_fixture_session(&external, &device, "/api/v1/device-sessions", "https").await;
-        let media_root = context.layout.root.join("media");
-        tokio::fs::write(
-            media_root.join("auth-002-fixture.png"),
-            b"synthetic authorized media",
-        )
-        .await
-        .unwrap();
-        let media_path = "/media/auth-002-fixture.png";
+
+        let created = external
+            .clone()
+            .oneshot(device_session_request(
+                "POST",
+                "/api/v1/items",
+                peer,
+                Some(json!({"name":"Synthetic media fixture"})),
+                Some(&lease.session_token),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created = to_json(created.into_body()).await;
+        let item_id = created["id"].as_str().unwrap();
+        let media_item = context
+            .service
+            .attach_item_media(
+                item_id,
+                crate::domain::NewItemMediaInput {
+                    media_kind: String::new(),
+                    original_filename: Some("auth-002-fixture.png".into()),
+                    mime_type: "image/png".into(),
+                    caption: None,
+                    bytes: TEST_PNG.to_vec(),
+                },
+            )
+            .await
+            .unwrap();
+        let media_path = format!("/{}", media_item.relative_file_path);
         let missing_credentials = external
             .clone()
-            .oneshot(device_session_request("GET", media_path, peer, None, None))
+            .oneshot(device_session_request("GET", &media_path, peer, None, None))
             .await
             .unwrap();
         assert_api_error(
@@ -3640,7 +3633,7 @@ mod tests {
             .clone()
             .oneshot(device_session_request(
                 "GET",
-                media_path,
+                &media_path,
                 peer,
                 None,
                 Some(&lease.session_token),
@@ -3649,10 +3642,7 @@ mod tests {
             .unwrap();
         assert_eq!(media.status(), StatusCode::OK);
         assert_eq!(media.headers()[header::CACHE_CONTROL], "private, no-store");
-        assert!(
-            to_bytes(media.into_body(), 512).await.unwrap().as_ref()
-                == b"synthetic authorized media"
-        );
+        assert!(to_bytes(media.into_body(), 512).await.unwrap().as_ref() == TEST_PNG);
 
         let device_path = format!("/trusted-devices/{}", device.device.id);
         let revoke = app
@@ -3671,7 +3661,7 @@ mod tests {
         let rejected = external
             .oneshot(device_session_request(
                 "GET",
-                media_path,
+                &media_path,
                 peer,
                 None,
                 Some(&lease.session_token),

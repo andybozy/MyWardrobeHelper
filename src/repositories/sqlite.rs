@@ -6,9 +6,9 @@ use sqlx::{Connection, Row, Sqlite, SqliteConnection, Transaction};
 use crate::db;
 use crate::domain::{
     DeviceSession, HealthSnapshot, Item, ItemFilter, ItemMedia, Location, MoveItemInput,
-    MoveItemResult, Movement, NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag, NewTrip,
-    NewTripItem, PairingApproval, PhysicalTag, ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip,
-    TripItem, TrustedDevice, UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
+    MoveItemResult, Movement, NewItem, NewLocation, NewPhysicalTag, NewTrip, NewTripItem,
+    PairingApproval, PhysicalTag, ResolvePhysicalTagInput, ResolvedPhysicalTag, Trip, TripItem,
+    TrustedDevice, UpdateItemInput, UpdateTripInput, UpdateTripItemInput,
 };
 use crate::error::{AppError, AppResult};
 
@@ -36,6 +36,57 @@ const DEVICE_SESSION_ACTIVE: &str = "
     AND EXISTS (SELECT 1 FROM trusted_devices
                 WHERE id = device_sessions.device_id AND status = 'active')
 ";
+
+pub(crate) struct ItemMediaListing {
+    connection: SqliteConnection,
+    item_id: String,
+    previous: Option<(i64, String, String)>,
+}
+
+impl ItemMediaListing {
+    pub(crate) async fn next(&mut self) -> AppResult<Option<ItemMedia>> {
+        let (sort_order, created_at, id) = match &self.previous {
+            Some((sort_order, created_at, id)) => {
+                (Some(*sort_order), created_at.as_str(), id.as_str())
+            }
+            None => (None, "", ""),
+        };
+        let row = sqlx::query(
+            "SELECT id, item_id, media_kind, relative_file_path, original_filename, mime_type,
+                    file_size_bytes, duration_ms, width, height, caption, sort_order, created_at
+             FROM item_media WHERE id = (
+                SELECT id FROM item_media
+                WHERE item_id = ? AND (? IS NULL OR (sort_order, created_at, id) > (?, ?, ?))
+                ORDER BY sort_order, created_at, id LIMIT 1
+             )",
+        )
+        .bind(&self.item_id)
+        .bind(sort_order)
+        .bind(sort_order)
+        .bind(created_at)
+        .bind(id)
+        .fetch_optional(&mut self.connection)
+        .await
+        .map_err(|error| AppError::database("stream item media row", error))?;
+        let media = row.map(map_item_media_row).transpose()?;
+        if let Some(media) = &media {
+            self.previous = Some((media.sort_order, media.created_at.clone(), media.id.clone()));
+        }
+        Ok(media)
+    }
+}
+
+pub(crate) struct MediaAttachment<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) item_id: &'a str,
+    pub(crate) media_kind: &'a str,
+    pub(crate) relative_file_path: &'a str,
+    pub(crate) original_filename: &'a str,
+    pub(crate) mime_type: &'a str,
+    pub(crate) file_size_bytes: i64,
+    pub(crate) caption: Option<&'a str>,
+    pub(crate) sort_order: i64,
+}
 
 const ITEM_SELECT_COLUMNS: &str = "
     id, name, category, subcategory, brand, size, color_primary, color_secondary,
@@ -253,47 +304,127 @@ impl SqliteWardrobeRepository {
         row.map(map_item_row).transpose()
     }
 
-    pub async fn add_item_media(
-        &self,
-        media_id: &str,
+    pub(crate) async fn begin_media_attachment(
+        connection: &mut SqliteConnection,
+    ) -> AppResult<Transaction<'_, Sqlite>> {
+        connection
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|error| AppError::database("begin media attachment", error))
+    }
+
+    pub(crate) async fn commit_media_attachment(
+        transaction: Transaction<'_, Sqlite>,
+    ) -> AppResult<()> {
+        transaction
+            .commit()
+            .await
+            .map_err(|error| AppError::database("commit media attachment", error))
+    }
+
+    pub(crate) async fn item_exists_on(
+        connection: &mut SqliteConnection,
         item_id: &str,
-        input: &NewItemMediaInput,
-        relative_file_path: &str,
-    ) -> AppResult<ItemMedia> {
-        let mut connection = self.connect().await?;
-        let next_sort_order = sqlx::query_scalar::<_, i64>(
+    ) -> AppResult<bool> {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items WHERE id = ?)")
+            .bind(item_id)
+            .fetch_one(connection)
+            .await
+            .map_err(|error| AppError::database("verify media parent item", error))
+    }
+
+    pub(crate) async fn next_media_sort_order_on(
+        connection: &mut SqliteConnection,
+        item_id: &str,
+    ) -> AppResult<i64> {
+        sqlx::query_scalar(
             "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM item_media WHERE item_id = ?",
         )
         .bind(item_id)
-        .fetch_one(&mut connection)
+        .fetch_one(connection)
         .await
-        .map_err(|error| AppError::database("read next item media sort order", error))?;
+        .map_err(|error| AppError::database("read next item media sort order", error))
+    }
 
-        sqlx::query(
+    pub(crate) async fn insert_media_on(
+        connection: &mut SqliteConnection,
+        media: &MediaAttachment<'_>,
+    ) -> AppResult<String> {
+        // RETURNING one timestamp both confirms the insertion and avoids loading the shared caption.
+        sqlx::query_scalar(
             "INSERT INTO item_media (
                 id, item_id, media_kind, relative_file_path, original_filename, mime_type,
-                file_size_bytes, duration_ms, width, height, caption, sort_order
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                file_size_bytes, caption, sort_order
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             RETURNING created_at",
         )
-        .bind(media_id)
-        .bind(item_id)
-        .bind(&input.media_kind)
-        .bind(relative_file_path)
-        .bind(input.original_filename.as_deref().unwrap_or("upload.bin"))
-        .bind(&input.mime_type)
-        .bind(input.bytes.len() as i64)
-        .bind(Option::<i64>::None)
-        .bind(Option::<i64>::None)
-        .bind(Option::<i64>::None)
-        .bind(&input.caption)
-        .bind(next_sort_order)
-        .execute(&mut connection)
+        .bind(media.id)
+        .bind(media.item_id)
+        .bind(media.media_kind)
+        .bind(media.relative_file_path)
+        .bind(media.original_filename)
+        .bind(media.mime_type)
+        .bind(media.file_size_bytes)
+        .bind(media.caption)
+        .bind(media.sort_order)
+        .fetch_one(connection)
         .await
-        .map_err(|error| AppError::database("insert item media", error))?;
+        .map_err(|error| AppError::database("insert item media", error))
+    }
 
-        self.get_item_media(media_id).await?.ok_or_else(|| {
-            AppError::database("load item media after insert", sqlx::Error::RowNotFound)
-        })
+    pub(crate) async fn media_owner_by_relative_path(
+        &self,
+        relative_path: &str,
+    ) -> AppResult<Option<String>> {
+        let mut connection = self.connect().await?;
+        sqlx::query_scalar(
+            "SELECT media.item_id FROM item_media AS media
+             INNER JOIN items ON items.id = media.item_id
+             WHERE media.relative_file_path = ? COLLATE BINARY",
+        )
+        .bind(relative_path)
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| AppError::database("resolve committed media path", error))
+    }
+
+    pub(crate) async fn committed_media_after_error(
+        &self,
+        expected: &[ItemMedia],
+    ) -> AppResult<Vec<(String, String)>> {
+        let mut connection = self.connect().await?;
+        let mut query =
+            QueryBuilder::new("SELECT id, relative_file_path FROM item_media WHERE id IN (");
+        let mut ids = query.separated(", ");
+        for entry in expected {
+            ids.push_bind(&entry.id);
+        }
+        ids.push_unseparated(")");
+        query
+            .build_query_as()
+            .fetch_all(&mut connection)
+            .await
+            .map_err(|error| AppError::database("confirm media rows after commit error", error))
+    }
+
+    pub(crate) async fn start_item_media_listing(
+        &self,
+        item_id: &str,
+    ) -> AppResult<Option<ItemMediaListing>> {
+        let mut connection = self.connect().await?;
+        // The cursor owns the connection and releases this read snapshot when the stream drops.
+        sqlx::query("BEGIN DEFERRED")
+            .execute(&mut connection)
+            .await
+            .map_err(|error| AppError::database("begin streaming item media", error))?;
+        if !Self::item_exists_on(&mut connection, item_id).await? {
+            return Ok(None);
+        }
+        Ok(Some(ItemMediaListing {
+            connection,
+            item_id: item_id.into(),
+            previous: None,
+        }))
     }
 
     pub async fn list_item_media(&self, item_id: &str) -> AppResult<Vec<ItemMedia>> {
@@ -1425,23 +1556,6 @@ impl SqliteWardrobeRepository {
         .fetch_one(connection)
         .await
         .map_err(|error| AppError::database("check physical tag identifier", error))
-    }
-
-    async fn get_item_media(&self, id: &str) -> AppResult<Option<ItemMedia>> {
-        let mut connection = self.connect().await?;
-        let row = sqlx::query(
-            "SELECT
-                id, item_id, media_kind, relative_file_path, original_filename, mime_type,
-                file_size_bytes, duration_ms, width, height, caption, sort_order, created_at
-             FROM item_media
-             WHERE id = ?",
-        )
-        .bind(id)
-        .fetch_optional(&mut connection)
-        .await
-        .map_err(|error| AppError::database("get item media", error))?;
-
-        row.map(map_item_media_row).transpose()
     }
 
     async fn get_bound_entity_name(

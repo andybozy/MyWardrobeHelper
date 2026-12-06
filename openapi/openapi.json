@@ -12,6 +12,14 @@
     }
   ],
   "security": [{"deviceSession": []}],
+  "x-media-download": {
+    "url": "/{relative_file_path}",
+    "description": "Read the media path returned by the item media API, relative to the server origin. A device bearer or an authenticated local browser session is required.",
+    "disposition": "inline",
+    "contentTypeOptions": "nosniff",
+    "contentSecurityPolicy": "default-src 'none'; sandbox",
+    "videoRange": "single bytes range, 206 on success and 416 with Content-Range on failure"
+  },
   "paths": {
     "/device-sessions/challenge": {
       "post": {
@@ -158,6 +166,7 @@
       "post": {
         "summary": "Analyze an item photo and suggest item fields",
         "operationId": "analyzeItemPhoto",
+        "description": "Supply exactly one verified JPEG or PNG. Size limits include multipart overhead. See x-media-policy.",
         "x-access": "device",
         "security": [
           {"deviceSession": []},
@@ -204,6 +213,7 @@
           "maxFiles": 1,
           "imageBytes": 20971520,
           "bodyBytes": 22020096,
+          "maxOverheadBytes": 1048576,
           "types": ["image/jpeg", "image/png"]
         }
       }
@@ -562,6 +572,7 @@
       "post": {
         "summary": "Upload media for one item",
         "operationId": "uploadItemMedia",
+        "description": "Repeat the file part for each attachment. The optional caption applies to the whole atomic batch. Missing or generic MIME declarations are resolved from the file contents.",
         "x-access": "device",
         "parameters": [
           {

@@ -10,12 +10,15 @@
 		C04500000000000000000014 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000A /* APIModels.swift */; };
 		C04500000000000000000015 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000B /* APIClient.swift */; };
 		C04500000000000000000016 /* MediaUploadClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000C /* MediaUploadClient.swift */; };
+		C0450000000000000000005B /* ItemDetailViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000005A /* ItemDetailViewModel.swift */; };
+		C04500000000000000000059 /* PickerMediaImports.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000058 /* PickerMediaImports.swift */; };
 		C04500000000000000000057 /* TrustedDeviceBundleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000056 /* TrustedDeviceBundleStore.swift */; };
 		C04500000000000000000055 /* ServerProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000054 /* ServerProfile.swift */; };
 		C04500000000000000000053 /* ServerTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000052 /* ServerTransport.swift */; };
 		C04500000000000000000051 /* ApplePlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000050 /* ApplePlatform.swift */; };
 		C0450000000000000000003A /* ItemFormSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04500000000000000000039 /* ItemFormSupport.swift */; };
 		C04500000000000000000017 /* contracts in Resources */ = {isa = PBXBuildFile; fileRef = C0450000000000000000000D /* contracts */; };
+		C054000000000000000000A2 /* media in Resources */ = {isa = PBXBuildFile; fileRef = C054000000000000000000A1 /* media */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -23,12 +26,15 @@
 		C0450000000000000000000A /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = APIModels.swift; path = MyWardrobeHelperiOS/Models/APIModels.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000B /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = APIClient.swift; path = MyWardrobeHelperiOS/Networking/APIClient.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000C /* MediaUploadClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaUploadClient.swift; path = MyWardrobeHelperiOS/Networking/MediaUploadClient.swift; sourceTree = SOURCE_ROOT; };
+		C0450000000000000000005A /* ItemDetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ItemDetailViewModel.swift; path = MyWardrobeHelperiOS/Features/Items/ItemDetailViewModel.swift; sourceTree = SOURCE_ROOT; };
+		C04500000000000000000058 /* PickerMediaImports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PickerMediaImports.swift; path = MyWardrobeHelperiOS/Features/Items/PickerMediaImports.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000056 /* TrustedDeviceBundleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TrustedDeviceBundleStore.swift; path = MyWardrobeHelperiOS/Services/TrustedDeviceBundleStore.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000054 /* ServerProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ServerProfile.swift; path = MyWardrobeHelperiOS/Models/ServerProfile.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000052 /* ServerTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ServerTransport.swift; path = MyWardrobeHelperiOS/Networking/ServerTransport.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000050 /* ApplePlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ApplePlatform.swift; path = MyWardrobeHelperiOS/Features/Connection/ApplePlatform.swift; sourceTree = SOURCE_ROOT; };
 		C04500000000000000000039 /* ItemFormSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ItemFormSupport.swift; path = MyWardrobeHelperiOS/Features/Items/ItemFormSupport.swift; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000D /* contracts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = contracts; path = ../../../tests/fixtures/contracts; sourceTree = SOURCE_ROOT; };
+		C054000000000000000000A1 /* media */ = {isa = PBXFileReference; lastKnownFileType = folder; name = media; path = ../../../tests/fixtures/media; sourceTree = SOURCE_ROOT; };
 		C0450000000000000000000E /* MyWardrobeHelperContractTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MyWardrobeHelperContractTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -84,12 +90,15 @@
 				C0450000000000000000000A /* APIModels.swift */,
 				C0450000000000000000000B /* APIClient.swift */,
 				C0450000000000000000000C /* MediaUploadClient.swift */,
+				C0450000000000000000005A /* ItemDetailViewModel.swift */,
+				C04500000000000000000058 /* PickerMediaImports.swift */,
 				C04500000000000000000056 /* TrustedDeviceBundleStore.swift */,
 				C04500000000000000000054 /* ServerProfile.swift */,
 				C04500000000000000000052 /* ServerTransport.swift */,
 				C04500000000000000000050 /* ApplePlatform.swift */,
 				C04500000000000000000039 /* ItemFormSupport.swift */,
 				C0450000000000000000000D /* contracts */,
+				C054000000000000000000A1 /* media */,
 			);
 			name = "Shared contract inputs";
 			sourceTree = "<group>";
@@ -185,6 +194,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C04500000000000000000017 /* contracts in Resources */,
+				C054000000000000000000A2 /* media in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -205,6 +215,8 @@
 				C04500000000000000000014 /* APIModels.swift in Sources */,
 				C04500000000000000000015 /* APIClient.swift in Sources */,
 				C04500000000000000000016 /* MediaUploadClient.swift in Sources */,
+				C0450000000000000000005B /* ItemDetailViewModel.swift in Sources */,
+				C04500000000000000000059 /* PickerMediaImports.swift in Sources */,
 				C04500000000000000000057 /* TrustedDeviceBundleStore.swift in Sources */,
 				C04500000000000000000055 /* ServerProfile.swift in Sources */,
 				C04500000000000000000053 /* ServerTransport.swift in Sources */,

@@ -7,10 +7,10 @@ final class ItemDetailViewModel: ObservableObject {
     @Published var media: [ItemMediaRecord] = []
     @Published var isLoading = false
     @Published var isSaving = false
-    @Published var isUploading = false
     @Published var isDeletingItem = false
     @Published var deletingMediaIDs: Set<String> = []
-    @Published var uploadProgress: Double = 0
+    @Published private(set) var uploadProgress: MediaUploadProgress?
+    @Published private(set) var mediaTransferMessage: String?
     @Published var message = "Item detail has not loaded yet."
 
     private(set) var lastFormError: ServerErrorBody?
@@ -89,37 +89,43 @@ final class ItemDetailViewModel: ObservableObject {
     func uploadMedia(
         itemID: String,
         baseURLString: String,
-        uploads: [PendingMediaUpload]
+        caption: String?,
+        prepare: @MainActor () async throws -> [PendingMediaUpload]
     ) async {
-        guard !uploads.isEmpty else {
-            message = "Select at least one image or video first."
-            return
-        }
+        guard uploadProgress == nil else { return }
+        mediaTransferMessage = nil
+        uploadProgress = .preparing
+        defer { uploadProgress = nil }
 
-        isUploading = true
-        uploadProgress = 0
-        defer {
-            isUploading = false
-            uploadProgress = 0
-        }
-
+        var startedUpload = false
         do {
             let baseURL = try apiClient.normalizedBaseURL(from: baseURLString)
-            _ = try await mediaUploadClient.uploadItemMedia(
+            let uploads = try await prepare()
+            try Task.checkCancellation()
+            startedUpload = true
+            let created = try await mediaUploadClient.uploadItemMedia(
                 itemID: itemID,
                 uploads: uploads,
-                baseURL: baseURL
-            ) { [weak self] progress, text in
-                Task { @MainActor [weak self] in
-                    self?.uploadProgress = progress
-                    self?.message = text
-                }
+                baseURL: baseURL,
+                caption: caption
+            ) { [weak self] progress in
+                self?.uploadProgress = progress
             }
 
-            await loadItem(id: itemID, baseURLString: baseURLString)
-            message = "Uploaded \(uploads.count) media file(s) to the backend."
+            try Task.checkCancellation()
+            let existingIDs = Set(media.map(\.id))
+            media.append(contentsOf: created.filter { !existingIDs.contains($0.id) })
+            mediaTransferMessage = created.count == 1
+                ? "Uploaded one media file."
+                : "Uploaded \(created.count) media files."
         } catch {
-            message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            if Task.isCancelled || error is CancellationError {
+                mediaTransferMessage = startedUpload
+                    ? "Upload stopped. Reopen this item to check the server result."
+                    : "Media selection cancelled."
+            } else {
+                mediaTransferMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
         }
     }
 

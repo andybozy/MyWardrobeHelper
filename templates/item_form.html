@@ -16,7 +16,7 @@
         <form id="item-photo-analysis-form" class="upload-form" data-analysis-endpoint="{{ analysis_api_url }}" data-csrf-token="{{ csrf_token }}">
             <label>
                 <span>Photo</span>
-                <input id="item-photo-analysis-input" type="file" name="file" accept="image/*" required>
+                <input id="item-photo-analysis-input" type="file" name="file" accept="image/jpeg,image/png" required>
             </label>
             <button type="submit">Analyze photo</button>
         </form>

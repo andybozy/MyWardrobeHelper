@@ -10,6 +10,12 @@ struct ItemDetailView: View {
 
     @StateObject private var viewModel = ItemDetailViewModel()
     @State private var selectedMediaItems: [PhotosPickerItem] = []
+    @State private var mediaCaption = ""
+    @State private var mediaTransferTask: Task<Void, Never>?
+    @State private var mediaPickerError: String?
+    #if os(macOS)
+    @State private var showsMediaFilePicker = false
+    #endif
     @State private var isPresentingEditSheet = false
     @State private var isPresentingDeleteConfirmation = false
 
@@ -106,20 +112,7 @@ struct ItemDetailView: View {
                         }
                     }
 
-                    PhotosPicker(
-                        selection: $selectedMediaItems,
-                        maxSelectionCount: 6,
-                        matching: .any(of: [.images, .videos])
-                    ) {
-                        Label("Select Photos or Videos", systemImage: "photo.on.rectangle")
-                    }
-
-                    if viewModel.isUploading {
-                        ProgressView(value: viewModel.uploadProgress)
-                        Text(viewModel.message)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+                    mediaUploadControls
                 }
             } else {
                 Section("Status") {
@@ -186,47 +179,97 @@ struct ItemDetailView: View {
         } message: {
             Text("This removes the item, its media metadata, attached media files, and cascaded packing or movement records from the backend.")
         }
-        .onChange(of: selectedMediaItems) { _, newItems in
-            guard !newItems.isEmpty else {
-                return
+        #if os(macOS)
+        .fileImporter(
+            isPresented: $showsMediaFilePicker,
+            allowedContentTypes: ApplePlatform.itemMediaTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case let .success(urls):
+                startMediaTransfer { try await PickerMediaImports.itemMedia(fromFiles: urls) }
+            case let .failure(error):
+                mediaPickerError = error.localizedDescription
             }
-
-            Task {
-                let uploads = await buildUploads(from: newItems)
-                selectedMediaItems = []
-                await viewModel.uploadMedia(
-                    itemID: itemID,
-                    baseURLString: baseURLString,
-                    uploads: uploads
-                )
-            }
+        }
+        #endif
+        .onChange(of: selectedMediaItems) { _, items in
+            guard !items.isEmpty else { return }
+            startMediaTransfer { try await PickerMediaImports.itemMedia(from: items) }
+        }
+        .onDisappear {
+            mediaTransferTask?.cancel()
         }
     }
 
-    private func buildUploads(from pickerItems: [PhotosPickerItem]) async -> [PendingMediaUpload] {
-        var uploads: [PendingMediaUpload] = []
+    @ViewBuilder
+    private var mediaUploadControls: some View {
+        TextField("Caption for the selected files (optional)", text: $mediaCaption)
+            .disabled(mediaTransferTask != nil)
 
-        for item in pickerItems {
-            guard let data = try? await item.loadTransferable(type: Data.self) else {
-                continue
+        PhotosPicker(
+            selection: $selectedMediaItems,
+            maxSelectionCount: MediaUploadLimits.maximumFiles,
+            matching: .any(of: [.images, .videos]),
+            preferredItemEncoding: .current
+        ) {
+            Label("Select Photos or Videos", systemImage: "photo.on.rectangle")
+        }
+        .disabled(mediaTransferTask != nil)
+
+        #if os(macOS)
+        Button {
+            showsMediaFilePicker = true
+        } label: {
+            Label("Choose Media Files", systemImage: "folder")
+        }
+        .disabled(mediaTransferTask != nil)
+        #endif
+
+        if let progress = viewModel.uploadProgress {
+            switch progress {
+            case .preparing:
+                ProgressView("Preparing files")
+            case let .sending(sent, total):
+                if total > 0, sent >= 0 {
+                    ProgressView("Uploading files", value: Double(min(sent, total)), total: Double(total))
+                } else {
+                    ProgressView("Uploading files")
+                }
+            case .processing:
+                ProgressView("Waiting for the backend")
             }
-
-            let type = item.supportedContentTypes.first
-            let mimeType = type?.preferredMIMEType ?? "application/octet-stream"
-            let fileExtension = type?.preferredFilenameExtension ?? "bin"
-            let fileName = "upload-\(UUID().uuidString).\(fileExtension)"
-
-            uploads.append(
-                PendingMediaUpload(
-                    data: data,
-                    fileName: fileName,
-                    mimeType: mimeType,
-                    caption: nil
-                )
-            )
         }
 
-        return uploads
+        if mediaTransferTask != nil {
+            Button("Cancel Upload") { mediaTransferTask?.cancel() }
+        }
+
+        if let message = mediaPickerError ?? viewModel.mediaTransferMessage {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func startMediaTransfer(
+        prepare: @escaping @MainActor () async throws -> [PendingMediaUpload]
+    ) {
+        guard mediaTransferTask == nil else { return }
+        mediaPickerError = nil
+        let caption = mediaCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+        mediaTransferTask = Task {
+            defer {
+                selectedMediaItems = []
+                mediaTransferTask = nil
+            }
+            await viewModel.uploadMedia(
+                itemID: itemID,
+                baseURLString: baseURLString,
+                caption: caption.isEmpty ? nil : caption,
+                prepare: prepare
+            )
+        }
     }
 
     private func listLabel(_ values: [String]) -> String {

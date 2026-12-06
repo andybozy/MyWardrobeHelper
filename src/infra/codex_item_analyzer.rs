@@ -1,16 +1,14 @@
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use mime_guess::MimeGuess;
 use serde::Deserialize;
 use tokio::task;
 
-use crate::domain::{AnalyzeItemPhotoInput, ItemPhotoAnalysisSuggestion};
+use crate::domain::ItemPhotoAnalysisSuggestion;
 use crate::error::{AppError, AppResult};
-use crate::infra::private_fs;
+use crate::infra::{media_storage::StagedMediaFile, private_fs};
 
 const DEFAULT_CODEX_BIN: &str = "codex";
 const DEFAULT_CODEX_MODEL: &str = "gpt-5.4";
@@ -179,24 +177,18 @@ impl CodexItemAnalyzer {
             .map_err(|error| AppError::config(format!("wait for codex readiness check: {error}")))?
     }
 
-    pub async fn analyze_upload(
+    pub(crate) async fn analyze_staged(
         &self,
-        input: AnalyzeItemPhotoInput,
+        image: StagedMediaFile,
     ) -> AppResult<ItemPhotoAnalysisSuggestion> {
         let analyzer = self.clone();
-        task::spawn_blocking(move || analyzer.analyze_upload_blocking(input))
-            .await
-            .map_err(|error| AppError::config(format!("wait for codex photo analysis: {error}")))?
-    }
-
-    pub async fn analyze_path(
-        &self,
-        image_path: PathBuf,
-    ) -> AppResult<ItemPhotoAnalysisSuggestion> {
-        let analyzer = self.clone();
-        task::spawn_blocking(move || analyzer.analyze_path_blocking(image_path))
-            .await
-            .map_err(|error| AppError::config(format!("wait for codex photo analysis: {error}")))?
+        task::spawn_blocking(move || {
+            // The blocking worker owns the staged image until the child finishes.
+            let workspace = analyzer.prepare_workspace()?;
+            analyzer.run_analysis(&workspace.0, image.path())
+        })
+        .await
+        .map_err(|error| AppError::config(format!("wait for codex photo analysis: {error}")))?
     }
 
     fn check_ready_blocking(&self) -> AppResult<String> {
@@ -229,59 +221,25 @@ impl CodexItemAnalyzer {
         }
     }
 
-    fn analyze_upload_blocking(
-        &self,
-        input: AnalyzeItemPhotoInput,
-    ) -> AppResult<ItemPhotoAnalysisSuggestion> {
-        if !input.mime_type.starts_with("image/") {
-            return Err(AppError::invalid_argument(format!(
-                "photo analysis only supports image uploads, got `{}`",
-                input.mime_type
-            )));
+    fn prepare_workspace(&self) -> AppResult<AnalysisWorkspace> {
+        let run_root = self
+            .work_root
+            .join(format!("analysis-{:032x}", rand::random::<u128>()));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
         }
-
-        let run_root = self.prepare_run_root()?;
-        let extension = choose_extension(input.original_filename.as_deref(), &input.mime_type);
-        let image_path = run_root.join(format!("item-photo.{extension}"));
-        private_fs::write_new(&image_path, &input.bytes).map_err(|error| {
-            AppError::io(
-                format!("write analysis image {}", image_path.display()),
-                error,
-            )
-        })?;
-
-        self.run_analysis(&run_root, &image_path)
-    }
-
-    fn analyze_path_blocking(&self, image_path: PathBuf) -> AppResult<ItemPhotoAnalysisSuggestion> {
-        if !image_path.is_file() {
-            return Err(AppError::invalid_argument("image file does not exist"));
-        }
-
-        let mime_type = MimeGuess::from_path(&image_path)
-            .first_raw()
-            .unwrap_or("application/octet-stream");
-        if !mime_type.starts_with("image/") {
-            return Err(AppError::invalid_argument(format!(
-                "photo analysis only supports image files, got `{mime_type}`"
-            )));
-        }
-
-        let run_root = self.prepare_run_root()?;
-        self.run_analysis(&run_root, &image_path)
-    }
-
-    fn prepare_run_root(&self) -> AppResult<PathBuf> {
-        let run_root = self.work_root.join(format!("analysis-{}", unique_suffix()));
         private_fs::create_dir_all(&self.work_root)
-            .and_then(|()| private_fs::create_dir_all(&run_root))
+            .and_then(|()| builder.create(&run_root))
             .map_err(|error| {
                 AppError::io(
                     format!("create codex analysis directory {}", run_root.display()),
                     error,
                 )
             })?;
-        Ok(run_root)
+        Ok(AnalysisWorkspace(run_root))
     }
 
     fn run_analysis(
@@ -398,20 +356,12 @@ impl CodexItemAnalyzer {
     }
 }
 
-fn choose_extension(original_filename: Option<&str>, mime_type: &str) -> String {
-    original_filename
-        .and_then(|value| Path::new(value).extension())
-        .and_then(|value| value.to_str())
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| value.to_string())
-        .or_else(|| {
-            mime_type
-                .rsplit('/')
-                .next()
-                .filter(|value| !value.trim().is_empty())
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| "img".to_string())
+struct AnalysisWorkspace(PathBuf);
+
+impl Drop for AnalysisWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn summarize_process_output(stdout: &[u8], stderr: &[u8]) -> String {
@@ -435,16 +385,4 @@ fn truncate_message(message: &str) -> String {
     } else {
         format!("{}...", &message[..LIMIT])
     }
-}
-
-fn unique_suffix() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or(0);
-
-    format!("{millis}-{counter}")
 }

@@ -98,7 +98,7 @@ Tool output shape:
 Current filtering support:
 
 - `wardrobe.list_items` accepts optional `q`, `category`, `brand`, `season`, `current_location_id`, and `status` arguments
-- `wardrobe.analyze_item_photo` accepts a local `image_path` argument and returns structured item-field suggestions from the Codex-backed backend
+- `wardrobe.analyze_item_photo` accepts a local `image_path` for one JPEG or PNG of up to 20 MiB. The server verifies the content before sending its private copy to Codex and returns structured item-field suggestions
 - `wardrobe.create_item` and `wardrobe.update_item` now accept the richer lifecycle, acquisition, care, condition, fit, and usage-context metadata supported by the shared item model
 - `wardrobe.delete_item` and `wardrobe.delete_item_media` now expose destructive cleanup flows through the same backend service layer used by the browser UI and JSON API
 - `wardrobe.list_tags`, `wardrobe.get_tag`, `wardrobe.register_physical_tag`, and `wardrobe.resolve_physical_tag` expose live physical-tag operations through the same backend service layer used by the JSON API

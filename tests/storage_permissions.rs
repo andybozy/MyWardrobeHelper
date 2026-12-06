@@ -1,14 +1,15 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mywardrobehelper::db;
-use mywardrobehelper::domain::AnalyzeItemPhotoInput;
-use mywardrobehelper::infra::{CodexItemAnalyzer, MediaStorage};
+use mywardrobehelper::infra::MediaStorage;
+use serde_json::{Value, json};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, SqliteConnection};
 
@@ -46,7 +47,7 @@ impl Fixture {
         fixture
     }
 
-    fn command(&self, args: &[&str]) -> Output {
+    fn command_builder(&self, args: &[&str]) -> Command {
         let path = self.root.join("bin");
         let mut command = Command::new(env!("CARGO_BIN_EXE_mywardrobehelper"));
         for (name, _) in std::env::vars_os() {
@@ -58,7 +59,12 @@ impl Fixture {
             .env("PATH", path)
             .args(["--data-dir"])
             .arg(&self.data)
-            .args(args)
+            .args(args);
+        command
+    }
+
+    fn command(&self, args: &[&str]) -> Output {
+        self.command_builder(args)
             .output()
             .expect("run the storage fixture command")
     }
@@ -171,15 +177,19 @@ async fn fresh_private_storage_covers_cli_artifacts_and_live_sqlite_sidecars() {
 async fn new_media_directory_and_file_are_private() {
     let fixture = Fixture::new();
     let media = MediaStorage::new(fixture.data.clone())
-        .store_item_media("fixture-item", Some("fixture.bin"), b"fixture media")
+        .store_item_media(
+            "fixture-item",
+            Some("fixture.png"),
+            include_bytes!("fixtures/media/swatch.png"),
+        )
         .await
         .unwrap();
     assert_mode(&fixture.data.join("media/items/fixture-item"), 0o700);
     assert_mode(&fixture.data.join(media.relative_file_path), 0o600);
 }
 
-#[tokio::test]
-async fn analysis_scratch_is_private_while_external_process_uses_it() {
+#[test]
+fn analysis_scratch_is_private_while_external_process_uses_it() {
     let fixture = Fixture::new();
     let codex = fixture.root.join("bin/codex");
     fs::write(
@@ -195,6 +205,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 mode() {
+    PATH=/usr/bin:/bin
     if stat -c '%a' "$1" >/dev/null 2>&1; then
         stat -c '%a' "$1"
     else
@@ -209,15 +220,41 @@ printf '%s\n' '{"summary":"Fixture modes verified","warnings":[]}' > "$result"
 "#,
     )
     .unwrap();
-    let result = CodexItemAnalyzer::with_command(fixture.data.join("codex"), codex)
-        .analyze_upload(AnalyzeItemPhotoInput {
-            original_filename: Some("fixture.jpg".into()),
-            mime_type: "image/jpeg".into(),
-            bytes: b"synthetic photo".to_vec(),
-        })
-        .await
+    let image = fixture.root.join("fixture.png");
+    fs::write(&image, include_bytes!("fixtures/media/swatch.png")).unwrap();
+    let mut mcp = fixture
+        .command_builder(&["mcp", "serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert_eq!(result.summary, "Fixture modes verified");
+    {
+        let mut stdin = mcp.stdin.take().unwrap();
+        for message in [
+            json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":"2025-11-25"}}),
+            json!({"jsonrpc":"2.0", "method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{
+                "name":"wardrobe.analyze_item_photo","arguments":{"image_path":image}
+            }}),
+        ] {
+            writeln!(&mut stdin, "{message}").unwrap();
+        }
+    }
+    let output = mcp.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", diagnostic(&output));
+    let result = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|call| call["id"] == 2)
+        .unwrap();
+    assert_eq!(
+        result.pointer("/result/structuredContent/suggestion/summary"),
+        Some(&json!("Fixture modes verified")),
+        "{result}"
+    );
+    assert_eq!(fs::read_dir(fixture.data.join("codex")).unwrap().count(), 0);
     assert_mode(&fixture.data.join("codex"), 0o700);
 }
 

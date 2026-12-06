@@ -597,8 +597,9 @@ Current error codes include:
 - `INVALID_REQUEST`
 - `USE_MOVE_ENDPOINT`
 - `INVALID_MULTIPART`
-- `NO_IMAGE_FILE`
-- `NO_MEDIA_FILES`
+- `INVALID_FILE_COUNT`
+- `MEDIA_TOO_LARGE`
+- `UNSUPPORTED_MEDIA_TYPE`
 - `ITEM_NOT_FOUND`
 - `LOCATION_NOT_FOUND`
 - `TRIP_NOT_FOUND`
@@ -623,30 +624,20 @@ Example:
 /api/v1/items?brand=Example&season=Summer&status=ready
 ```
 
-## Media upload behavior
+## Media upload and download
 
-`POST /api/v1/items/:id/media` accepts `multipart/form-data` with:
+Send one to eight `file` parts to `POST /api/v1/items/:id/media`. One optional UTF-8 `caption` applies to every file, in any part order. A successful response contains all the created records. Rejected or interrupted uploads leave the item unchanged.
 
-- one or more `file` parts
-- optional `caption` text part
+| Accepted content | Maximum per file |
+|---|---|
+| JPEG, PNG, HEIC, HEIF | 20 MiB |
+| MP4, QuickTime MOV | 128 MiB |
 
-Backend behavior:
+A request can carry 256 MiB of file bytes and a 257 MiB multipart body. One MiB is 1,048,576 bytes. The backend checks the content and any explicit MIME declaration. For a missing or generic `application/octet-stream` declaration, the file contents determine the type. The original filename is display metadata. [Media contract](V1_CONTRACT.md#media)
 
-- validates that the item exists
-- accepts `image/*` and `video/*`
-- stores files under `media/items/<item-id>/`
-- persists metadata in SQLite
-- returns the created media records
+To read a file, use its `relative_file_path` at the server origin with the same authorized session. The response streams verified content inline, with `nosniff` and a sandboxed content security policy. A video request with one satisfiable byte range returns HTTP 206. An invalid, multiple or unsatisfiable range returns HTTP 416 and the file size in `Content-Range`. An unsupported legacy file returns HTTP 415.
 
-`POST /api/v1/items/analyze-photo` accepts `multipart/form-data` with:
-
-- one `file` part
-
-Backend behavior:
-
-- accepts `image/*`
-- runs the local `codex` CLI from the backend process
-- returns conservative field suggestions for item-card autocomplete
+For backend photo analysis, send one JPEG or PNG of up to 20 MiB to `POST /api/v1/items/analyze-photo`. The multipart body may include up to 1 MiB of overhead. The backend validates the photo before invoking the configured local Codex command and returns suggested item fields.
 
 `GET /api/v1/items/suggestion-bootstrap` returns the backend-owned reusable prompt for a personal ChatGPT session.
 

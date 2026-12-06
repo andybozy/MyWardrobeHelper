@@ -216,9 +216,12 @@ final class ConnectionTests: XCTestCase {
         defer { ConnectionProtocol.handler = nil }
         _ = try await client.connect(baseURL: baseURL)
         do {
-            let file = PendingMediaUpload(data: Data([1]), fileName: "synthetic.png", mimeType: "image/png", caption: nil)
+            let source = try XCTUnwrap(Bundle(for: ConnectionTests.self).url(
+                forResource: "swatch", withExtension: "png", subdirectory: "media"
+            ))
+            let file = try await PendingMediaUpload.stageFile(at: source, purpose: .item)
             _ = try await MediaUploadClient(client: client).uploadItemMedia(
-                itemID: "item-example", uploads: [file], baseURL: baseURL, progressHandler: { _, _ in }
+                itemID: "item-example", uploads: [file], baseURL: baseURL, progressHandler: { _ in }
             )
             XCTFail("Expected the fixture to reject the mutation")
         } catch let error as APIClientError {
@@ -226,6 +229,38 @@ final class ConnectionTests: XCTestCase {
         }
         XCTAssertEqual(openings, 1)
         XCTAssertEqual(mutations, 1)
+    }
+
+    @MainActor
+    func testPhotoAnalysisUsesAuthenticatedFileUpload() async throws {
+        let (client, baseURL) = try await setup(key: P256.Signing.PrivateKey())
+        var requests = 0
+        ConnectionProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/v1/device-sessions/challenge":
+                return try self.json(200, ["challenge": self.challenge, "expires_in_seconds": 60])
+            case "/api/v1/device-sessions/open":
+                return try self.lease(1)
+            case "/api/v1/items/analyze-photo":
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertTrue(request.value(forHTTPHeaderField: "Authorization") == self.bearer(1))
+                XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data;") == true)
+                XCTAssertGreaterThan(Int(request.value(forHTTPHeaderField: "Content-Length") ?? "") ?? 0, 0)
+                requests += 1
+                return try self.json(200, ["suggestion": ["name": "Fixture suggestion", "summary": "Summary", "warnings": []]])
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        defer { ConnectionProtocol.handler = nil }
+        _ = try await client.connect(baseURL: baseURL)
+        let url = try XCTUnwrap(Bundle(for: ConnectionTests.self).url(
+            forResource: "swatch", withExtension: "jpg", subdirectory: "media"
+        ))
+        let source = try await PendingMediaUpload.stageFile(at: url, purpose: .photoAnalysis)
+        let suggestion = try await client.analyzeItemPhoto(source, baseURL: baseURL)
+        XCTAssertEqual(suggestion.name, "Fixture suggestion")
+        XCTAssertEqual(requests, 1)
     }
 
     @MainActor

@@ -36,19 +36,19 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | AUTH-003 | P0 | Security blocker | DONE | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
 | SAFE-001 | P0 | Security blocker | DONE | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
 | PATCH-001 | P0 | Reproduced defect | DONE | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
-| MEDIA-001 | P0 | Reproduced defect | READY | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
+| MEDIA-001 | P0 | Reproduced defect | DONE | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
-| DATA-001 | P1 | Correctness defect | BLOCKED | Server | MEDIA-001 | Stable FK/not-found validation semantics |
+| DATA-001 | P1 | Correctness defect | READY | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | BLOCKED | Server | DATA-001 | Nested mutations verify ownership and affected rows |
 | DATA-003 | P1 | Correctness defect | BLOCKED | Server/media | DATA-002 | Media metadata/files remain consistent on failure |
 | DATA-004 | P1 | Correctness defect | BLOCKED | Server | DATA-003 | Real calendar-date validation |
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
-| BACKUP-001 | P1 | Integrity risk | BLOCKED | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
+| BACKUP-001 | P1 | Integrity risk | READY | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
 | IOS-002 | P1 | Required behavior | DONE | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
-| IOS-001 | P1 | Required behavior | BLOCKED | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
-| IOS-003 | P1 | Required behavior | BLOCKED | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
-| MAC-002 | P1 | Required behavior | BLOCKED | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
+| IOS-001 | P1 | Required behavior | READY | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
+| IOS-003 | P1 | Required behavior | READY | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
+| MAC-002 | P1 | Required behavior | READY | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | BLOCKED | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
 | CI-001 | P1 | Tooling deficiency | BLOCKED | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
@@ -430,7 +430,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### MEDIA-001 — Define and implement bounded media transfer
 
-- Status: `READY` after PATCH-001
+- Status: `DONE` in SEC-054
 - Owner: server media owner, then Apple media owner after server contract passes
 - Affected paths: API router/upload handler, media storage/service, configuration, OpenAPI/docs, Swift picker/uploader/progress/error UI, tests
 - Dependencies: PATCH-001
@@ -443,6 +443,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
   - Progress represents transferred bytes or is labeled honestly.
 - Verification: just-under/at/over-limit tests, unsupported type, multi-file partial failure, interrupted request cleanup, memory-oriented stress bound, and shared Swift/iOS mocked UI tests. Native-Mac execution belongs to MAC-001/MAC-002.
 - Baseline evidence: 1.9 MB JPEG returns 201; 2.2 MB returns 400 `INVALID_MULTIPART`; client constructs full in-memory bodies.
+- Completion evidence: 2026-12-06, V-RUST passed 173 tests. Real chunked requests exercised inclusive budgets, interruption cleanup, unsupported legacy content and video 206/416. Chrome displayed the uploaded PNG and sought the MP4. A 64 MiB round trip preserved SHA-256 with 880 KiB of sampled RSS growth on upload. The production Swift client sent two staged files together over pinned HTTPS. All four Apple builds passed, plus 34 Mac and 32 simulator tests.
 
 ### TEST-APPLE-001 — Add executable Apple test targets
 
@@ -477,7 +478,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### DATA-001 — Normalize foreign-key and missing-resource errors
 
-- Status: `BLOCKED` by MEDIA-001
+- Status: `READY`
 - Owner: server service owner
 - Affected paths: `src/services/mod.rs`, repository queries as needed, API/MCP error mapping, tests/docs
 - Dependencies: MEDIA-001
@@ -539,7 +540,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### BACKUP-001 — Prove snapshot-consistent backup and export
 
-- Status: `BLOCKED` by BASE-002 and MEDIA-001
+- Status: `READY`
 - Owner: server persistence owner
 - Affected paths: `src/app/mod.rs`, repository/export helpers, integration tests, operator docs
 - Dependencies: BASE-002, MEDIA-001
@@ -549,7 +550,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### IOS-001 — Correct item/detail/navigation state
 
-- Status: `BLOCKED` by IOS-002 and MEDIA-001
+- Status: `READY`
 - Owner: iOS feature owner
 - Affected paths: item views/view models/navigation and focused tests
 - Dependencies: IOS-002, MEDIA-001
@@ -570,7 +571,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### IOS-003 — Finish bounded media UX
 
-- Status: `BLOCKED` by IOS-002 and MEDIA-001
+- Status: `READY`
 - Owner: iOS media owner
 - Affected paths: item media picker/uploader/view models and tests/docs
 - Dependencies: IOS-002, MEDIA-001
@@ -580,7 +581,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### MAC-002 — Complete the documented Mac companion subset
 
-- Status: `BLOCKED` by MAC-001, IOS-002, and MEDIA-001
+- Status: `READY`
 - Owner: macOS feature owner
 - Affected paths: macOS-specific UI/adapters/tests/docs; shared files only through Apple integrator
 - Dependencies: MAC-001, IOS-002, MEDIA-001

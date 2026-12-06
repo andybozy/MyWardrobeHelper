@@ -10,31 +10,29 @@ use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::extract::rejection::FormRejection;
 use axum::extract::{
-    ConnectInfo, Extension, Form, FromRequest, MatchedPath, Multipart, OriginalUri, Path, Query,
-    State,
+    ConnectInfo, Extension, Form, FromRequest, MatchedPath, OriginalUri, Path, Query, State,
 };
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use mime_guess::MimeGuess;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
 use operator_sessions::{CsrfToken, OperatorSessions};
 
-use crate::api;
+use crate::api::{self, media_transport};
 use crate::app::{self, AppContext};
 use crate::domain::patch::{Change, PatchItemRequest, PatchTripItemRequest, PatchTripRequest};
 use crate::domain::{
-    HealthSnapshot, Item, ItemFilter, ItemMedia, Location, Movement, NewItem, NewItemMediaInput,
-    NewLocation, NewPairingApproval, NewTrip, NewTripItem, Trip,
+    HealthSnapshot, Item, ItemFilter, ItemMedia, Location, Movement, NewItem, NewLocation,
+    NewPairingApproval, NewTrip, NewTripItem, Trip,
 };
 use crate::error::{AppError, AppResult};
+use crate::infra::media_storage::MediaStorage;
 use crate::infra::{
-    LogLevel, MediaStorage, ResponseLogContext, log_operation, next_request_id,
-    with_transport_surface,
+    LogLevel, ResponseLogContext, log_operation, next_request_id, with_transport_surface,
 };
 
 #[derive(Clone)]
@@ -45,7 +43,6 @@ struct WebState {
 
 const OPERATOR_COOKIE: &str = "mwh_operator";
 const LOGIN_COOKIE: &str = "mwh_login";
-const CSRF_FIELD: &str = "csrf_token";
 const MAX_FORM_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Template)]
@@ -542,7 +539,7 @@ pub fn external_device_router(context: AppContext, pairing: api::PairingRateLimi
 fn media_routes(context: &AppContext) -> Router {
     Router::new()
         .route("/media/{*path}", get(media_file_handler))
-        .with_state(MediaStorage::new(context.layout.root.clone()))
+        .with_state(context.service.clone())
 }
 
 pub fn loopback_router(context: AppContext, pairing: api::PairingRateLimit) -> Router {
@@ -1411,94 +1408,30 @@ async fn item_update_handler(
     Ok(Redirect::to(&format!("/items/{id}")))
 }
 
-async fn verify_multipart_csrf(
-    multipart: &mut Multipart,
-    csrf: &CsrfToken,
-) -> Result<(), StatusCode> {
-    let Some(mut field) = multipart
-        .next_field()
-        .await
-        .map_err(|_| StatusCode::BAD_REQUEST)?
-    else {
-        return Err(StatusCode::FORBIDDEN);
-    };
-    if field.name() != Some(CSRF_FIELD) || field.file_name().is_some() {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let proof_length = csrf.as_str().len();
-    let mut proof = Vec::with_capacity(proof_length);
-    while let Some(chunk) = field.chunk().await.map_err(|_| StatusCode::BAD_REQUEST)? {
-        if chunk.len() > proof_length - proof.len() {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        proof.extend_from_slice(&chunk);
-    }
-    if std::str::from_utf8(&proof).is_ok_and(|value| csrf.matches(value)) {
-        return Ok(());
-    }
-    Err(StatusCode::FORBIDDEN)
-}
-
 async fn item_media_upload_handler(
     State(state): State<WebState>,
     Path(id): Path<String>,
     Extension(csrf): Extension<CsrfToken>,
-    mut multipart: Multipart,
+    request: Request,
 ) -> Result<Redirect, StatusCode> {
-    verify_multipart_csrf(&mut multipart, &csrf).await?;
-    let mut caption: Option<String> = None;
-    let mut uploads = Vec::new();
-
-    while let Some(field) = multipart
-        .next_field()
+    let service = &state.context.service;
+    if service
+        .get_item(&id)
         .await
-        .map_err(|_| StatusCode::BAD_REQUEST)?
+        .map_err(invalid_form_status)?
+        .is_none()
     {
-        let field_name = field.name().unwrap_or_default().to_string();
-        if field_name == CSRF_FIELD {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        if field_name == "caption" {
-            caption = field.text().await.ok();
-            continue;
-        }
-
-        if field_name != "file" {
-            continue;
-        }
-
-        let mime_type = field
-            .content_type()
-            .map(str::to_string)
-            .unwrap_or_else(|| "application/octet-stream".to_string());
-        let original_filename = field.file_name().map(str::to_string);
-        let bytes = field.bytes().await.map_err(|_| StatusCode::BAD_REQUEST)?;
-        if bytes.is_empty() {
-            continue;
-        }
-
-        uploads.push(NewItemMediaInput {
-            media_kind: String::new(),
-            original_filename,
-            mime_type,
-            caption: caption.clone(),
-            bytes: bytes.to_vec(),
-        });
+        return Err(StatusCode::NOT_FOUND);
     }
-
-    if uploads.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-
-    for upload in uploads {
-        state
-            .context
-            .service
-            .attach_item_media(&id, upload)
-            .await
-            .map_err(internal_error_status)?;
-    }
-
+    let storage = MediaStorage::new(state.context.layout.root.clone());
+    let verify = |value: &str| csrf.matches(value);
+    let upload = media_transport::item_upload(request, &storage, &id, Some(&verify))
+        .await
+        .map_err(invalid_form_status)?;
+    service
+        .attach_staged_media(&id, upload.files, upload.caption)
+        .await
+        .map_err(invalid_form_status)?;
     Ok(Redirect::to(&format!("/items/{id}")))
 }
 
@@ -1924,26 +1857,18 @@ async fn item_analysis_script_handler() -> impl IntoResponse {
 }
 
 async fn media_file_handler(
-    State(storage): State<MediaStorage>,
+    State(service): State<crate::services::WardrobeService>,
     Path(path): Path<String>,
-) -> Result<impl IntoResponse, StatusCode> {
-    let relative_path = format!("media/{path}");
-    let bytes = storage
-        .read_relative(&relative_path)
-        .await
-        .map_err(|_| StatusCode::NOT_FOUND)?;
-    let content_type = MimeGuess::from_path(&relative_path)
-        .first_or_octet_stream()
-        .essence_str()
-        .to_string();
-
-    Ok((
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "private, no-store".into()),
-        ],
-        bytes,
-    ))
+    headers: HeaderMap,
+) -> Response {
+    let file = match service.open_verified_media(&format!("media/{path}")).await {
+        Ok(file) => file,
+        Err(error) => return api::media_error_response(error),
+    };
+    match media_transport::download(file, &headers).await {
+        Ok(response) => response,
+        Err(error) => api::media_error_response(error),
+    }
 }
 
 fn render_template<T: Template>(template: &T) -> Result<Html<String>, StatusCode> {
@@ -2507,6 +2432,8 @@ fn invalid_form_status(error: AppError) -> StatusCode {
         | AppError::InvalidField { .. }
         | AppError::UseMoveEndpoint => StatusCode::BAD_REQUEST,
         AppError::NotFound { .. } => StatusCode::NOT_FOUND,
+        AppError::Media(error) => api::media_error_status(error),
+        AppError::Security(crate::error::SecurityError::Forbidden) => StatusCode::FORBIDDEN,
         AppError::Conflict { .. } => StatusCode::CONFLICT,
         AppError::PairingInvalid => StatusCode::UNAUTHORIZED,
         _ => internal_error_status(error),
@@ -2576,6 +2503,8 @@ mod tests {
     use crate::domain::{NewItem, NewItemMediaInput, NewLocation, NewTrip, NewTripItem};
 
     use super::*;
+
+    const TEST_JPEG: &[u8] = include_bytes!("../../tests/fixtures/media/swatch.jpg");
 
     const TEST_HOST: &str = "127.0.0.1:8787";
     const TEST_ORIGIN: &str = "http://127.0.0.1:8787";
@@ -3188,8 +3117,17 @@ mod tests {
                 "--fixture\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\n{proof}\r\n"
             )
         };
-        let file = "--fixture\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nsynthetic image content\r\n";
-        let upload = |origin: &str, body: String| {
+        let mut file = b"--fixture\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".to_vec();
+        file.extend_from_slice(TEST_JPEG);
+        file.extend_from_slice(b"\r\n");
+        let encode_parts = |before: &str, after: &str| {
+            let mut chunks = before.as_bytes().to_vec();
+            chunks.extend_from_slice(&file);
+            chunks.extend_from_slice(after.as_bytes());
+            chunks
+        };
+        let upload = |origin: &str, mut body: Vec<u8>| {
+            body.extend_from_slice(b"--fixture--\r\n");
             local_request(Method::POST, &path)
                 .header(header::COOKIE, &cookie)
                 .header(header::ORIGIN, origin)
@@ -3197,16 +3135,16 @@ mod tests {
                     header::CONTENT_TYPE,
                     "multipart/form-data; boundary=fixture",
                 )
-                .body(Body::from(format!("{body}--fixture--\r\n")))
+                .body(Body::from(body))
                 .unwrap()
         };
 
         for (origin, body) in [
-            (TEST_ORIGIN, file.to_owned()),
-            (TEST_ORIGIN, format!("{}{file}", part("invalid"))),
-            (TEST_ORIGIN, format!("{file}{}", part(&csrf))),
-            (TEST_ORIGIN, format!("{}{file}{}", part(&csrf), part(&csrf))),
-            ("https://example.invalid", format!("{}{file}", part(&csrf))),
+            (TEST_ORIGIN, encode_parts("", "")),
+            (TEST_ORIGIN, encode_parts(&part("invalid"), "")),
+            (TEST_ORIGIN, encode_parts("", &part(&csrf))),
+            (TEST_ORIGIN, encode_parts(&part(&csrf), &part(&csrf))),
+            ("https://example.invalid", encode_parts(&part(&csrf), "")),
         ] {
             let response = app.clone().oneshot(upload(origin, body)).await.unwrap();
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -3221,7 +3159,7 @@ mod tests {
         }
 
         let response = app
-            .oneshot(upload(TEST_ORIGIN, format!("{}{file}", part(&csrf))))
+            .oneshot(upload(TEST_ORIGIN, encode_parts(&part(&csrf), "")))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
@@ -3231,7 +3169,7 @@ mod tests {
             .read_relative(&files[0].relative_file_path)
             .await
             .unwrap();
-        assert!(bytes.as_slice() == b"synthetic image content");
+        assert!(bytes.as_slice() == TEST_JPEG);
     }
 
     #[tokio::test]
@@ -3726,7 +3664,7 @@ mod tests {
                     original_filename: Some("coat.jpg".to_string()),
                     mime_type: "image/jpeg".to_string(),
                     caption: Some("Front view".to_string()),
-                    bytes: b"fake-image-bytes".to_vec(),
+                    bytes: TEST_JPEG.to_vec(),
                 },
             )
             .await
@@ -3775,7 +3713,7 @@ mod tests {
                     original_filename: Some("delete-web-shell.jpg".to_string()),
                     mime_type: "image/jpeg".to_string(),
                     caption: Some("Front".to_string()),
-                    bytes: b"fake-image-bytes".to_vec(),
+                    bytes: TEST_JPEG.to_vec(),
                 },
             )
             .await
@@ -4072,7 +4010,7 @@ mod tests {
                     original_filename: Some("vest.jpg".to_string()),
                     mime_type: "image/jpeg".to_string(),
                     caption: None,
-                    bytes: b"fake-image-bytes".to_vec(),
+                    bytes: TEST_JPEG.to_vec(),
                 },
             )
             .await
@@ -4093,7 +4031,7 @@ mod tests {
         let body = to_bytes(response.into_body(), usize::MAX)
             .await
             .expect("read body");
-        assert_eq!(&body[..], b"fake-image-bytes");
+        assert_eq!(&body[..], TEST_JPEG);
     }
 
     #[tokio::test]

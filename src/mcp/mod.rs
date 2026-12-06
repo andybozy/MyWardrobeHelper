@@ -21,8 +21,7 @@ use crate::domain::patch::{
 };
 use crate::domain::{
     ItemFilter, MoveItemInput, NewItem, NewLocation, NewPhysicalTag, NewTrip, NewTripItem,
-    ResolvePhysicalTagInput, UpdateItemInput, UpdatePhysicalTagInput, UpdateTripInput,
-    UpdateTripItemInput,
+    ResolvePhysicalTagInput,
 };
 use crate::error::{AppError, AppResult};
 use crate::infra::{LogLevel, log_operation, next_request_id, with_transport_surface};
@@ -665,87 +664,7 @@ impl McpServer {
                     |args, patch| {
                         let service = service.clone();
                         async move {
-                            if !patch.current_location_id.is_missing() {
-                                return Err(AppError::invalid_argument(
-                                    "use wardrobe.move_item to change an item's location",
-                                ));
-                            }
-
-                            let existing = service
-                                .get_item(&args.item_id)
-                                .await?
-                                .ok_or_else(|| AppError::invalid_argument("item does not exist"))?;
-                            let item = service
-                                .update_item(
-                                    &args.item_id,
-                                    UpdateItemInput {
-                                        name: patch.name.unwrap_or(existing.name),
-                                        category: patch.category.apply(existing.category),
-                                        subcategory: patch.subcategory.apply(existing.subcategory),
-                                        brand: patch.brand.apply(existing.brand),
-                                        size: patch.size.apply(existing.size),
-                                        color_primary: patch
-                                            .color_primary
-                                            .apply(existing.color_primary),
-                                        color_secondary: patch
-                                            .color_secondary
-                                            .apply(existing.color_secondary),
-                                        material: patch.material.apply(existing.material),
-                                        season: patch.season.apply(existing.season),
-                                        usage_contexts: patch
-                                            .usage_contexts
-                                            .unwrap_or(existing.usage_contexts),
-                                        formality: patch.formality.apply(existing.formality),
-                                        status: patch.status.apply(existing.status),
-                                        lifecycle_state: patch
-                                            .lifecycle_state
-                                            .apply(existing.lifecycle_state),
-                                        current_location_id: existing.current_location_id,
-                                        remembered_last_used: patch
-                                            .remembered_last_used
-                                            .apply(existing.remembered_last_used),
-                                        recorded_use_dates: patch
-                                            .recorded_use_dates
-                                            .unwrap_or(existing.recorded_use_dates),
-                                        production_date: patch
-                                            .production_date
-                                            .apply(existing.production_date),
-                                        acquired_on: patch.acquired_on.apply(existing.acquired_on),
-                                        purchase_price: patch
-                                            .purchase_price
-                                            .apply(existing.purchase_price),
-                                        acquisition_source: patch
-                                            .acquisition_source
-                                            .apply(existing.acquisition_source),
-                                        provenance_type: patch
-                                            .provenance_type
-                                            .apply(existing.provenance_type),
-                                        care_instructions: patch
-                                            .care_instructions
-                                            .apply(existing.care_instructions),
-                                        last_cleaned_on: patch
-                                            .last_cleaned_on
-                                            .apply(existing.last_cleaned_on),
-                                        last_repaired_on: patch
-                                            .last_repaired_on
-                                            .apply(existing.last_repaired_on),
-                                        needs_repair: patch
-                                            .needs_repair
-                                            .unwrap_or(existing.needs_repair),
-                                        condition_level: patch
-                                            .condition_level
-                                            .apply(existing.condition_level),
-                                        condition_issues: patch
-                                            .condition_issues
-                                            .unwrap_or(existing.condition_issues),
-                                        fit_notes: patch.fit_notes.apply(existing.fit_notes),
-                                        alteration_notes: patch
-                                            .alteration_notes
-                                            .apply(existing.alteration_notes),
-                                        notes: patch.notes.apply(existing.notes),
-                                    },
-                                )
-                                .await?;
+                            let item = service.patch_item(&args.item_id, patch).await?;
                             Ok(json!({ "item": item }))
                         }
                     },
@@ -836,31 +755,7 @@ impl McpServer {
                     |args, patch| {
                         let service = service.clone();
                         async move {
-                            let existing = service
-                                .get_physical_tag(&args.tag_id)
-                                .await?
-                                .ok_or_else(|| {
-                                    AppError::invalid_argument("physical tag does not exist")
-                                })?;
-                            let tag = service
-                                .update_physical_tag(
-                                    &args.tag_id,
-                                    UpdatePhysicalTagInput {
-                                        tag_type: patch.tag_type.unwrap_or(existing.tag_type),
-                                        external_identifier: patch
-                                            .external_identifier
-                                            .unwrap_or(existing.external_identifier),
-                                        label: patch.label.apply(existing.label),
-                                        bound_entity_type: patch
-                                            .bound_entity_type
-                                            .unwrap_or(existing.bound_entity_type),
-                                        bound_entity_id: patch
-                                            .bound_entity_id
-                                            .unwrap_or(existing.bound_entity_id),
-                                        notes: patch.notes.apply(existing.notes),
-                                    },
-                                )
-                                .await?;
+                            let tag = service.patch_physical_tag(&args.tag_id, patch).await?;
                             Ok(json!({ "tag": tag }))
                         }
                     },
@@ -987,26 +882,7 @@ impl McpServer {
                     |args, patch| {
                         let service = service.clone();
                         async move {
-                            let existing = service
-                                .get_trip(&args.trip_id)
-                                .await?
-                                .ok_or_else(|| AppError::invalid_argument("trip does not exist"))?;
-                            let trip = service
-                                .update_trip(
-                                    &args.trip_id,
-                                    UpdateTripInput {
-                                        name: patch.name.unwrap_or(existing.name),
-                                        destination: patch.destination.apply(existing.destination),
-                                        start_date: patch.start_date.apply(existing.start_date),
-                                        end_date: patch.end_date.apply(existing.end_date),
-                                        trip_type: patch.trip_type.apply(existing.trip_type),
-                                        luggage_type: patch
-                                            .luggage_type
-                                            .apply(existing.luggage_type),
-                                        notes: patch.notes.apply(existing.notes),
-                                    },
-                                )
-                                .await?;
+                            let trip = service.patch_trip(&args.trip_id, patch).await?;
                             Ok(json!({ "trip": trip }))
                         }
                     },
@@ -1053,15 +929,7 @@ impl McpServer {
                         let service = service.clone();
                         async move {
                             let trip_item = service
-                                .update_trip_item(
-                                    &args.trip_id,
-                                    &args.trip_item_id,
-                                    UpdateTripItemInput {
-                                        planned_day: patch.planned_day.apply(None),
-                                        status: patch.status.apply(None),
-                                        notes: patch.notes.apply(None),
-                                    },
-                                )
+                                .patch_trip_item(&args.trip_id, &args.trip_item_id, patch)
                                 .await?;
                             Ok(json!({ "trip_item": trip_item }))
                         }

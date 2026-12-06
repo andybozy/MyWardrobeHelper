@@ -1,5 +1,6 @@
 mod device_sessions;
 pub mod operator_login;
+mod patch;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,6 +30,7 @@ pub struct WardrobeService {
     trusted_device_authority: TrustedDeviceAuthority,
 }
 
+const SEASONS: &[&str] = &["spring", "summer", "autumn", "fall", "winter"];
 const CROCKFORD_BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 const EXTERNAL_ITEM_SUGGESTION_BOOTSTRAP_PROMPT: &str = r#"You are helping me catalog one wardrobe item in MyWardrobeHelper.
@@ -1179,18 +1181,22 @@ fn normalize_usage_contexts(
         normalized.push(season.to_lowercase());
     }
 
-    if normalized.len() > 24 {
+    validate_usage_context_count(&normalized)?;
+    Ok(normalized)
+}
+
+fn validate_usage_context_count(contexts: &[String]) -> AppResult<()> {
+    if contexts.len() > 24 {
         return Err(AppError::invalid_field(
             "usage_contexts",
             "usage contexts are limited to 24 values per item",
         ));
     }
-
-    Ok(normalized)
+    Ok(())
 }
 
 fn derive_primary_season(usage_contexts: &[String]) -> Option<String> {
-    for season in ["spring", "summer", "autumn", "fall", "winter"] {
+    for &season in SEASONS {
         if usage_contexts.iter().any(|value| value == season) {
             return Some(season.to_string());
         }
@@ -2561,6 +2567,250 @@ mod tests {
             service.authorize_device_session(&lease.session_token).await,
             Err(AppError::Security(SecurityError::SessionExpired))
         ));
+    }
+
+    #[tokio::test]
+    async fn patch_item_preserves_omissions_and_clears_nullable_fields() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Fixture coat"))
+            .await
+            .unwrap();
+        let layout = AppLayout::from_data_dir(sandbox.data_dir.clone());
+        let mut connection = crate::db::open_connection(&layout.database_file)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE items SET lifecycle_state = 'legacy-value', season = 'winter', usage_contexts_json = '[]', updated_at = '2000-01-01 00:00:00' WHERE id = ?")
+            .bind(&item.id)
+            .execute(&mut connection).await.unwrap();
+        let empty = service
+            .patch_item(&item.id, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(empty.updated_at, "2000-01-01 00:00:00");
+
+        for (field, value) in [
+            ("brand", serde_json::json!("Fixture brand")),
+            ("notes", serde_json::json!("Fixture notes")),
+            ("purchase_price", serde_json::json!(42.5)),
+            ("last_cleaned_on", serde_json::json!("2024-02-29")),
+        ] {
+            let set = serde_json::from_value(serde_json::json!({ field: value })).unwrap();
+            let saved = service.patch_item(&item.id, set).await.unwrap();
+            assert_eq!(serde_json::to_value(saved).unwrap()[field], value);
+            let clear = serde_json::from_value(serde_json::json!({ field: null })).unwrap();
+            let cleared = service.patch_item(&item.id, clear).await.unwrap();
+            assert!(serde_json::to_value(&cleared).unwrap()[field].is_null());
+            assert_eq!(cleared.lifecycle_state.as_deref(), Some("legacy-value"));
+        }
+        let raw_contexts: String =
+            sqlx::query_scalar("SELECT usage_contexts_json FROM items WHERE id = ?")
+                .bind(&item.id)
+                .fetch_one(&mut connection)
+                .await
+                .unwrap();
+        assert_eq!(raw_contexts, "[]");
+        let direct_location =
+            serde_json::from_value(serde_json::json!({"current_location_id": null})).unwrap();
+        assert!(matches!(
+            service.patch_item(&item.id, direct_location).await,
+            Err(AppError::UseMoveEndpoint)
+        ));
+    }
+
+    #[tokio::test]
+    async fn patch_item_season_replaces_only_seasonal_contexts() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let mut input = blank_new_item("Fixture coat");
+        input.usage_contexts = vec!["winter".into(), "skiing".into(), "autumn".into()];
+        let item = service.create_item(input).await.unwrap();
+        for (json, contexts, season) in [
+            (
+                serde_json::json!({"season": " Spring "}),
+                vec!["skiing", "spring"],
+                Some("spring"),
+            ),
+            (serde_json::json!({"season": null}), vec!["skiing"], None),
+            (
+                serde_json::json!({"season": "winter", "usage_contexts": ["tennis"]}),
+                vec!["tennis"],
+                None,
+            ),
+            (
+                serde_json::json!({"season": "winter", "usage_contexts": []}),
+                vec![],
+                None,
+            ),
+        ] {
+            let updated = service
+                .patch_item(&item.id, serde_json::from_value(json).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(updated.usage_contexts, contexts);
+            assert_eq!(updated.season.as_deref(), season);
+        }
+    }
+
+    #[tokio::test]
+    async fn patch_item_concurrent_disjoint_updates_merge_the_latest_row() {
+        use std::time::Duration;
+
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Fixture coat"))
+            .await
+            .unwrap();
+        let mut connection = service.repository.connect().await.unwrap();
+        let blocker = SqliteWardrobeRepository::begin_patch(&mut connection)
+            .await
+            .unwrap();
+        let brand = service.patch_item(
+            &item.id,
+            serde_json::from_value(serde_json::json!({"brand":"Fixture brand"})).unwrap(),
+        );
+        let notes = service.patch_item(
+            &item.id,
+            serde_json::from_value(serde_json::json!({"notes":"Fixture note"})).unwrap(),
+        );
+        tokio::pin!(brand, notes);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), async {
+                tokio::join!(brand.as_mut(), notes.as_mut())
+            })
+            .await
+            .is_err()
+        );
+        SqliteWardrobeRepository::commit_patch(blocker)
+            .await
+            .unwrap();
+        let (brand, notes) = tokio::join!(brand, notes);
+        assert!(brand.is_ok() && notes.is_ok());
+
+        let merged = service.get_item(&item.id).await.unwrap().unwrap();
+        assert_eq!(merged.brand.as_deref(), Some("Fixture brand"));
+        assert_eq!(merged.notes.as_deref(), Some("Fixture note"));
+    }
+
+    #[tokio::test]
+    async fn patch_trip_and_trip_item_clear_independently_and_enforce_parent() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let named_trip = |name: &str| NewTrip {
+            name: name.into(),
+            destination: Some("Fixture town".into()),
+            notes: Some("Fixture travel note".into()),
+            start_date: None,
+            end_date: None,
+            trip_type: None,
+            luggage_type: None,
+        };
+        let trip = service
+            .create_trip(named_trip("Fixture trip"))
+            .await
+            .unwrap();
+        let other = service
+            .create_trip(named_trip("Other fixture trip"))
+            .await
+            .unwrap();
+        let patch = serde_json::from_value(serde_json::json!({"notes":null})).unwrap();
+        let destination_kept = service.patch_trip(&trip.id, patch).await.unwrap();
+        assert!(destination_kept.notes.is_none());
+        assert_eq!(destination_kept.destination, trip.destination);
+
+        let item = service
+            .create_item(blank_new_item("Fixture coat"))
+            .await
+            .unwrap();
+        let entry = service
+            .add_trip_item(
+                &trip.id,
+                NewTripItem {
+                    item_id: item.id,
+                    planned_day: Some("2024-02-29".into()),
+                    status: Some("packed".into()),
+                    notes: Some("Fixture bag".into()),
+                },
+            )
+            .await
+            .unwrap();
+        let patch = || serde_json::from_value(serde_json::json!({"notes": null})).unwrap();
+        assert!(matches!(
+            service.patch_trip_item(&other.id, &entry.id, patch()).await,
+            Err(AppError::NotFound {
+                code: "TRIP_ITEM_NOT_FOUND",
+                ..
+            })
+        ));
+        assert!(matches!(
+            service
+                .patch_trip_item("fixture-missing-trip", &entry.id, patch())
+                .await,
+            Err(AppError::NotFound {
+                code: "TRIP_NOT_FOUND",
+                ..
+            })
+        ));
+        let saved = service
+            .patch_trip_item(&trip.id, &entry.id, patch())
+            .await
+            .unwrap();
+        assert_eq!(saved.planned_day, entry.planned_day);
+        assert_eq!(saved.status, entry.status);
+        assert_eq!(saved.item_name.as_deref(), Some("Fixture coat"));
+        assert!(saved.notes.is_none());
+    }
+
+    #[tokio::test]
+    async fn patch_tag_clears_nullable_values_and_checks_binding_and_conflicts() {
+        let sandbox = ServiceSandbox::new();
+        let service = sandbox.service().await;
+        let item = service
+            .create_item(blank_new_item("Fixture coat"))
+            .await
+            .unwrap();
+        let input = |identifier: &str| NewPhysicalTag {
+            tag_type: "qr".into(),
+            external_identifier: identifier.into(),
+            label: Some("Fixture label".into()),
+            bound_entity_type: "item".into(),
+            bound_entity_id: item.id.clone(),
+            notes: Some("Fixture note".into()),
+        };
+        let tag = service
+            .register_physical_tag(input("fixture-tag"))
+            .await
+            .unwrap();
+        service
+            .register_physical_tag(input("fixture-other-tag"))
+            .await
+            .unwrap();
+        let clear = serde_json::from_value(serde_json::json!({"label":null})).unwrap();
+        let updated = service.patch_physical_tag(&tag.id, clear).await.unwrap();
+        assert!(updated.label.is_none());
+        assert_eq!(updated.notes, tag.notes);
+        let duplicate =
+            serde_json::from_value(serde_json::json!({"external_identifier":"fixture-other-tag"}))
+                .unwrap();
+        assert!(matches!(
+            service.patch_physical_tag(&tag.id, duplicate).await,
+            Err(AppError::Conflict { .. })
+        ));
+        let wrong_target =
+            serde_json::from_value(serde_json::json!({"bound_entity_type":"location"})).unwrap();
+        assert!(matches!(
+            service.patch_physical_tag(&tag.id, wrong_target).await,
+            Err(AppError::NotFound {
+                code: "LOCATION_NOT_FOUND",
+                ..
+            })
+        ));
+        assert_eq!(
+            service.get_physical_tag(&tag.id).await.unwrap().unwrap(),
+            updated
+        );
     }
 
     #[tokio::test]

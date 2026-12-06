@@ -328,6 +328,7 @@
       "patch": {
         "summary": "Update an item",
         "operationId": "updateItem",
+        "description": "Unspecified fields keep their values. Null clears optional metadata. An explicit usage_contexts array takes precedence over season. Change current_location_id through the item movement operation.",
         "x-access": "device",
         "parameters": [
           {
@@ -878,6 +879,7 @@
       "patch": {
         "summary": "Update a trip",
         "operationId": "updateTrip",
+        "description": "Unspecified fields keep their values. Null clears an optional field. The trip name must have a value when supplied.",
         "x-access": "device",
         "parameters": [
           {
@@ -1016,6 +1018,7 @@
       "patch": {
         "summary": "Update a trip packing entry",
         "operationId": "updateTripItem",
+        "description": "Only fields supplied in the request are changed. Null clears planned_day, status or notes. The entry must belong to the trip in the URL.",
         "x-access": "device",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
@@ -1172,6 +1175,7 @@
       "patch": {
         "summary": "Update a physical tag",
         "operationId": "updateTag",
+        "description": "Unspecified fields keep their values. Null clears label or notes. Tag identity and binding fields must have a value when supplied.",
         "x-access": "device",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }

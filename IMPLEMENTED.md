@@ -753,3 +753,7 @@ Notes:
 ## SEC-049 — Protect local data and diagnostics
 
 - SAFE-001. Create private data by default, diagnose existing permissions, provide explicit recoverable repair, and redact sensitive diagnostics.
+
+## SEC-053 — Apply partial updates consistently
+
+- PATCH-001. Apply the frozen tri-state contract to item, trip, packing entry and physical tag updates in REST, MCP and the Apple item form. Preserve independent concurrent edits and exercise all three field states.

@@ -104,6 +104,8 @@ Current filtering support:
 - `wardrobe.list_tags`, `wardrobe.get_tag`, `wardrobe.register_physical_tag`, and `wardrobe.resolve_physical_tag` expose live physical-tag operations through the same backend service layer used by the JSON API
 - `wardrobe.update_physical_tag` and `wardrobe.delete_physical_tag` now complete the physical-tag lifecycle through the same backend service layer
 
+The item, trip, packing-entry and physical-tag update tools change only supplied arguments. Send JSON `null` to clear an optional value or `[]` to empty a list. A packing-entry update with only `notes` preserves its planned day and status. An empty update preserves the record. [Field rules](V1_CONTRACT.md#patch-validation-and-compatibility)
+
 ## Protocol flow
 
 Typical session:

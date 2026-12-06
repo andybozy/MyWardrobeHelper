@@ -35,8 +35,8 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | AUTH-002 | P0 | Security blocker | DONE | Server/API | AUTH-001, CON-002 | Proof of credential possession and enforced sessions |
 | AUTH-003 | P0 | Security blocker | DONE | Server/web | AUTH-002 | CSRF-safe authenticated web mutations |
 | SAFE-001 | P0 | Security blocker | DONE | Server/infra | AUTH-002 | Private file modes, redacted info, safe audit logging |
-| PATCH-001 | P0 | Reproduced defect | READY | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
-| MEDIA-001 | P0 | Reproduced defect | BLOCKED | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
+| PATCH-001 | P0 | Reproduced defect | DONE | Shared contract | AUTH-003, SAFE-001 | Explicit null clears optional values across transports |
+| MEDIA-001 | P0 | Reproduced defect | READY | Server + Apple | PATCH-001 | Explicit media policy, bounded transfer, stable errors |
 | MAC-001 | P0 | Reproduced defect | DONE | macOS/shared Apple | CON-002 | Native Mac build and platform-adapter baseline |
 | DATA-001 | P1 | Correctness defect | BLOCKED | Server | MEDIA-001 | Stable FK/not-found validation semantics |
 | DATA-002 | P1 | Correctness defect | BLOCKED | Server | DATA-001 | Nested mutations verify ownership and affected rows |
@@ -415,7 +415,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### PATCH-001 — Implement tri-state updates consistently
 
-- Status: `READY` after AUTH-003 and SAFE-001
+- Status: `DONE` in SEC-053
 - Owner: single contract owner through completion
 - Affected paths: API/MCP update DTOs and handlers, service update inputs/logic, OpenAPI, Swift PATCH DTOs/forms, tests/docs
 - Dependencies: AUTH-003, SAFE-001
@@ -426,10 +426,11 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
   - Swift can encode all three states and UI exposes clearing where the field is editable.
 - Verification: Rust table-driven contract/service tests, curl reproduction now clearing fields, shared Swift fixture encoding tests, OpenAPI parity gate.
 - Baseline evidence: reproduced item PATCH retains `brand`/`notes` after explicit null.
+- Completion evidence: 2026-12-06, V-RUST passed 151 tests. The REST/MCP matrix and SQLite tests cover absent/value/null, scoped packing entries and concurrent disjoint changes. An authenticated curl PATCH cleared brand and notes on the actual HTTPS listener. Chrome cleared a text field and an unchecked checkbox while preserving literal commas in a list. All four Apple builds passed, along with 22 Mac and 21 iOS XCTest cases.
 
 ### MEDIA-001 — Define and implement bounded media transfer
 
-- Status: `BLOCKED` by PATCH-001
+- Status: `READY` after PATCH-001
 - Owner: server media owner, then Apple media owner after server contract passes
 - Affected paths: API router/upload handler, media storage/service, configuration, OpenAPI/docs, Swift picker/uploader/progress/error UI, tests
 - Dependencies: PATCH-001

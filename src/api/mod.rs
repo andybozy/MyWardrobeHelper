@@ -24,8 +24,7 @@ use crate::domain::{
     NewItemMediaInput, NewLocation, NewPairingApproval, NewPhysicalTag, NewTrip, NewTripItem,
     OpenDeviceSessionRequest, PairingApproval, PhysicalTag, RefreshDeviceSessionRequest,
     ResolvePhysicalTagInput, ResolvedPhysicalTag, SessionChallengeRequest,
-    SessionChallengeResponse, Trip, TripItem, TrustedDevice, TrustedDeviceBundle, UpdateItemInput,
-    UpdatePhysicalTagInput, UpdateTripInput, UpdateTripItemInput,
+    SessionChallengeResponse, Trip, TripItem, TrustedDevice, TrustedDeviceBundle,
 };
 use crate::error::{AppError, SecurityError};
 use crate::infra::ResponseLogContext;
@@ -858,78 +857,12 @@ async fn update_item_handler(
     Path(id): Path<String>,
     ApiJson(request): ApiJson<PatchItemRequest>,
 ) -> Result<Json<ItemResponse>, ApiError> {
-    if !request.current_location_id.is_missing() {
-        return Err(ApiError::bad_request(
-            "USE_MOVE_ENDPOINT",
-            "Use POST /api/v1/items/:id/move to change an item's location.".to_string(),
-            Some(json!({ "item_id": id })),
-        ));
-    }
-
-    let existing = state
-        .context
-        .service
-        .get_item(&id)
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "ITEM_NOT_FOUND",
-                "Item not found",
-                Some(json!({ "item_id": id.clone() })),
-            )
-        })?;
-
     let updated = state
         .context
         .service
-        .update_item(
-            &id,
-            UpdateItemInput {
-                name: request.name.unwrap_or(existing.name),
-                category: request.category.apply(existing.category),
-                subcategory: request.subcategory.apply(existing.subcategory),
-                brand: request.brand.apply(existing.brand),
-                size: request.size.apply(existing.size),
-                color_primary: request.color_primary.apply(existing.color_primary),
-                color_secondary: request.color_secondary.apply(existing.color_secondary),
-                material: request.material.apply(existing.material),
-                season: request.season.apply(existing.season),
-                usage_contexts: request.usage_contexts.unwrap_or(existing.usage_contexts),
-                formality: request.formality.apply(existing.formality),
-                status: request.status.apply(existing.status),
-                lifecycle_state: request.lifecycle_state.apply(existing.lifecycle_state),
-                current_location_id: request
-                    .current_location_id
-                    .apply(existing.current_location_id),
-                remembered_last_used: request
-                    .remembered_last_used
-                    .apply(existing.remembered_last_used),
-                recorded_use_dates: request
-                    .recorded_use_dates
-                    .unwrap_or(existing.recorded_use_dates),
-                production_date: request.production_date.apply(existing.production_date),
-                acquired_on: request.acquired_on.apply(existing.acquired_on),
-                purchase_price: request.purchase_price.apply(existing.purchase_price),
-                acquisition_source: request
-                    .acquisition_source
-                    .apply(existing.acquisition_source),
-                provenance_type: request.provenance_type.apply(existing.provenance_type),
-                care_instructions: request.care_instructions.apply(existing.care_instructions),
-                last_cleaned_on: request.last_cleaned_on.apply(existing.last_cleaned_on),
-                last_repaired_on: request.last_repaired_on.apply(existing.last_repaired_on),
-                needs_repair: request.needs_repair.unwrap_or(existing.needs_repair),
-                condition_level: request.condition_level.apply(existing.condition_level),
-                condition_issues: request
-                    .condition_issues
-                    .unwrap_or(existing.condition_issues),
-                fit_notes: request.fit_notes.apply(existing.fit_notes),
-                alteration_notes: request.alteration_notes.apply(existing.alteration_notes),
-                notes: request.notes.apply(existing.notes),
-            },
-        )
+        .patch_item(&id, request)
         .await
-        .map_err(ApiError::from)?;
+        .map_err(|error| ApiError::from(error).with_patch_resource_ids(&[("item_id", &id)]))?;
 
     Ok(Json(ItemResponse::from(updated)))
 }
@@ -1247,37 +1180,12 @@ async fn update_trip_handler(
     Path(id): Path<String>,
     ApiJson(request): ApiJson<PatchTripRequest>,
 ) -> Result<Json<TripResponse>, ApiError> {
-    let existing = state
-        .context
-        .service
-        .get_trip(&id)
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "TRIP_NOT_FOUND",
-                "Trip not found",
-                Some(json!({ "trip_id": id.clone() })),
-            )
-        })?;
-
     let updated = state
         .context
         .service
-        .update_trip(
-            &id,
-            UpdateTripInput {
-                name: request.name.unwrap_or(existing.name),
-                destination: request.destination.apply(existing.destination),
-                start_date: request.start_date.apply(existing.start_date),
-                end_date: request.end_date.apply(existing.end_date),
-                trip_type: request.trip_type.apply(existing.trip_type),
-                luggage_type: request.luggage_type.apply(existing.luggage_type),
-                notes: request.notes.apply(existing.notes),
-            },
-        )
+        .patch_trip(&id, request)
         .await
-        .map_err(ApiError::from)?;
+        .map_err(|error| ApiError::from(error).with_patch_resource_ids(&[("trip_id", &id)]))?;
 
     Ok(Json(TripResponse::from(updated)))
 }
@@ -1329,17 +1237,12 @@ async fn update_trip_item_handler(
     let trip_item = state
         .context
         .service
-        .update_trip_item(
-            &id,
-            &trip_item_id,
-            UpdateTripItemInput {
-                planned_day: request.planned_day.apply(None),
-                status: request.status.apply(None),
-                notes: request.notes.apply(None),
-            },
-        )
+        .patch_trip_item(&id, &trip_item_id, request)
         .await
-        .map_err(trip_related_error(&id))?;
+        .map_err(|error| {
+            ApiError::from(error)
+                .with_patch_resource_ids(&[("trip_id", &id), ("trip_item_id", &trip_item_id)])
+        })?;
 
     Ok(Json(TripItemResponse::from(trip_item)))
 }
@@ -1420,40 +1323,12 @@ async fn update_tag_handler(
     Path(id): Path<String>,
     ApiJson(request): ApiJson<PatchPhysicalTagRequest>,
 ) -> Result<Json<PhysicalTagResponse>, ApiError> {
-    let existing = state
-        .context
-        .service
-        .get_physical_tag(&id)
-        .await
-        .map_err(ApiError::from)?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "TAG_NOT_FOUND",
-                "Physical tag not found",
-                Some(json!({ "tag_id": id.clone() })),
-            )
-        })?;
-
     let updated = state
         .context
         .service
-        .update_physical_tag(
-            &id,
-            UpdatePhysicalTagInput {
-                tag_type: request.tag_type.unwrap_or(existing.tag_type),
-                external_identifier: request
-                    .external_identifier
-                    .unwrap_or(existing.external_identifier),
-                label: request.label.apply(existing.label),
-                bound_entity_type: request
-                    .bound_entity_type
-                    .unwrap_or(existing.bound_entity_type),
-                bound_entity_id: request.bound_entity_id.unwrap_or(existing.bound_entity_id),
-                notes: request.notes.apply(existing.notes),
-            },
-        )
+        .patch_physical_tag(&id, request)
         .await
-        .map_err(ApiError::from)?;
+        .map_err(|error| ApiError::from(error).with_patch_resource_ids(&[("tag_id", &id)]))?;
 
     Ok(Json(PhysicalTagResponse::from(updated)))
 }
@@ -2036,6 +1911,20 @@ impl ApiError {
             details,
         }
     }
+
+    fn with_patch_resource_ids(mut self, ids: &[(&str, &str)]) -> Self {
+        if (self.status == StatusCode::NOT_FOUND || self.code == "USE_MOVE_ENDPOINT")
+            && let Some(details) = self
+                .details
+                .get_or_insert_with(|| json!({}))
+                .as_object_mut()
+        {
+            for (key, id) in ids {
+                details.insert((*key).into(), json!(id));
+            }
+        }
+        self
+    }
 }
 
 fn item_related_error(item_id: &str) -> impl Fn(AppError) -> ApiError + '_ {
@@ -2151,7 +2040,11 @@ impl ApiError {
 impl From<AppError> for ApiError {
     fn from(value: AppError) -> Self {
         let status = match &value {
-            AppError::InvalidArgument(_) | AppError::InvalidField { .. } => StatusCode::BAD_REQUEST,
+            AppError::InvalidArgument(_)
+            | AppError::InvalidField { .. }
+            | AppError::UseMoveEndpoint => StatusCode::BAD_REQUEST,
+            AppError::NotFound { .. } => StatusCode::NOT_FOUND,
+            AppError::Conflict { .. } => StatusCode::CONFLICT,
             AppError::Security(SecurityError::Forbidden) => StatusCode::FORBIDDEN,
             AppError::PairingInvalid | AppError::Security(_) => StatusCode::UNAUTHORIZED,
             AppError::NotInitialized { .. } => StatusCode::SERVICE_UNAVAILABLE,
@@ -2630,6 +2523,10 @@ mod tests {
         assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
         let body = to_json(rejected.into_body()).await;
         assert_eq!(body["error"]["code"], "USE_MOVE_ENDPOINT");
+        assert_eq!(
+            body["error"]["details"],
+            json!({ "field": "current_location_id", "item_id": item_id })
+        );
     }
 
     #[tokio::test]

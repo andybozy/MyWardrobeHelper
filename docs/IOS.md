@@ -29,7 +29,7 @@ The SwiftUI companion connects to the canonical Rust backend. The app verifies t
 `SEC-029` is now in place:
 
 - the item detail screen can open a native edit flow for an existing item
-- the edit flow submits updates through `PATCH /api/v1/items/:id`
+- the edit flow sends changed fields through `PATCH /api/v1/items/:id`. Erase an optional value to clear it. Erase a list to save an empty list. Saving an unrelated edit preserves the item's location and its other metadata.
 - richer lifecycle, care, condition, fit, and usage-context metadata can be updated from iOS
 
 `SEC-044` is now in place:

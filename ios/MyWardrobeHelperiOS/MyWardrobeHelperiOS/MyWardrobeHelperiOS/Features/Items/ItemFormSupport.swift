@@ -117,38 +117,38 @@ enum ItemFormValidator {
         "poor",
     ]
 
-    static func validate(_ draft: ItemFormDraft) -> [ItemFormField: String] {
+    static func validate(_ draft: ItemFormDraft, original: WardrobeItem? = nil) -> [ItemFormField: String] {
         var errors: [ItemFormField: String] = [:]
 
         if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             errors[.name] = "Name is required."
         }
 
-        validateChoice(
-            rawValue: draft.lifecycleState,
-            field: .lifecycleState,
-            allowed: lifecycleStateOptions,
-            errors: &errors
-        )
-        validateChoice(
-            rawValue: draft.provenanceType,
-            field: .provenanceType,
-            allowed: provenanceTypeOptions,
-            errors: &errors
-        )
-        validateChoice(
-            rawValue: draft.conditionLevel,
-            field: .conditionLevel,
-            allowed: conditionLevelOptions,
-            errors: &errors
-        )
+        for (field, value, previous, choices) in [
+            (ItemFormField.lifecycleState, draft.lifecycleState, original?.lifecycleState, lifecycleStateOptions),
+            (.provenanceType, draft.provenanceType, original?.provenanceType, provenanceTypeOptions),
+            (.conditionLevel, draft.conditionLevel, original?.conditionLevel, conditionLevelOptions),
+        ] where value != previous {
+            validateChoice(rawValue: value, field: field, allowed: choices, errors: &errors)
+        }
 
-        validateDateList(rawValue: draft.recordedUseDates, field: .recordedUseDates, errors: &errors)
-        validateFlexibleDate(rawValue: draft.productionDate, field: .productionDate, errors: &errors)
-        validateISODate(rawValue: draft.acquiredOn, field: .acquiredOn, errors: &errors)
-        validateISODate(rawValue: draft.lastCleanedOn, field: .lastCleanedOn, errors: &errors)
-        validateISODate(rawValue: draft.lastRepairedOn, field: .lastRepairedOn, errors: &errors)
-        validatePrice(rawValue: draft.purchasePrice, field: .purchasePrice, errors: &errors)
+        for (field, value, previous) in [
+            (ItemFormField.acquiredOn, draft.acquiredOn, original?.acquiredOn),
+            (.lastCleanedOn, draft.lastCleanedOn, original?.lastCleanedOn),
+            (.lastRepairedOn, draft.lastRepairedOn, original?.lastRepairedOn),
+        ] where value != previous {
+            validateISODate(rawValue: value, field: field, errors: &errors)
+        }
+
+        if draft.recordedUseDates != original?.recordedUseDates.joined(separator: ", ") {
+            validateDateList(rawValue: draft.recordedUseDates, field: .recordedUseDates, errors: &errors)
+        }
+        if draft.productionDate != original?.productionDate {
+            validateFlexibleDate(rawValue: draft.productionDate, field: .productionDate, errors: &errors)
+        }
+        if draft.purchasePrice != original?.purchasePrice.map({ String($0) }) {
+            validatePrice(rawValue: draft.purchasePrice, field: .purchasePrice, errors: &errors)
+        }
 
         return errors
     }
@@ -156,36 +156,45 @@ enum ItemFormValidator {
     static func createRequest(from draft: ItemFormDraft, original: WardrobeItem? = nil) -> CreateItemRequest {
         CreateItemRequest(
             name: draft.name,
-            category: draft.category,
-            subcategory: draft.subcategory,
-            brand: draft.brand,
-            size: draft.size,
-            colorPrimary: draft.colorPrimary,
-            colorSecondary: draft.colorSecondary,
-            material: draft.material,
-            season: draft.season,
+            category: optionalText(draft.category, preserving: original?.category),
+            subcategory: optionalText(draft.subcategory, preserving: original?.subcategory),
+            brand: optionalText(draft.brand, preserving: original?.brand),
+            size: optionalText(draft.size, preserving: original?.size),
+            colorPrimary: optionalText(draft.colorPrimary, preserving: original?.colorPrimary),
+            colorSecondary: optionalText(draft.colorSecondary, preserving: original?.colorSecondary),
+            material: optionalText(draft.material, preserving: original?.material),
+            season: optionalText(draft.season, preserving: original?.season),
             usageContexts: splitList(draft.usageContexts, preserving: original?.usageContexts),
-            formality: draft.formality,
-            status: draft.status,
-            lifecycleState: draft.lifecycleState,
+            formality: optionalText(draft.formality, preserving: original?.formality),
+            status: optionalText(draft.status, preserving: original?.status),
+            lifecycleState: optionalText(draft.lifecycleState, preserving: original?.lifecycleState),
             currentLocationID: nil,
-            rememberedLastUsed: draft.rememberedLastUsed,
+            rememberedLastUsed: optionalText(draft.rememberedLastUsed, preserving: original?.rememberedLastUsed),
             recordedUseDates: splitList(draft.recordedUseDates, preserving: original?.recordedUseDates),
-            productionDate: draft.productionDate,
-            acquiredOn: draft.acquiredOn,
+            productionDate: optionalText(draft.productionDate, preserving: original?.productionDate),
+            acquiredOn: optionalText(draft.acquiredOn, preserving: original?.acquiredOn),
             purchasePrice: parsePrice(draft.purchasePrice),
-            acquisitionSource: draft.acquisitionSource,
-            provenanceType: draft.provenanceType,
-            careInstructions: draft.careInstructions,
-            lastCleanedOn: draft.lastCleanedOn,
-            lastRepairedOn: draft.lastRepairedOn,
+            acquisitionSource: optionalText(draft.acquisitionSource, preserving: original?.acquisitionSource),
+            provenanceType: optionalText(draft.provenanceType, preserving: original?.provenanceType),
+            careInstructions: optionalText(draft.careInstructions, preserving: original?.careInstructions),
+            lastCleanedOn: optionalText(draft.lastCleanedOn, preserving: original?.lastCleanedOn),
+            lastRepairedOn: optionalText(draft.lastRepairedOn, preserving: original?.lastRepairedOn),
             needsRepair: draft.needsRepair,
-            conditionLevel: draft.conditionLevel,
+            conditionLevel: optionalText(draft.conditionLevel, preserving: original?.conditionLevel),
             conditionIssues: splitList(draft.conditionIssues, preserving: original?.conditionIssues),
-            fitNotes: draft.fitNotes,
-            alterationNotes: draft.alterationNotes,
-            notes: draft.notes
+            fitNotes: optionalText(draft.fitNotes, preserving: original?.fitNotes),
+            alterationNotes: optionalText(draft.alterationNotes, preserving: original?.alterationNotes),
+            notes: optionalText(draft.notes, preserving: original?.notes)
         )
+    }
+
+    static func patchRequest(from draft: ItemFormDraft, original: WardrobeItem) throws -> ItemPatchRequest {
+        try ItemPatchRequest(original: original, edited: createRequest(from: draft, original: original))
+    }
+
+    private static func optionalText(_ rawValue: String, preserving original: String?) -> String? {
+        if rawValue == original { return original }
+        return rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : rawValue
     }
 
     static func fieldErrors(from error: ServerErrorBody?) -> [ItemFormField: String] {

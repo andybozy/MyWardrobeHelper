@@ -308,8 +308,12 @@ The explicitly deferred P2 tasks are DEP-001, DISC-001, SCAN-001, PARITY-001, CA
 - [ ] The web and filesystem hardening owners will work separately after SEC-047. The existing server worktree owns AUTH-003. The isolated `completion/server-storage` worktree at /private/tmp/mywardrobehelper-08b056f-m2/storage owns SAFE-001 and starts from the SEC-047 integration commit.
 - [x] 2026-12-06 17:33 CET — AUTH-003 at component `5045bfa` passed format, locked Clippy/test/Release on integration, 121 unit plus eight integration checks. `cargo test --locked --all-features --lib web::` passed 20. Chrome 158 at loopback port 18792 submitted the signed-in HTML form, verified JavaScript-imported fields, checked the item after reload and displayed the PNG caption after a multipart upload. Revert SEC-048 only on an isolated local checkout to reproduce the earlier behavior.
 - [x] 2026-12-06 17:40 CET — Integrated SAFE-001. `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features --quiet` (143 tests), `cargo build --locked --release --all-features`, `cargo run --locked --quiet -- help`, `jq empty openapi/openapi.json` and `git diff --check` all exited 0. Disposable CLI checks exercised `init`, `doctor`, `doctor --fix-permissions`, `backup`, `export` and the documented offline CA repair/rollback. Plain doctor reported exit 1 for deliberately unsafe log permissions; the repair and final doctor exited 0.
+- [ ] 2026-12-06 17:41 CET — SEC-053 PATCH-001 started from completed M2 at 2f73484. The shared update worktree owns src/services and src/repositories (atomic merge), src/api and src/mcp (transport delegation), independent REST/MCP regressions in tests, and Apple item form tests. The coordinator owns contract files, docs, Xcode project and ledger. Reverting this SEC restores prior update behavior without changing stored data.
+- [x] 2026-12-06 17:48 CET — Integrated PATCH-001 from fea7be3. `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features --quiet` (151), `cargo build --locked --release --all-features`, `cargo run --locked --quiet -- help`, `jq empty openapi/openapi.json` and `git diff --check` exited 0. The unsigned V-APPLE-BUILD commands and both V-CONTRACT test runs exited 0 (22 macOS, 21 iOS). On throwaway loopback, Chrome saved edits with comma-containing lists, curl cleared optional fields over authenticated HTTPS and MCP STDIO exercised the same updates against SQLite.
 
 ## Surprises and discoveries
+
+- 2026-12-06 — A disposable Chrome session verified real browser forms for AUTH-003. The M2 interoperability run used a pinned Swift session against the integrated Rust HTTPS listener, including approval through the authenticated CSRF-protected form. A private temporary SQLite database contained the created item and one closed device lease.
 
 - 2026-12-06 — A fresh Rust 1.95.0 Release target on macOS 27 with Xcode 27.2 reproduced an unaligned Mach-O string table when loading `sqlx-macros` (exit 101). Keeping symbols only in that host macro made the normal Release build pass. The shipped executable retains its existing profile. To revisit on a newer linker, remove the package-specific profile override and rerun a fresh Release build.
 
@@ -592,6 +596,6 @@ Do not mark a task complete because the change seems correct, a subset passes, o
 
 ## Outcomes and retrospective
 
-The v1 interface, both native app builds and a local verification command are available. The runtime authorization and Apple trust-profile tasks are in progress.
+M1 and M2 are complete. The versioned interface, private local storage, browser sessions, paired HTTPS client, native Apple builds and local verification harness have been tested. M3 is implementing the update and media behavior of that interface.
 
 At final product completion, replace this section with delivered behavior, deviations from decisions, final command evidence, remaining P2 work, and links to the matching SEC commits.

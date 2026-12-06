@@ -18,17 +18,18 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use mime_guess::MimeGuess;
-use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
 use operator_sessions::{CsrfToken, OperatorSessions};
 
 use crate::api;
 use crate::app::{self, AppContext};
+use crate::domain::patch::{Change, PatchItemRequest, PatchTripItemRequest, PatchTripRequest};
 use crate::domain::{
     HealthSnapshot, Item, ItemFilter, ItemMedia, Location, Movement, NewItem, NewItemMediaInput,
-    NewLocation, NewPairingApproval, NewTrip, NewTripItem, Trip, UpdateItemInput, UpdateTripInput,
-    UpdateTripItemInput,
+    NewLocation, NewPairingApproval, NewTrip, NewTripItem, Trip,
 };
 use crate::error::{AppError, AppResult};
 use crate::infra::{
@@ -160,7 +161,7 @@ struct TripDetailView {
     name: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct ItemFormView {
     name: String,
     category: String,
@@ -193,7 +194,7 @@ struct ItemFormView {
     notes: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct TripFormView {
     name: String,
     destination: String,
@@ -208,9 +209,8 @@ struct TripFormView {
 struct TripItemView {
     id: String,
     item_name: String,
-    planned_day: String,
-    status: String,
-    notes: String,
+    form: TripItemEditFields,
+    edit_baseline: String,
     update_url: String,
     delete_url: String,
 }
@@ -223,7 +223,8 @@ struct ItemOption {
 
 #[derive(Debug, Deserialize)]
 struct ItemFormData {
-    name: String,
+    name: Option<String>,
+    edit_baseline: Option<String>,
     category: Option<String>,
     subcategory: Option<String>,
     brand: Option<String>,
@@ -248,6 +249,7 @@ struct ItemFormData {
     last_cleaned_on: Option<String>,
     last_repaired_on: Option<String>,
     needs_repair: Option<String>,
+    needs_repair_present: Option<String>,
     condition_level: Option<String>,
     condition_issues: Option<String>,
     fit_notes: Option<String>,
@@ -282,7 +284,8 @@ struct ItemFilterQuery {
 
 #[derive(Debug, Deserialize)]
 struct TripFormData {
-    name: String,
+    name: Option<String>,
+    edit_baseline: Option<String>,
     destination: Option<String>,
     start_date: Option<String>,
     end_date: Option<String>,
@@ -301,9 +304,17 @@ struct TripItemFormData {
 
 #[derive(Debug, Deserialize)]
 struct TripItemUpdateFormData {
+    edit_baseline: Option<String>,
     planned_day: Option<String>,
     status: Option<String>,
     notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct TripItemEditFields {
+    planned_day: String,
+    status: String,
+    notes: String,
 }
 
 #[derive(Template)]
@@ -369,6 +380,7 @@ struct ItemsTemplate {
 #[template(path = "item_form.html")]
 struct ItemFormTemplate {
     csrf_token: String,
+    edit_baseline: Option<String>,
     page_title: &'static str,
     nav_home_active: bool,
     nav_items_active: bool,
@@ -442,6 +454,7 @@ struct TripsTemplate {
 #[template(path = "trip_detail.html")]
 struct TripDetailTemplate {
     csrf_token: String,
+    trip_edit_baseline: String,
     page_title: String,
     nav_home_active: bool,
     nav_items_active: bool,
@@ -1232,6 +1245,7 @@ async fn item_new_handler(
 ) -> Result<Html<String>, StatusCode> {
     let template = ItemFormTemplate {
         csrf_token: csrf.as_str().to_owned(),
+        edit_baseline: None,
         page_title: "New Item",
         nav_home_active: false,
         nav_items_active: true,
@@ -1263,7 +1277,7 @@ async fn item_create_handler(
     let item = state
         .context
         .service
-        .create_item(new_item_from_form(form, None).map_err(invalid_form_status)?)
+        .create_item(new_item_from_form(form).map_err(invalid_form_status)?)
         .await
         .map_err(internal_error_status)?;
 
@@ -1351,8 +1365,10 @@ async fn item_edit_handler(
         .map_err(internal_error_status)?
         .ok_or(StatusCode::NOT_FOUND)?;
 
+    let view = item_form_view(&item);
     let template = ItemFormTemplate {
         csrf_token: csrf.as_str().to_owned(),
+        edit_baseline: Some(encode_edit_baseline(&view)?),
         page_title: "Edit Item",
         nav_home_active: false,
         nav_items_active: true,
@@ -1371,7 +1387,7 @@ async fn item_edit_handler(
             .service
             .item_suggestion_bootstrap_prompt()
             .to_string(),
-        item: item_form_view(&item),
+        item: view,
     };
 
     render_template(&template)
@@ -1382,24 +1398,15 @@ async fn item_update_handler(
     Path(id): Path<String>,
     Form(form): Form<ItemFormData>,
 ) -> Result<Redirect, StatusCode> {
-    let existing = state
-        .context
-        .service
-        .get_item(&id)
-        .await
-        .map_err(internal_error_status)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-
     state
         .context
         .service
-        .update_item(
+        .patch_item(
             &id,
-            update_item_from_form(form, existing.current_location_id)
-                .map_err(invalid_form_status)?,
+            patch_item_from_form(form).map_err(invalid_form_status)?,
         )
         .await
-        .map_err(internal_error_status)?;
+        .map_err(invalid_form_status)?;
 
     Ok(Redirect::to(&format!("/items/{id}")))
 }
@@ -1656,7 +1663,7 @@ async fn trip_create_handler(
         .context
         .service
         .create_trip(NewTrip {
-            name: form.name,
+            name: form.name.ok_or(StatusCode::BAD_REQUEST)?,
             destination: form.destination,
             start_date: form.start_date,
             end_date: form.end_date,
@@ -1695,8 +1702,10 @@ async fn trip_detail_handler(
         .await
         .map_err(internal_error_status)?;
 
+    let form = trip_form_view(&trip);
     let template = TripDetailTemplate {
         csrf_token: csrf.as_str().to_owned(),
+        trip_edit_baseline: encode_edit_baseline(&form)?,
         page_title: format!("Trip · {}", trip.name),
         nav_home_active: false,
         nav_items_active: false,
@@ -1708,7 +1717,7 @@ async fn trip_detail_handler(
             id: trip.id.clone(),
             name: trip.name.clone(),
         },
-        trip_form: trip_form_view(&trip),
+        trip_form: form,
         item_options: items
             .into_iter()
             .map(|item| ItemOption {
@@ -1719,18 +1728,22 @@ async fn trip_detail_handler(
         has_trip_items: !trip_items.is_empty(),
         trip_items: trip_items
             .into_iter()
-            .map(|trip_item| TripItemView {
-                id: trip_item.id.clone(),
-                item_name: trip_item
-                    .item_name
-                    .unwrap_or_else(|| trip_item.item_id.clone()),
-                planned_day: trip_item.planned_day.unwrap_or_default(),
-                status: trip_item.status.unwrap_or_default(),
-                notes: trip_item.notes.unwrap_or_default(),
-                update_url: format!("/trips/{}/items/{}/edit", id, trip_item.id),
-                delete_url: format!("/trips/{}/items/{}/delete", id, trip_item.id),
+            .map(|trip_item| {
+                let form = TripItemEditFields {
+                    planned_day: trip_item.planned_day.unwrap_or_default(),
+                    status: trip_item.status.unwrap_or_default(),
+                    notes: trip_item.notes.unwrap_or_default(),
+                };
+                Ok(TripItemView {
+                    edit_baseline: encode_edit_baseline(&form)?,
+                    form,
+                    id: trip_item.id.clone(),
+                    item_name: trip_item.item_name.unwrap_or(trip_item.item_id),
+                    update_url: format!("/trips/{}/items/{}/edit", id, trip_item.id),
+                    delete_url: format!("/trips/{}/items/{}/delete", id, trip_item.id),
+                })
             })
-            .collect(),
+            .collect::<Result<_, StatusCode>>()?,
     };
 
     render_template(&template)
@@ -1741,23 +1754,29 @@ async fn trip_update_handler(
     Path(id): Path<String>,
     Form(form): Form<TripFormData>,
 ) -> Result<Redirect, StatusCode> {
+    let baseline: Option<TripFormView> =
+        decode_edit_baseline(form.edit_baseline.as_deref()).map_err(invalid_form_status)?;
+    let fields = baseline.as_ref();
     state
         .context
         .service
-        .update_trip(
+        .patch_trip(
             &id,
-            UpdateTripInput {
-                name: form.name,
-                destination: form.destination,
-                start_date: form.start_date,
-                end_date: form.end_date,
-                trip_type: form.trip_type,
-                luggage_type: form.luggage_type,
-                notes: form.notes,
+            PatchTripRequest {
+                name: changed_form_value(form.name, fields.map(|v| v.name.as_str())),
+                destination: changed_text(form.destination, fields.map(|v| v.destination.as_str())),
+                start_date: changed_text(form.start_date, fields.map(|v| v.start_date.as_str())),
+                end_date: changed_text(form.end_date, fields.map(|v| v.end_date.as_str())),
+                trip_type: changed_text(form.trip_type, fields.map(|v| v.trip_type.as_str())),
+                luggage_type: changed_text(
+                    form.luggage_type,
+                    fields.map(|v| v.luggage_type.as_str()),
+                ),
+                notes: changed_text(form.notes, fields.map(|v| v.notes.as_str())),
             },
         )
         .await
-        .map_err(internal_error_status)?;
+        .map_err(invalid_form_status)?;
 
     Ok(Redirect::to(&format!("/trips/{id}")))
 }
@@ -1790,20 +1809,23 @@ async fn trip_item_update_handler(
     Path((id, trip_item_id)): Path<(String, String)>,
     Form(form): Form<TripItemUpdateFormData>,
 ) -> Result<Redirect, StatusCode> {
+    let baseline: Option<TripItemEditFields> =
+        decode_edit_baseline(form.edit_baseline.as_deref()).map_err(invalid_form_status)?;
+    let fields = baseline.as_ref();
     state
         .context
         .service
-        .update_trip_item(
+        .patch_trip_item(
             &id,
             &trip_item_id,
-            UpdateTripItemInput {
-                planned_day: form.planned_day,
-                status: form.status,
-                notes: form.notes,
+            PatchTripItemRequest {
+                planned_day: changed_text(form.planned_day, fields.map(|v| v.planned_day.as_str())),
+                status: changed_text(form.status, fields.map(|v| v.status.as_str())),
+                notes: changed_text(form.notes, fields.map(|v| v.notes.as_str())),
             },
         )
         .await
-        .map_err(internal_error_status)?;
+        .map_err(invalid_form_status)?;
 
     Ok(Redirect::to(&format!("/trips/{id}")))
 }
@@ -2234,12 +2256,11 @@ fn empty_item_form() -> ItemFormView {
     }
 }
 
-fn new_item_from_form(
-    form: ItemFormData,
-    current_location_id: Option<String>,
-) -> AppResult<NewItem> {
+fn new_item_from_form(form: ItemFormData) -> AppResult<NewItem> {
     Ok(NewItem {
-        name: form.name,
+        name: form
+            .name
+            .ok_or_else(|| AppError::invalid_field("name", "An item name is required"))?,
         category: form.category,
         subcategory: form.subcategory,
         brand: form.brand,
@@ -2252,7 +2273,7 @@ fn new_item_from_form(
         formality: form.formality,
         status: form.status,
         lifecycle_state: form.lifecycle_state,
-        current_location_id: current_location_id.or(form.current_location_id),
+        current_location_id: form.current_location_id,
         remembered_last_used: form.remembered_last_used,
         recorded_use_dates: split_form_list(form.recorded_use_dates),
         production_date: form.production_date,
@@ -2272,42 +2293,180 @@ fn new_item_from_form(
     })
 }
 
-fn update_item_from_form(
-    form: ItemFormData,
-    current_location_id: Option<String>,
-) -> AppResult<UpdateItemInput> {
-    Ok(UpdateItemInput {
-        name: form.name,
-        category: form.category,
-        subcategory: form.subcategory,
-        brand: form.brand,
-        size: form.size,
-        color_primary: form.color_primary,
-        color_secondary: form.color_secondary,
-        material: form.material,
-        season: form.season,
-        usage_contexts: split_form_list(form.usage_contexts),
-        formality: form.formality,
-        status: form.status,
-        lifecycle_state: form.lifecycle_state,
-        current_location_id,
-        remembered_last_used: form.remembered_last_used,
-        recorded_use_dates: split_form_list(form.recorded_use_dates),
-        production_date: form.production_date,
-        acquired_on: form.acquired_on,
-        purchase_price: parse_optional_price(form.purchase_price)?,
-        acquisition_source: form.acquisition_source,
-        provenance_type: form.provenance_type,
-        care_instructions: form.care_instructions,
-        last_cleaned_on: form.last_cleaned_on,
-        last_repaired_on: form.last_repaired_on,
-        needs_repair: form.needs_repair.is_some(),
-        condition_level: form.condition_level,
-        condition_issues: split_form_list(form.condition_issues),
-        fit_notes: form.fit_notes,
-        alteration_notes: form.alteration_notes,
-        notes: form.notes,
+fn patch_item_from_form(form: ItemFormData) -> AppResult<PatchItemRequest> {
+    let baseline: Option<ItemFormView> = decode_edit_baseline(form.edit_baseline.as_deref())?;
+    let baseline = baseline.as_ref();
+    let needs_repair = match (
+        form.needs_repair.as_deref(),
+        form.needs_repair_present.as_deref(),
+    ) {
+        (Some("on" | "1" | "true"), _) => Some(true),
+        (Some("off" | "0" | "false" | ""), _) | (None, Some("1")) => Some(false),
+        (None, None) => None,
+        _ => {
+            return Err(AppError::invalid_field(
+                "needs_repair",
+                "Use a checked or unchecked value",
+            ));
+        }
+    };
+    let purchase_price = changed_price(
+        form.purchase_price,
+        baseline.map(|field| field.purchase_price.as_str()),
+    )?;
+    Ok(PatchItemRequest {
+        name: changed_form_value(form.name, baseline.map(|field| field.name.as_str())),
+        category: changed_text(form.category, baseline.map(|field| field.category.as_str())),
+        subcategory: changed_text(
+            form.subcategory,
+            baseline.map(|field| field.subcategory.as_str()),
+        ),
+        brand: changed_text(form.brand, baseline.map(|field| field.brand.as_str())),
+        size: changed_text(form.size, baseline.map(|field| field.size.as_str())),
+        color_primary: changed_text(
+            form.color_primary,
+            baseline.map(|field| field.color_primary.as_str()),
+        ),
+        color_secondary: changed_text(
+            form.color_secondary,
+            baseline.map(|field| field.color_secondary.as_str()),
+        ),
+        material: changed_text(form.material, baseline.map(|field| field.material.as_str())),
+        season: changed_text(form.season, baseline.map(|field| field.season.as_str())),
+        formality: changed_text(
+            form.formality,
+            baseline.map(|field| field.formality.as_str()),
+        ),
+        status: changed_text(form.status, baseline.map(|field| field.status.as_str())),
+        lifecycle_state: changed_text(
+            form.lifecycle_state,
+            baseline.map(|field| field.lifecycle_state.as_str()),
+        ),
+        remembered_last_used: changed_text(
+            form.remembered_last_used,
+            baseline.map(|field| field.remembered_last_used.as_str()),
+        ),
+        production_date: changed_text(
+            form.production_date,
+            baseline.map(|field| field.production_date.as_str()),
+        ),
+        acquired_on: changed_text(
+            form.acquired_on,
+            baseline.map(|field| rendered_date_value(&field.acquired_on)),
+        ),
+        acquisition_source: changed_text(
+            form.acquisition_source,
+            baseline.map(|field| field.acquisition_source.as_str()),
+        ),
+        provenance_type: changed_text(
+            form.provenance_type,
+            baseline.map(|field| field.provenance_type.as_str()),
+        ),
+        care_instructions: changed_text(
+            form.care_instructions,
+            baseline.map(|field| field.care_instructions.as_str()),
+        ),
+        last_cleaned_on: changed_text(
+            form.last_cleaned_on,
+            baseline.map(|field| rendered_date_value(&field.last_cleaned_on)),
+        ),
+        last_repaired_on: changed_text(
+            form.last_repaired_on,
+            baseline.map(|field| rendered_date_value(&field.last_repaired_on)),
+        ),
+        condition_level: changed_text(
+            form.condition_level,
+            baseline.map(|field| field.condition_level.as_str()),
+        ),
+        fit_notes: changed_text(
+            form.fit_notes,
+            baseline.map(|field| field.fit_notes.as_str()),
+        ),
+        alteration_notes: changed_text(
+            form.alteration_notes,
+            baseline.map(|field| field.alteration_notes.as_str()),
+        ),
+        notes: changed_text(form.notes, baseline.map(|field| field.notes.as_str())),
+        usage_contexts: changed_form_value(
+            form.usage_contexts,
+            baseline.map(|field| field.usage_contexts.as_str()),
+        )
+        .map(|value| split_form_list(Some(value))),
+        recorded_use_dates: changed_form_value(
+            form.recorded_use_dates,
+            baseline.map(|field| field.recorded_use_dates.as_str()),
+        )
+        .map(|value| split_form_list(Some(value))),
+        condition_issues: changed_form_value(
+            form.condition_issues,
+            baseline.map(|field| field.condition_issues.as_str()),
+        )
+        .map(|value| split_form_list(Some(value))),
+        current_location_id: changed_text(form.current_location_id, None),
+        needs_repair: needs_repair
+            .filter(|value| baseline.is_none_or(|field| field.needs_repair != *value)),
+        purchase_price,
     })
+}
+
+fn encode_edit_baseline<T: Serialize>(baseline: &T) -> Result<String, StatusCode> {
+    serde_json::to_string(baseline).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+fn decode_edit_baseline<T: DeserializeOwned>(input: Option<&str>) -> AppResult<Option<T>> {
+    input
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|_| AppError::invalid_field("edit_baseline", "Reload the edit form before saving"))
+}
+
+fn changed_form_value(submitted: Option<String>, baseline: Option<&str>) -> Option<String> {
+    submitted.filter(|value| {
+        baseline.is_none_or(|original| {
+            value != original
+                && (!value.contains('\r') && !original.contains('\r')
+                    || normalized_form_newlines(value) != normalized_form_newlines(original))
+        })
+    })
+}
+
+fn normalized_form_newlines(value: &str) -> String {
+    value.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn changed_price(submitted: Option<String>, baseline: Option<&str>) -> AppResult<Change<f64>> {
+    let Some(value) = changed_form_value(submitted, baseline) else {
+        return Ok(Change::Missing);
+    };
+    let price = parse_optional_price(Some(value))?;
+    if let Some(baseline) = baseline
+        && price == parse_optional_price(Some(baseline.to_owned()))?
+    {
+        return Ok(Change::Missing);
+    }
+    Ok(price.map_or(Change::Clear, Change::Set))
+}
+
+fn rendered_date_value(value: &str) -> &str {
+    // Invalid legacy dates display as empty in an HTML date input.
+    let mut parts = value.split('-');
+    let valid = (|| {
+        let year = parts.next()?.parse::<i32>().ok()?;
+        let month = time::Month::try_from(parts.next()?.parse::<u8>().ok()?).ok()?;
+        let day = parts.next()?.parse::<u8>().ok()?;
+        (value.len() == 10 && year > 0 && parts.next().is_none())
+            .then_some(time::Date::from_calendar_date(year, month, day).ok()?)
+    })()
+    .is_some();
+    if valid { value } else { "" }
+}
+
+fn changed_text(submitted: Option<String>, baseline: Option<&str>) -> Change<String> {
+    match changed_form_value(submitted, baseline) {
+        Some(value) if value.trim().is_empty() => Change::Clear,
+        Some(value) => Change::Set(value),
+        None => Change::Missing,
+    }
 }
 
 fn split_form_list(value: Option<String>) -> Vec<String> {
@@ -2344,7 +2503,11 @@ fn join_string_list(values: &[String]) -> String {
 
 fn invalid_form_status(error: AppError) -> StatusCode {
     match error {
-        AppError::InvalidArgument(_) | AppError::InvalidField { .. } => StatusCode::BAD_REQUEST,
+        AppError::InvalidArgument(_)
+        | AppError::InvalidField { .. }
+        | AppError::UseMoveEndpoint => StatusCode::BAD_REQUEST,
+        AppError::NotFound { .. } => StatusCode::NOT_FOUND,
+        AppError::Conflict { .. } => StatusCode::CONFLICT,
         AppError::PairingInvalid => StatusCode::UNAUTHORIZED,
         _ => internal_error_status(error),
     }
@@ -3069,6 +3232,290 @@ mod tests {
             .await
             .unwrap();
         assert!(bytes.as_slice() == b"synthetic image content");
+    }
+
+    #[tokio::test]
+    async fn web_patch_item_preserves_unedited_values_and_clears_submitted_empty_fields() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let service = &context.service;
+        let location = service
+            .create_location(NewLocation {
+                name: "Fixture closet".into(),
+                location_type: "closet".into(),
+                parent_id: None,
+                notes: None,
+            })
+            .await
+            .unwrap();
+        let item = service
+            .create_item(NewItem {
+                current_location_id: Some(location.id.clone()),
+                usage_contexts: vec!["winter".into(), "skiing".into()],
+                condition_issues: vec!["hem, left".into()],
+                brand: Some("Original brand".into()),
+                notes: Some("Remove this".into()),
+                needs_repair: true,
+                purchase_price: Some(12.349),
+                care_instructions: Some("wash cold\nline dry".into()),
+                ..blank_new_item("Fixture coat")
+            })
+            .await
+            .unwrap();
+        let mut connection = crate::db::open_connection(&context.layout.database_file)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE items SET acquired_on = '2024-02-31' WHERE id = ?")
+            .bind(&item.id)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        let item = service.get_item(&item.id).await.unwrap().unwrap();
+        let baseline = serde_json::to_string(&item_form_view(&item)).unwrap();
+
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = test_login(&app, &context.layout, None).await;
+        let edit_path = format!("/items/{}/edit", item.id);
+        let response = app
+            .clone()
+            .oneshot(
+                local_request(Method::GET, &edit_path)
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let page = to_bytes(response.into_body(), 262_144).await.unwrap();
+        let page = std::str::from_utf8(&page).unwrap();
+        assert!(page.contains(r#"name="edit_baseline""#));
+        assert!(page.contains("&quot;") || page.contains("&#34;"));
+
+        service
+            .patch_item(
+                &item.id,
+                PatchItemRequest {
+                    brand: Change::Set("Updated elsewhere".into()),
+                    ..PatchItemRequest::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let response = app
+            .clone()
+            .oneshot(web_patch_form(
+                &edit_path,
+                &cookie,
+                &csrf,
+                &[
+                    ("edit_baseline", &baseline),
+                    ("brand", "Original brand"),
+                    ("season", "summer"),
+                    ("usage_contexts", "winter, skiing"),
+                    ("condition_issues", "hem, left"),
+                    ("notes", ""),
+                    ("needs_repair_present", "1"),
+                    ("purchase_price", "12.35"),
+                    ("care_instructions", "wash cold\r\nline dry"),
+                    ("acquired_on", ""),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let item = service.get_item(&item.id).await.unwrap().unwrap();
+        assert_eq!(item.name, "Fixture coat");
+        assert_eq!(
+            item.current_location_id.as_deref(),
+            Some(location.id.as_str())
+        );
+        assert_eq!(item.usage_contexts, ["skiing", "summer"]);
+        assert_eq!(item.condition_issues, ["hem, left"]);
+        assert_eq!(item.brand.as_deref(), Some("Updated elsewhere"));
+        assert_eq!(item.purchase_price, Some(12.349));
+        assert_eq!(
+            item.care_instructions.as_deref(),
+            Some("wash cold\nline dry")
+        );
+        assert_eq!(item.acquired_on.as_deref(), Some("2024-02-31"));
+        assert_eq!(item.notes, None);
+        assert!(!item.needs_repair);
+
+        let response = app
+            .clone()
+            .oneshot(web_patch_form(
+                &edit_path,
+                &cookie,
+                &csrf,
+                &[("season", "autumn"), ("usage_contexts", "")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let item = service.get_item(&item.id).await.unwrap().unwrap();
+        assert!(item.usage_contexts.is_empty());
+        assert_eq!(item.season, None);
+
+        let response = app
+            .oneshot(web_patch_form(
+                &edit_path,
+                &cookie,
+                &csrf,
+                &[("current_location_id", "")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            service
+                .get_item(&item.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .current_location_id,
+            Some(location.id)
+        );
+    }
+
+    #[tokio::test]
+    async fn web_patch_trip_and_child_preserve_omission_and_report_wrong_parent() {
+        let sandbox = WebSandbox::new();
+        let context = sandbox.context().await;
+        let service = &context.service;
+        let trip = service
+            .create_trip(NewTrip {
+                name: "Fixture trip".into(),
+                destination: Some("Remove".into()),
+                start_date: None,
+                end_date: None,
+                trip_type: None,
+                luggage_type: None,
+                notes: Some("Keep".into()),
+            })
+            .await
+            .unwrap();
+        let unrelated = service
+            .create_trip(NewTrip {
+                name: "Different trip".into(),
+                destination: None,
+                start_date: None,
+                end_date: None,
+                trip_type: None,
+                luggage_type: None,
+                notes: None,
+            })
+            .await
+            .unwrap();
+        let item = service
+            .create_item(blank_new_item("Packing fixture"))
+            .await
+            .unwrap();
+        let entry = service
+            .add_trip_item(
+                &trip.id,
+                NewTripItem {
+                    item_id: item.id,
+                    planned_day: Some("day-1".into()),
+                    status: Some("packed".into()),
+                    notes: Some("Keep these notes".into()),
+                },
+            )
+            .await
+            .unwrap();
+        let baseline = serde_json::to_string(&TripItemEditFields {
+            planned_day: "day-1".into(),
+            status: "packed".into(),
+            notes: "Keep these notes".into(),
+        })
+        .unwrap();
+        let app = loopback_router(context.clone(), api::PairingRateLimit::default());
+        let (cookie, csrf) = test_login(&app, &context.layout, None).await;
+
+        let path = format!("/trips/{}/edit", trip.id);
+        let response = app
+            .clone()
+            .oneshot(web_patch_form(
+                &path,
+                &cookie,
+                &csrf,
+                &[("destination", "")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let trip = service.get_trip(&trip.id).await.unwrap().unwrap();
+        assert_eq!(trip.name, "Fixture trip");
+        assert_eq!(trip.destination, None);
+        assert_eq!(trip.notes.as_deref(), Some("Keep"));
+
+        let wrong_path = format!("/trips/{}/items/{}/edit", unrelated.id, entry.id);
+        let response = app
+            .clone()
+            .oneshot(web_patch_form(
+                &wrong_path,
+                &cookie,
+                &csrf,
+                &[("notes", "Wrong parent")],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        service
+            .patch_trip_item(
+                &trip.id,
+                &entry.id,
+                PatchTripItemRequest {
+                    status: Change::Set("worn".into()),
+                    ..PatchTripItemRequest::default()
+                },
+            )
+            .await
+            .unwrap();
+        let path = format!("/trips/{}/items/{}/edit", trip.id, entry.id);
+        let response = app
+            .oneshot(web_patch_form(
+                &path,
+                &cookie,
+                &csrf,
+                &[
+                    ("edit_baseline", &baseline),
+                    ("planned_day", ""),
+                    ("status", "packed"),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let entries = service.list_trip_items(&trip.id).await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].planned_day, None);
+        assert_eq!(entries[0].status.as_deref(), Some("worn"));
+        assert_eq!(entries[0].notes.as_deref(), Some("Keep these notes"));
+    }
+
+    fn web_patch_form(
+        path: &str,
+        cookie: &str,
+        csrf: &str,
+        fields: &[(&str, &str)],
+    ) -> Request<Body> {
+        use std::fmt::Write as _;
+        let mut form = format!("csrf_token={csrf}");
+        for (key, value) in fields {
+            write!(form, "&{key}=").unwrap();
+            for byte in value.bytes() {
+                write!(form, "%{byte:02X}").unwrap();
+            }
+        }
+        local_request(Method::POST, path)
+            .header(header::COOKIE, cookie)
+            .header(header::ORIGIN, TEST_ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .unwrap()
     }
 
     fn blank_new_item(name: &str) -> NewItem {

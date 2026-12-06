@@ -18,6 +18,7 @@
         <h3>Edit Trip</h3>
         <form method="post" action="/trips/{{ trip.id }}/edit" class="item-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="edit_baseline" value="{{ trip_edit_baseline }}">
             <label>
                 <span>Name</span>
                 <input type="text" name="name" value="{{ trip_form.name }}" required>
@@ -94,17 +95,18 @@
             <tr>
                 <td>{{ trip_item.item_name }}</td>
                 <td>
-                    <form method="post" action="{{ trip_item.update_url }}" class="inline-form">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                        <input type="text" name="planned_day" value="{{ trip_item.planned_day }}">
+                    <input type="text" name="planned_day" value="{{ trip_item.form.planned_day }}" form="packing-item-{{ trip_item.id }}">
                 </td>
                 <td>
-                        <input type="text" name="status" value="{{ trip_item.status }}">
+                    <input type="text" name="status" value="{{ trip_item.form.status }}" form="packing-item-{{ trip_item.id }}">
                 </td>
                 <td>
-                        <input type="text" name="notes" value="{{ trip_item.notes }}">
+                    <input type="text" name="notes" value="{{ trip_item.form.notes }}" form="packing-item-{{ trip_item.id }}">
                 </td>
                 <td class="action-cell">
+                    <form id="packing-item-{{ trip_item.id }}" method="post" action="{{ trip_item.update_url }}" class="inline-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <input type="hidden" name="edit_baseline" value="{{ trip_item.edit_baseline }}">
                         <button type="submit">Save</button>
                     </form>
                     <form method="post" action="{{ trip_item.delete_url }}" class="inline-form is-delete">

@@ -140,7 +140,7 @@ struct EditItemView: View {
                     Button {
                         Task {
                             let draft = currentDraft()
-                            let localErrors = ItemFormValidator.validate(draft)
+                            let localErrors = ItemFormValidator.validate(draft, original: original)
                             guard localErrors.isEmpty else {
                                 validationErrors = localErrors
                                 viewModel.message = "Fix the highlighted fields before saving the item."
@@ -150,7 +150,7 @@ struct EditItemView: View {
                             validationErrors = [:]
                             let updated = await viewModel.updateItem(
                                 original: original,
-                                requestBody: ItemFormValidator.createRequest(from: draft, original: original),
+                                draft: draft,
                                 baseURLString: baseURLString
                             )
                             if updated {

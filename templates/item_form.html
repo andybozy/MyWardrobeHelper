@@ -47,6 +47,9 @@
     <article class="panel wide-panel">
         <form method="post" action="{{ action_url }}" class="item-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            {% if let Some(baseline) = edit_baseline %}
+            <input type="hidden" name="edit_baseline" value="{{ baseline }}">
+            {% endif %}
             <div class="form-grid">
                 <label>
                     <span>Name</span>
@@ -142,6 +145,7 @@
                 </label>
                 <label class="checkbox-field">
                     <span>Needs repair</span>
+                    <input type="hidden" name="needs_repair_present" value="1">
                     <input type="checkbox" name="needs_repair"{% if item.needs_repair %} checked{% endif %}>
                 </label>
                 <label>

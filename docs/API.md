@@ -187,6 +187,8 @@ Trusted device pairing and session primitives:
 
 `PATCH /api/v1/items/:id`
 
+Send only the fields that changed. For example, `{"brand":"Example","notes":null}` sets the brand and clears the notes in one transaction. Other clients can update different fields on the same record without overwriting this edit. Empty arrays clear list fields. Change a garment's location through its move endpoint. Trips, packing entries and physical tags follow the same update rules. [Field rules and compatibility](V1_CONTRACT.md#patch-validation-and-compatibility)
+
 Request:
 
 ```json

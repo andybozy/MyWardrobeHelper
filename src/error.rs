@@ -43,11 +43,31 @@ pub enum AppError {
     InvalidArgument(String),
     PairingInvalid,
     Security(SecurityError),
-    InvalidField { field: String, message: String },
+    InvalidField {
+        field: String,
+        message: String,
+    },
+    NotFound {
+        code: &'static str,
+        message: &'static str,
+    },
+    Conflict {
+        message: &'static str,
+    },
+    UseMoveEndpoint,
     Config(String),
-    Io { context: String, source: io::Error },
-    Database { context: String, source: SqlxError },
-    NotInitialized { data_dir: PathBuf, reason: String },
+    Io {
+        context: String,
+        source: io::Error,
+    },
+    Database {
+        context: String,
+        source: SqlxError,
+    },
+    NotInitialized {
+        data_dir: PathBuf,
+        reason: String,
+    },
 }
 
 impl From<SecurityError> for AppError {
@@ -70,6 +90,13 @@ impl AppError {
                 ("INVALID_REQUEST", message, Some(json!({ "field": field })))
             }
             Self::InvalidArgument(message) => ("INVALID_REQUEST", message, None),
+            Self::NotFound { code, message } => (code, message.into(), None),
+            Self::Conflict { message } => ("CONFLICT", message.into(), None),
+            Self::UseMoveEndpoint => (
+                "USE_MOVE_ENDPOINT",
+                "Use the move operation to change the current location.".into(),
+                Some(json!({ "field": "current_location_id" })),
+            ),
             Self::PairingInvalid => (
                 "PAIRING_INVALID",
                 "The pairing code is invalid, expired or already used.".into(),
@@ -137,6 +164,10 @@ impl Display for AppError {
             }
             Self::PairingInvalid => write!(f, "invalid, expired or used pairing code"),
             Self::Security(error) => f.write_str(error.public_message().1),
+            Self::NotFound { message, .. } | Self::Conflict { message } => f.write_str(message),
+            Self::UseMoveEndpoint => {
+                f.write_str("Use the move operation to change the current location.")
+            }
             Self::Config(message) => write!(f, "configuration error: {message}"),
             Self::Io { context, source } => write!(f, "{context}: {source}"),
             Self::Database { context, source } => write!(f, "{context}: {source}"),

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConnectionView: View {
     @ObservedObject var viewModel: ConnectionViewModel
+    @State private var showsForgetConfirmation = false
 
     var body: some View {
         NavigationStack {
@@ -11,13 +12,30 @@ struct ConnectionView: View {
                     TextField(ApplePlatform.backendURLExample, text: $viewModel.draftURL)
                         .autocorrectionDisabled()
 
-                    Button("Save Profile") {
-                        viewModel.saveProfile()
-                    }
-
-                    Text(viewModel.saveMessage)
+                    TextField("Server CA SHA-256 fingerprint", text: $viewModel.draftCAFingerprint)
+                        .autocorrectionDisabled()
+                    Text("For HTTPS, compare the CA fingerprint with the one supplied by the server operator before saving.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+
+                    Button {
+                        Task {
+                            await viewModel.saveProfile()
+                        }
+                    } label: {
+                        if viewModel.isSaving {
+                            ProgressView("Saving profile")
+                        } else {
+                            Text("Save Profile")
+                        }
+                    }
+                    .disabled(!viewModel.canChangeProfile)
+
+                    if !viewModel.saveMessage.isEmpty {
+                        Text(viewModel.saveMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("Connection Test") {
@@ -47,7 +65,7 @@ struct ConnectionView: View {
                 Section("Trusted Device Pairing") {
                     TextField("Device name", text: $viewModel.pairingDisplayName)
 
-                    TextField("Pairing code", text: $viewModel.pairingCode)
+                    SecureField("Pairing code", text: $viewModel.pairingCode)
                         #if os(iOS)
                         .textInputAutocapitalization(.characters)
                         #endif
@@ -125,14 +143,21 @@ struct ConnectionView: View {
                             await viewModel.disconnectTrustedSession()
                         }
                     }
-                    .disabled(viewModel.activeSession == nil)
+                    .disabled(!viewModel.canChangeProfile || viewModel.activeSession == nil)
 
                     Button("Forget Paired Device", role: .destructive) {
-                        Task {
-                            await viewModel.forgetPairedDevice()
-                        }
+                        showsForgetConfirmation = true
                     }
-                    .disabled(viewModel.pairedDevice == nil)
+                    .disabled(!viewModel.canChangeProfile || viewModel.pairedDevice == nil)
+                    .confirmationDialog("Forget the paired device in this app?", isPresented: $showsForgetConfirmation, titleVisibility: .visible) {
+                        Button("Forget Device", role: .destructive) {
+                            Task {
+                                await viewModel.forgetPairedDevice()
+                            }
+                        }
+                    } message: {
+                        Text("This removes the device credential from this app. The server operator can revoke it on the backend.")
+                    }
 
                     Text(viewModel.sessionMessage)
                         .font(.footnote)

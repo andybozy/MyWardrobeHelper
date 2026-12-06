@@ -6,79 +6,79 @@ final class ConnectionViewModel: ObservableObject {
     @Published private(set) var profile: ServerProfile
     @Published var draftDisplayName: String
     @Published var draftURL: String
-    @Published var healthResponse: HealthResponse?
-    @Published var serverInfoResponse: ServerInfoResponse?
-    @Published var connectionMessage = "Connection test has not run yet."
-    @Published var saveMessage = "The backend remains the source of truth."
-    @Published var pairingDisplayName: String
+    @Published var draftCAFingerprint: String
+    @Published private(set) var healthResponse: HealthResponse?
+    @Published private(set) var serverInfoResponse: ServerInfoResponse?
+    @Published private(set) var connectionMessage = "Connection test has not run yet."
+    @Published private(set) var saveMessage = ""
+    @Published var pairingDisplayName = ApplePlatform.deviceName
     @Published var pairingCode = ""
-    @Published var pairedDevice: TrustedDeviceRecord?
-    @Published var activeSession: DeviceSessionRecord?
-    @Published var pairingMessage = "No trusted device is paired yet."
-    @Published var sessionMessage = "No trusted session is active."
-    @Published var isTesting = false
-    @Published var isCompletingPairing = false
-    @Published var isManagingTrustedSession = false
-    @Published var lastCheckedAt: Date?
+    @Published private(set) var pairedDevice: TrustedDeviceRecord?
+    @Published private(set) var activeSession: DeviceSessionRecord?
+    @Published private(set) var pairingMessage = "Enter the code issued by the server operator."
+    @Published private(set) var sessionMessage = "No trusted session is active."
+    @Published private(set) var isSaving = false
+    @Published private(set) var isTesting = false
+    @Published private(set) var isCompletingPairing = false
+    @Published private(set) var isManagingTrustedSession = false
+    @Published private(set) var lastCheckedAt: Date?
 
     private let profileStore: ServerProfileStore
     private let apiClient: APIClient
-    private let bundleStore: TrustedDeviceBundleStore
-    private var trustedDeviceBundle: TrustedDeviceBundleResponse?
-    private var activeSessionToken: String?
+    private var configuredURL: URL?
     private var heartbeatTask: Task<Void, Never>?
+    private var wantsAutomaticConnection = true
+    private var isSceneActive = false
 
-    private static let heartbeatIntervalNanoseconds: UInt64 = 45_000_000_000
-
-    init(
-        profileStore: ServerProfileStore,
-        apiClient: APIClient,
-        bundleStore: TrustedDeviceBundleStore
-    ) {
+    init(profileStore: ServerProfileStore, apiClient: APIClient) {
         self.profileStore = profileStore
         self.apiClient = apiClient
-        self.bundleStore = bundleStore
         let savedProfile = profileStore.load()
         self.profile = savedProfile
         self.draftDisplayName = savedProfile.displayName
         self.draftURL = savedProfile.baseURLString
-        self.pairingDisplayName = ApplePlatform.deviceName
-
-        restoreStoredTrustedDevice()
+        self.draftCAFingerprint = savedProfile.caFingerprint ?? ""
     }
 
     convenience init() {
-        self.init(
-            profileStore: ServerProfileStore(),
-            apiClient: APIClient(),
-            bundleStore: TrustedDeviceBundleStore()
-        )
+        self.init(profileStore: ServerProfileStore(), apiClient: APIClient())
     }
 
     var canTestConnection: Bool {
-        !profile.baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canChangeProfile && !profile.baseURLString.isEmpty
+    }
+
+    var canChangeProfile: Bool {
+        !isSaving && !isTesting && !isCompletingPairing && !isManagingTrustedSession
     }
 
     var canCompletePairing: Bool {
-        canTestConnection
-            && !pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !pairingDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canTestConnection && normalizedOptional(pairingCode) != nil && normalizedOptional(pairingDisplayName) != nil
     }
 
     var canReconnectTrustedSession: Bool {
-        canTestConnection && trustedDeviceBundle != nil
+        canTestConnection && pairedDevice != nil
     }
 
-    func saveProfile() {
+    func saveProfile() async {
+        guard canChangeProfile else { return }
+        isSaving = true
+        defer { isSaving = false }
+
+        var candidate = ServerProfile(displayName: normalizedOptional(draftDisplayName) ?? "Wardrobe", baseURLString: draftURL)
+        candidate.caFingerprint = normalizedOptional(draftCAFingerprint)
         do {
-            let baseURL = try apiClient.normalizedBaseURL(from: draftURL)
-            try validateConnectionTarget(baseURL)
-            let newURL = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            if profile.baseURLString != newURL {
-                suspendTrustedSessionHeartbeat()
+            let origin = try apiClient.normalizedBaseURL(from: candidate.baseURLString)
+            let previousOrigin = try? apiClient.normalizedBaseURL(from: profile.baseURLString)
+            if origin != previousOrigin || candidate.caFingerprint != profile.caFingerprint {
+                _ = try await apiClient.verifyProfile(candidate)
+                try Task.checkCancellation()
+            }
+            let baseURL = try await apiClient.configure(candidate)
+            candidate.baseURLString = baseURL.absoluteString
+            if configuredURL != baseURL || candidate.caFingerprint != profile.caFingerprint {
+                cancelHeartbeat()
                 activeSession = nil
-                activeSessionToken = nil
-                trustedDeviceBundle = nil
                 pairedDevice = nil
                 pairingCode = ""
                 healthResponse = nil
@@ -87,215 +87,245 @@ final class ConnectionViewModel: ObservableObject {
                 connectionMessage = "Test the saved profile to check the connection."
                 pairingMessage = "Enter the code issued by the server operator."
                 sessionMessage = "No trusted session is active."
+                wantsAutomaticConnection = true
             }
-            profile = ServerProfile(displayName: normalizedOptional(draftDisplayName) ?? "Wardrobe", baseURLString: newURL)
-            draftDisplayName = profile.displayName
-            draftURL = profile.baseURLString
-            profileStore.save(profile)
-            saveMessage = "Saved \(profile.displayName) at \(profile.baseURLString)."
+            configuredURL = baseURL
+            profile = candidate
+            profileStore.save(candidate)
+            draftDisplayName = candidate.displayName
+            draftURL = candidate.baseURLString
+            draftCAFingerprint = candidate.caFingerprint ?? ""
+            saveMessage = "Saved \(candidate.displayName) at \(candidate.baseURLString)."
+            await restorePairedDevice(baseURL: baseURL)
+            await connectAutomatically(baseURL: baseURL)
         } catch {
-            saveMessage = userVisibleMessage(for: error)
+            if !Task.isCancelled {
+                saveMessage = userVisibleMessage(for: error)
+            }
         }
     }
 
     func testConnection() async {
-        guard canTestConnection else {
-            connectionMessage = "Enter a backend URL first."
-            return
-        }
-
+        guard canTestConnection else { return }
         isTesting = true
         defer { isTesting = false }
 
         do {
-            let baseURL = try apiClient.normalizedBaseURL(from: profile.baseURLString)
-            try validateConnectionTarget(baseURL)
-            let health = try await apiClient.fetchHealth(baseURL: baseURL)
-            let serverInfo = try await apiClient.fetchServerInfo(baseURL: baseURL)
-
-            healthResponse = health
-            serverInfoResponse = serverInfo
+            let baseURL = try await prepareSavedProfile()
             lastCheckedAt = Date()
-            connectionMessage = "Connected to \(serverInfo.application) \(serverInfo.version)."
-
-            if trustedDeviceBundle != nil {
-                await resumeTrustedSessionIfPossible(userInitiated: false)
-            }
-        } catch {
             healthResponse = nil
             serverInfoResponse = nil
-            if let baseURL = try? apiClient.normalizedBaseURL(from: profile.baseURLString) {
-                connectionMessage = apiClient.connectionMessage(for: baseURL, error: error)
-            } else {
-                connectionMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            healthResponse = try await apiClient.fetchHealth(baseURL: baseURL)
+            try Task.checkCancellation()
+            guard pairedDevice != nil else {
+                connectionMessage = "The backend is reachable. Pair this device to read wardrobe details."
+                return
+            }
+            guard wantsAutomaticConnection else {
+                connectionMessage = "The backend is reachable. Reconnect the trusted session to read wardrobe details."
+                return
+            }
+            if activeSession == nil {
+                try await openSession(baseURL: baseURL)
+            }
+            let info = try await apiClient.fetchServerInfo(baseURL: baseURL)
+            try Task.checkCancellation()
+            serverInfoResponse = info
+            connectionMessage = "Connected to \(info.application) \(info.version)."
+        } catch {
+            if !Task.isCancelled {
+                if let failure = error as? APIClientError, failure.requiresRepair || failure.canReopenLease {
+                    recordSessionFailure(error)
+                }
+                connectionMessage = userVisibleMessage(for: error)
             }
         }
     }
 
     func completePairing() async {
-        guard canCompletePairing else {
-            pairingMessage = "Enter a pairing code and a device display name first."
-            return
-        }
-
+        guard canCompletePairing else { return }
         isCompletingPairing = true
         defer { isCompletingPairing = false }
 
         do {
-            let baseURL = try preparedBaseURL()
+            let baseURL = try await prepareSavedProfile()
             let bundle = try await apiClient.completePairing(
                 pairingCode: pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
                 displayName: pairingDisplayName.trimmingCharacters(in: .whitespacesAndNewlines),
                 baseURL: baseURL
             )
-
-            try bundleStore.save(bundle)
-            trustedDeviceBundle = bundle
+            try Task.checkCancellation()
             pairedDevice = bundle.device
-            pairingMessage = "Paired \(bundle.device.displayName). The device certificate is stored in Keychain."
-            await resumeTrustedSessionIfPossible(userInitiated: true)
+            pairingCode = ""
+            pairingMessage = "Paired \(bundle.device.displayName). The credential is stored in Keychain."
+            wantsAutomaticConnection = true
+            do {
+                try await openSession(baseURL: baseURL)
+            } catch {
+                recordSessionFailure(error)
+            }
         } catch {
-            pairingMessage = userVisibleMessage(for: error)
+            if !Task.isCancelled {
+                pairingMessage = userVisibleMessage(for: error)
+            }
         }
     }
 
     func resumeTrustedSessionIfPossible(userInitiated: Bool) async {
-        guard let bundle = trustedDeviceBundle else {
-            if userInitiated {
-                sessionMessage = "Pair this device first."
-            }
-            return
-        }
-
-        guard !isManagingTrustedSession else {
-            return
-        }
-
-        let baseURL: URL
-        do {
-            baseURL = try preparedBaseURL()
-        } catch {
-            if userInitiated {
-                sessionMessage = userVisibleMessage(for: error)
-            }
-            return
-        }
-
+        guard canChangeProfile else { return }
         isManagingTrustedSession = true
         defer { isManagingTrustedSession = false }
 
-        if let session = activeSession, let sessionToken = activeSessionToken {
-            do {
-                let refreshed = try await apiClient.refreshDeviceSession(
-                    sessionID: session.id,
-                    sessionToken: sessionToken,
-                    baseURL: baseURL
-                )
-                activeSession = refreshed
-                sessionMessage = "Trusted session active for \(bundle.device.displayName)."
-                startHeartbeatLoop(baseURL: baseURL)
-                return
-            } catch {
-                activeSession = nil
-                activeSessionToken = nil
-                heartbeatTask?.cancel()
-                heartbeatTask = nil
-            }
-        }
-
         do {
-            let lease = try await apiClient.openDeviceSession(
-                deviceID: bundle.device.id,
-                certificatePEM: bundle.certificatePEM,
-                transportKind: baseURL.scheme ?? "http",
-                transportAddress: nil,
-                baseURL: baseURL
-            )
-
-            activeSession = lease.session
-            activeSessionToken = lease.sessionToken
-            sessionMessage = "Trusted session active for \(bundle.device.displayName)."
-            startHeartbeatLoop(baseURL: baseURL)
+            let baseURL = try await prepareSavedProfile()
+            guard pairedDevice != nil else { return }
+            if userInitiated {
+                wantsAutomaticConnection = true
+                let session = if activeSession == nil {
+                    try await apiClient.connect(baseURL: baseURL)
+                } else {
+                    try await apiClient.heartbeat(baseURL: baseURL)
+                }
+                try updateActiveSession(session, baseURL: baseURL)
+            } else {
+                await connectAutomatically(baseURL: baseURL)
+            }
         } catch {
-            sessionMessage = userVisibleMessage(for: error)
+            recordSessionFailure(error)
         }
     }
 
     func disconnectTrustedSession() async {
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
+        guard canChangeProfile, let baseURL = configuredURL else { return }
+        isManagingTrustedSession = true
+        defer { isManagingTrustedSession = false }
 
-        let previousSession = activeSession
-        let previousToken = activeSessionToken
+        wantsAutomaticConnection = false
+        cancelHeartbeat()
         activeSession = nil
-        activeSessionToken = nil
-
-        guard let previousSession else {
-            sessionMessage = trustedDeviceBundle == nil
-                ? "No trusted session is active."
-                : "No trusted session is active. Reconnect when you need one."
-            return
-        }
-
         do {
-            let baseURL = try preparedBaseURL()
-            if previousToken != nil {
-                try await apiClient.closeDeviceSession(
-                    sessionID: previousSession.id,
-                    reason: "manual-disconnect",
-                    baseURL: baseURL
-                )
-            }
+            try await apiClient.disconnect(baseURL: baseURL)
             sessionMessage = "Trusted session closed."
         } catch {
-            sessionMessage = "Trusted session closed locally. Backend close failed: \(userVisibleMessage(for: error))"
+            sessionMessage = "Session ended in this app. Server close: \(userVisibleMessage(for: error))"
         }
     }
 
     func forgetPairedDevice() async {
-        await disconnectTrustedSession()
+        guard canChangeProfile, let baseURL = configuredURL else { return }
+        wantsAutomaticConnection = false
+        cancelHeartbeat()
+        activeSession = nil
+        isManagingTrustedSession = true
+        defer { isManagingTrustedSession = false }
 
         do {
-            try bundleStore.clear()
-            trustedDeviceBundle = nil
+            try await apiClient.forgetDevice(baseURL: baseURL)
             pairedDevice = nil
             pairingCode = ""
-            pairingMessage = "No trusted device is paired yet."
+            pairingMessage = "Device forgotten in this app. The server operator can revoke it on the backend."
             sessionMessage = "No trusted session is active."
         } catch {
-            pairingMessage = userVisibleMessage(for: error)
+            let failure = userVisibleMessage(for: error)
+            do {
+                pairedDevice = try await apiClient.pairedDevice(baseURL: baseURL)
+                if pairedDevice == nil {
+                    pairingCode = ""
+                    pairingMessage = "Device forgotten in this app. Server close: \(failure)"
+                } else {
+                    pairingMessage = failure
+                }
+            } catch {
+                pairingMessage = failure
+            }
         }
     }
 
-    func suspendTrustedSessionHeartbeat() {
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
+    func updateScene(isActive: Bool) async {
+        isSceneActive = isActive
+        if isActive {
+            await resumeTrustedSessionIfPossible(userInitiated: false)
+        } else {
+            cancelHeartbeat()
+            if let baseURL = configuredURL {
+                await apiClient.suspend(baseURL: baseURL)
+            }
+        }
     }
 
-    func handleAppDidBecomeActive() async {
-        await resumeTrustedSessionIfPossible(userInitiated: false)
+    private func prepareSavedProfile() async throws -> URL {
+        let baseURL = try await apiClient.configure(profile)
+        try Task.checkCancellation()
+        configuredURL = baseURL
+        await restorePairedDevice(baseURL: baseURL)
+        try Task.checkCancellation()
+        return baseURL
     }
 
-    private func restoreStoredTrustedDevice() {
+    private func restorePairedDevice(baseURL: URL) async {
         do {
-            let bundle = try bundleStore.load()
-            trustedDeviceBundle = bundle
-            pairedDevice = bundle?.device
-
-            if let bundle {
-                pairingDisplayName = bundle.device.displayName
-                pairingMessage = "Paired device \(bundle.device.displayName) is stored in Keychain."
-                sessionMessage = "No trusted session is active. Reconnect when needed."
+            pairedDevice = try await apiClient.pairedDevice(baseURL: baseURL)
+            if let pairedDevice {
+                pairingMessage = "Paired device \(pairedDevice.displayName) is stored in Keychain."
+            } else if try await apiClient.requiresRepair(baseURL: baseURL) {
+                pairingMessage = "This server needs a new pairing code to replace the previous credential."
             }
         } catch {
-            pairingMessage = userVisibleMessage(for: error)
+            if !Task.isCancelled {
+                pairingMessage = userVisibleMessage(for: error)
+            }
         }
     }
 
-    private func preparedBaseURL() throws -> URL {
-        let baseURL = try apiClient.normalizedBaseURL(from: profile.baseURLString)
-        try validateConnectionTarget(baseURL)
-        return baseURL
+    private func connectAutomatically(baseURL: URL) async {
+        guard isSceneActive, wantsAutomaticConnection, pairedDevice != nil else { return }
+        do {
+            try await openSession(baseURL: baseURL)
+        } catch {
+            recordSessionFailure(error)
+        }
+    }
+
+    private func openSession(baseURL: URL) async throws {
+        let session = try await apiClient.connect(baseURL: baseURL)
+        try updateActiveSession(session, baseURL: baseURL)
+    }
+
+    private func updateActiveSession(_ session: DeviceSessionRecord, baseURL: URL) throws {
+        try Task.checkCancellation()
+        activeSession = session
+        sessionMessage = "Trusted session active."
+        guard isSceneActive else { return }
+        cancelHeartbeat()
+        heartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(30))
+                    guard let self else { return }
+                    let refreshed = try await self.apiClient.heartbeat(baseURL: baseURL)
+                    try Task.checkCancellation()
+                    self.activeSession = refreshed
+                } catch {
+                    self?.recordSessionFailure(error)
+                    return
+                }
+            }
+        }
+    }
+
+    private func recordSessionFailure(_ error: Error) {
+        guard !Task.isCancelled, !(error is CancellationError) else { return }
+        activeSession = nil
+        if (error as? APIClientError)?.requiresRepair == true {
+            wantsAutomaticConnection = false
+            pairingMessage = "Ask the server operator for a new pairing code."
+        }
+        sessionMessage = userVisibleMessage(for: error)
+    }
+
+    private func cancelHeartbeat() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
     }
 
     private func normalizedOptional(_ value: String) -> String? {
@@ -303,64 +333,10 @@ final class ConnectionViewModel: ObservableObject {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func validateConnectionTarget(_ baseURL: URL) throws {
-        if !ApplePlatform.allowsLoopback {
-            try apiClient.validateConnectionTarget(baseURL: baseURL)
-        }
-    }
-
-    private func startHeartbeatLoop(baseURL: URL) {
-        heartbeatTask?.cancel()
-
-        heartbeatTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do {
-                    try await Task.sleep(nanoseconds: Self.heartbeatIntervalNanoseconds)
-                } catch {
-                    return
-                }
-
-                guard let self else {
-                    return
-                }
-
-                await self.sendHeartbeat(baseURL: baseURL)
-            }
-        }
-    }
-
-    private func sendHeartbeat(baseURL: URL) async {
-        guard let session = activeSession, let sessionToken = activeSessionToken else {
-            heartbeatTask?.cancel()
-            heartbeatTask = nil
-            return
-        }
-
-        do {
-            let refreshed = try await apiClient.refreshDeviceSession(
-                sessionID: session.id,
-                sessionToken: sessionToken,
-                baseURL: baseURL
-            )
-            activeSession = refreshed
-            if let pairedDevice {
-                sessionMessage = "Trusted session active for \(pairedDevice.displayName)."
-            }
-        } catch {
-            heartbeatTask?.cancel()
-            heartbeatTask = nil
-            activeSession = nil
-            activeSessionToken = nil
-            sessionMessage = "Trusted session heartbeat failed. Trying to reconnect..."
-            await resumeTrustedSessionIfPossible(userInitiated: false)
-        }
-    }
-
     private func userVisibleMessage(for error: Error) -> String {
-        if let baseURL = try? apiClient.normalizedBaseURL(from: profile.baseURLString) {
+        if let baseURL = configuredURL {
             return apiClient.connectionMessage(for: baseURL, error: error)
         }
-
         return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }

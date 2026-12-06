@@ -1,9 +1,16 @@
 import Foundation
 
-enum APIClientError: LocalizedError {
+nonisolated enum APIClientError: LocalizedError {
     case invalidBaseURL
     case nonRoutableBindAddress
     case deviceLoopbackAddress
+    case secureTransportRequired
+    case trustFingerprintRequired
+    case serverTrustFailed
+    case profileNotActive
+    case invalidDeviceCredential
+    case repairRequired
+    case sessionRequired
     case invalidResponse
     case badStatusCode(Int)
     case server(status: Int, body: ServerErrorBody)
@@ -11,6 +18,7 @@ enum APIClientError: LocalizedError {
     case encoding(Error)
     case transport(Error)
 
+    @MainActor
     static func rejection(_ data: Data, response: HTTPURLResponse) -> APIClientError {
         guard var body = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data).error else {
             return .badStatusCode(response.statusCode)
@@ -26,14 +34,52 @@ enum APIClientError: LocalizedError {
         return nil
     }
 
+    var requiresRepair: Bool {
+        switch self {
+        case .repairRequired, .invalidDeviceCredential:
+            return true
+        case let .server(status, body):
+            return status == 401 && ["DEVICE_REVOKED", "REPAIR_REQUIRED", "SESSION_PROOF_INVALID"].contains(body.code)
+        default:
+            return false
+        }
+    }
+
+    var canReopenLease: Bool {
+        guard case let .server(status, body) = self, status == 401 else { return false }
+        return ["SESSION_EXPIRED", "SESSION_CLOSED"].contains(body.code)
+    }
+
+    var isTrustFailure: Bool {
+        if case .serverTrustFailed = self { return true }
+        return false
+    }
+
+    var isTransientConnectionLoss: Bool {
+        guard case let .transport(error) = self, let error = error as? URLError else { return false }
+        return [.timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet].contains(error.code)
+    }
+
     var errorDescription: String? {
         switch self {
         case .invalidBaseURL:
-            return "Enter a valid backend URL such as http://192.168.1.10:8787."
+            return "Enter a backend origin such as https://wardrobe.local:8787."
         case .nonRoutableBindAddress:
-            return "0.0.0.0 is only a backend bind address. Use the printed LAN URL such as http://192.168.1.10:8787 on iPhone or iPad."
+            return "Enter the server’s actual host name or IP address."
         case .deviceLoopbackAddress:
-            return "127.0.0.1 and localhost only work on the same Mac. On a physical iPhone or iPad, use your Mac's LAN URL such as http://192.168.1.10:8787."
+            return "On a physical iPhone or iPad, enter your Mac’s HTTPS LAN address."
+        case .secureTransportRequired:
+            return "Use HTTPS for a server outside this Mac."
+        case .trustFingerprintRequired:
+            return "Enter the server CA’s SHA-256 fingerprint from your local operator."
+        case .serverTrustFailed:
+            return "The server’s identity could not be verified. Check its address and CA fingerprint with your local operator."
+        case .profileNotActive:
+            return "Save and activate this server profile in Connection."
+        case .invalidDeviceCredential, .repairRequired:
+            return "This device needs a new pairing code from the local operator."
+        case .sessionRequired:
+            return "Connect a paired device session to continue."
         case .invalidResponse:
             return "The backend returned an unexpected response."
         case let .badStatusCode(code):
@@ -50,49 +96,60 @@ enum APIClientError: LocalizedError {
     }
 }
 
+@MainActor
 struct APIClient {
-    private let session: URLSession
+    private let transport: ServerTransport
 
-    init(session: URLSession = .shared) {
-        self.session = session
+    init(transport: ServerTransport) {
+        self.transport = transport
+    }
+
+    init() {
+        self.init(transport: .shared)
     }
 
     func normalizedBaseURL(from rawValue: String) throws -> URL {
-        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw APIClientError.invalidBaseURL
-        }
-
-        let candidate = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
-        guard var url = URL(string: candidate), url.scheme != nil, url.host != nil else {
-            throw APIClientError.invalidBaseURL
-        }
-
-        if url.host == "0.0.0.0" {
-            throw APIClientError.nonRoutableBindAddress
-        }
-
-        if url.path.isEmpty {
-            url.append(path: "")
-        }
-
-        return url
+        try ServerOrigin(rawValue).url
     }
 
     func validateConnectionTarget(baseURL: URL) throws {
-        guard let host = baseURL.host?.lowercased() else {
-            throw APIClientError.invalidBaseURL
-        }
+        _ = try ServerOrigin(baseURL.absoluteString)
+    }
 
-        #if targetEnvironment(simulator)
-        let runningOnSimulator = true
-        #else
-        let runningOnSimulator = false
-        #endif
+    func configure(_ profile: ServerProfile) async throws -> URL {
+        try transport.configure(profile)
+    }
 
-        if !runningOnSimulator && isLoopbackHost(host) {
-            throw APIClientError.deviceLoopbackAddress
-        }
+    func verifyProfile(_ profile: ServerProfile) async throws -> URL {
+        try await transport.verifyProfile(profile)
+    }
+
+    func pairedDevice(baseURL: URL) async throws -> TrustedDeviceRecord? {
+        try transport.pairedDevice(baseURL: baseURL)
+    }
+
+    func requiresRepair(baseURL: URL) async throws -> Bool {
+        try transport.requiresRepair(baseURL: baseURL)
+    }
+
+    func connect(baseURL: URL) async throws -> DeviceSessionRecord {
+        try await transport.connect(baseURL: baseURL)
+    }
+
+    func heartbeat(baseURL: URL) async throws -> DeviceSessionRecord {
+        try await transport.heartbeat(baseURL: baseURL)
+    }
+
+    func suspend(baseURL: URL) async {
+        transport.suspend(baseURL: baseURL)
+    }
+
+    func disconnect(baseURL: URL) async throws {
+        try await transport.disconnect(baseURL: baseURL)
+    }
+
+    func forgetDevice(baseURL: URL) async throws {
+        try await transport.forgetDevice(baseURL: baseURL)
     }
 
     func connectionMessage(for baseURL: URL, error: Error) -> String {
@@ -107,33 +164,11 @@ struct APIClient {
     }
 
     func fetchHealth(baseURL: URL) async throws -> HealthResponse {
-        try await sendRequest(pathSegments: ["api", "v1", "health"], baseURL: baseURL)
+        try await sendRequest(pathSegments: ["api", "v1", "health"], baseURL: baseURL, authorized: false)
     }
 
     func fetchServerInfo(baseURL: URL) async throws -> ServerInfoResponse {
         try await sendRequest(pathSegments: ["api", "v1", "server-info"], baseURL: baseURL)
-    }
-
-    func createPairingApproval(
-        requestedDeviceName: String?,
-        baseURL: URL
-    ) async throws -> PairingApprovalResponse {
-        let bodyData: Data
-        do {
-            bodyData = try JSONEncoder().encode(
-                CreatePairingApprovalRequest(requestedDeviceName: requestedDeviceName)
-            )
-        } catch {
-            throw APIClientError.encoding(error)
-        }
-
-        let approval: PairingApprovalResponse = try await sendRequest(
-            pathSegments: ["api", "v1", "pairing-approvals"],
-            method: "POST",
-            bodyData: bodyData,
-            baseURL: baseURL
-        )
-        return approval
     }
 
     func completePairing(
@@ -141,98 +176,18 @@ struct APIClient {
         displayName: String,
         baseURL: URL
     ) async throws -> TrustedDeviceBundleResponse {
+        let body = CompletePairingRequest(pairingCode: pairingCode, displayName: displayName)
         let bodyData: Data
         do {
-            bodyData = try JSONEncoder().encode(
-                CompletePairingRequest(
-                    pairingCode: pairingCode,
-                    displayName: displayName
-                )
-            )
+            bodyData = try JSONEncoder().encode(body)
         } catch {
             throw APIClientError.encoding(error)
         }
-
-        let bundle: TrustedDeviceBundleResponse = try await sendRequest(
+        let request = jsonRequest(
             pathSegments: ["api", "v1", "pairing", "complete"],
-            method: "POST",
-            bodyData: bodyData,
-            baseURL: baseURL
+            method: "POST", bodyData: bodyData, baseURL: baseURL
         )
-        return bundle
-    }
-
-    func openDeviceSession(
-        deviceID: String,
-        certificatePEM: String,
-        transportKind: String,
-        transportAddress: String?,
-        baseURL: URL
-    ) async throws -> DeviceSessionLeaseResponse {
-        let bodyData: Data
-        do {
-            bodyData = try JSONEncoder().encode(
-                LegacyOpenDeviceSessionRequest(
-                    deviceID: deviceID,
-                    certificatePEM: certificatePEM,
-                    transportKind: transportKind,
-                    transportAddress: transportAddress
-                )
-            )
-        } catch {
-            throw APIClientError.encoding(error)
-        }
-
-        let lease: DeviceSessionLeaseResponse = try await sendRequest(
-            pathSegments: ["api", "v1", "device-sessions", "open"],
-            method: "POST",
-            bodyData: bodyData,
-            baseURL: baseURL
-        )
-        return lease
-    }
-
-    func refreshDeviceSession(
-        sessionID: String,
-        sessionToken: String,
-        baseURL: URL
-    ) async throws -> DeviceSessionRecord {
-        let bodyData: Data
-        do {
-            bodyData = try JSONEncoder().encode(
-                LegacyRefreshDeviceSessionRequest(sessionToken: sessionToken)
-            )
-        } catch {
-            throw APIClientError.encoding(error)
-        }
-
-        let session: DeviceSessionRecord = try await sendRequest(
-            pathSegments: ["api", "v1", "device-sessions", sessionID, "heartbeat"],
-            method: "POST",
-            bodyData: bodyData,
-            baseURL: baseURL
-        )
-        return session
-    }
-
-    func closeDeviceSession(
-        sessionID: String,
-        reason: String,
-        baseURL: URL
-    ) async throws {
-        let bodyData: Data
-        do {
-            bodyData = try JSONEncoder().encode(CloseDeviceSessionRequest(reason: reason))
-        } catch {
-            throw APIClientError.encoding(error)
-        }
-
-        try await sendRequestWithoutResponse(
-            pathSegments: ["api", "v1", "device-sessions", sessionID, "close"],
-            method: "POST",
-            bodyData: bodyData,
-            baseURL: baseURL
-        )
+        return try await transport.enroll(request, baseURL: baseURL)
     }
 
     func fetchItems(baseURL: URL) async throws -> [WardrobeItem] {
@@ -308,27 +263,9 @@ struct APIClient {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = multipartBody(for: upload, boundary: boundary)
 
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw APIClientError.invalidResponse
-            }
-
-            guard 200 ..< 300 ~= httpResponse.statusCode else {
-                throw APIClientError.rejection(data, response: httpResponse)
-            }
-
-            do {
-                let payload = try JSONDecoder().decode(ItemPhotoAnalysisResponse.self, from: data)
-                return payload.suggestion
-            } catch {
-                throw APIClientError.decoding(error)
-            }
-        } catch let error as APIClientError {
-            throw error
-        } catch {
-            throw APIClientError.transport(error)
-        }
+        let data = try await performAuthorizedRequest(request, baseURL: baseURL)
+        let payload: ItemPhotoAnalysisResponse = try decode(data)
+        return payload.suggestion
     }
 
     func fetchItemSuggestionBootstrap(
@@ -402,80 +339,47 @@ struct APIClient {
         return resolved
     }
 
+    func performAuthorizedRequest(_ request: URLRequest, baseURL: URL) async throws -> Data {
+        try await transport.data(request, baseURL: baseURL, authorized: true)
+    }
+
     private func sendRequest<Response: Decodable>(
         pathSegments: [String],
         method: String = "GET",
         bodyData: Data? = nil,
-        baseURL: URL
+        baseURL: URL,
+        authorized: Bool = true
     ) async throws -> Response {
-        var url = baseURL
-        pathSegments.forEach { segment in
-            url.appendPathComponent(segment)
-        }
-
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        request.httpMethod = method
-
-        if let bodyData {
-            request.httpBody = bodyData
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw APIClientError.invalidResponse
-            }
-
-            guard 200 ..< 300 ~= httpResponse.statusCode else {
-                throw APIClientError.rejection(data, response: httpResponse)
-            }
-
-            do {
-                let decoder = JSONDecoder()
-                return try decoder.decode(Response.self, from: data)
-            } catch {
-                throw APIClientError.decoding(error)
-            }
-        } catch let error as APIClientError {
-            throw error
-        } catch {
-            throw APIClientError.transport(error)
-        }
+        let request = jsonRequest(pathSegments: pathSegments, method: method, bodyData: bodyData, baseURL: baseURL)
+        let data = try await transport.data(request, baseURL: baseURL, authorized: authorized)
+        return try decode(data)
     }
 
     private func sendRequestWithoutResponse(
-        pathSegments: [String],
-        method: String,
-        bodyData: Data? = nil,
-        baseURL: URL
+        pathSegments: [String], method: String, bodyData: Data? = nil, baseURL: URL
     ) async throws {
+        let request = jsonRequest(pathSegments: pathSegments, method: method, bodyData: bodyData, baseURL: baseURL)
+        _ = try await performAuthorizedRequest(request, baseURL: baseURL)
+    }
+
+    private func jsonRequest(pathSegments: [String], method: String, bodyData: Data?, baseURL: URL) -> URLRequest {
         var url = baseURL
-        pathSegments.forEach { segment in
-            url.appendPathComponent(segment)
-        }
+        pathSegments.forEach { url.appendPathComponent($0) }
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.httpMethod = method
-
         if let bodyData {
             request.httpBody = bodyData
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        return request
+    }
 
+    private func decode<Response: Decodable>(_ data: Data) throws -> Response {
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw APIClientError.invalidResponse
-            }
-
-            guard 200 ..< 300 ~= httpResponse.statusCode else {
-                throw APIClientError.rejection(data, response: httpResponse)
-            }
-        } catch let error as APIClientError {
-            throw error
+            return try JSONDecoder().decode(Response.self, from: data)
         } catch {
-            throw APIClientError.transport(error)
+            throw APIClientError.decoding(error)
         }
     }
 
@@ -504,18 +408,15 @@ struct APIClient {
         switch urlError.code {
         case .timedOut, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
             return """
-            Connection to \(baseURL.absoluteString) failed. If you are testing from a physical iPhone or iPad, use your Mac's LAN URL, make sure the backend is running in a LAN-accessible mode such as `cargo run --release`, and avoid 127.0.0.1 or 0.0.0.0.
+            Connection to \(baseURL.absoluteString) failed. Check that the backend is running and this device can reach its saved address.
             """
         case .notConnectedToInternet:
             return """
-            The device appears to be offline. Make sure the iPhone or iPad is on the same local network as the backend machine before testing again.
+            The device appears to be offline. Connect it to the same network as the backend.
             """
         default:
             return nil
         }
     }
 
-    private func isLoopbackHost(_ host: String) -> Bool {
-        host == "localhost" || host == "127.0.0.1" || host == "::1"
-    }
 }

@@ -7,11 +7,16 @@ struct PendingMediaUpload: Equatable {
     let caption: String?
 }
 
+@MainActor
 struct MediaUploadClient {
-    private let session: URLSession
+    private let client: APIClient
 
-    init(session: URLSession = .shared) {
-        self.session = session
+    init(client: APIClient) {
+        self.client = client
+    }
+
+    init() {
+        self.init(client: APIClient())
     }
 
     func uploadItemMedia(
@@ -67,25 +72,11 @@ struct MediaUploadClient {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = multipartBody(for: upload, boundary: boundary)
 
+        let data = try await client.performAuthorizedRequest(request, baseURL: baseURL)
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw APIClientError.invalidResponse
-            }
-
-            guard 200 ..< 300 ~= httpResponse.statusCode else {
-                throw APIClientError.rejection(data, response: httpResponse)
-            }
-
-            do {
-                return try JSONDecoder().decode(ItemMediaListResponse.self, from: data)
-            } catch {
-                throw APIClientError.decoding(error)
-            }
-        } catch let error as APIClientError {
-            throw error
+            return try JSONDecoder().decode(ItemMediaListResponse.self, from: data)
         } catch {
-            throw APIClientError.transport(error)
+            throw APIClientError.decoding(error)
         }
     }
 

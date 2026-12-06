@@ -12,7 +12,7 @@ enum ApplePlatform {
         if allowsLoopback {
             return "http://127.0.0.1:8787"
         }
-        return "https://192.168.1.10:8787"
+        return "https://192.168.1.10:8789"
     }
 
     static var backendURLHelp: String {

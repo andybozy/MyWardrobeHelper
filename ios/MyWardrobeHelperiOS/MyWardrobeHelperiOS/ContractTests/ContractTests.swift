@@ -16,18 +16,12 @@ private final class FixtureProtocol: URLProtocol {
     override func startLoading() {
         do {
             let url = try XCTUnwrap(request.url)
-            XCTAssertEqual(url.host, "fixture.invalid")
+            XCTAssertTrue(["fixture.invalid", "error.fixture.invalid"].contains(url.host))
             XCTAssertEqual(request.httpMethod, "GET")
             let key: String
             let status: Int
-            switch url.path {
-            case "/api/v1/health":
-                (key, status) = ("legacy_health", 200)
-            case "/api/v1/items/example":
-                (key, status) = ("error", 400)
-            default:
-                throw URLError(.unsupportedURL)
-            }
+            guard url.path == "/api/v1/health" else { throw URLError(.unsupportedURL) }
+            (key, status) = url.host == "error.fixture.invalid" ? ("error", 400) : ("legacy_health", 200)
             let response = try XCTUnwrap(HTTPURLResponse(
                 url: url, statusCode: status, httpVersion: nil,
                 headerFields: ["Content-Type": "application/json", "X-Request-ID": "example-request"]
@@ -70,20 +64,25 @@ final class ContractTests: XCTestCase {
         XCTAssertNil(legacy.requestID)
     }
 
+    @MainActor
     func testInjectedTransportReadsHealth() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixtureProtocol.self]
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-        let client = APIClient(session: session)
-        let url = try XCTUnwrap(URL(string: "https://fixture.invalid"))
+        let transport = ServerTransport(
+            store: TrustedDeviceBundleStore(storage: MemoryCredentialStorage()),
+            makeSession: { _ in URLSession(configuration: config) }
+        )
+        let client = APIClient(transport: transport)
+        let pin = String(repeating: "a", count: 64)
+        let url = try await client.configure(ServerProfile(displayName: "Fixture", baseURLString: "https://fixture.invalid", caFingerprint: pin))
         let health = try await client.fetchHealth(baseURL: url)
         XCTAssertEqual(health.status, "ok")
         let current = try JSONDecoder().decode(HealthResponse.self, from: fixture("health"))
         XCTAssertEqual(current, health)
+        let errorURL = try await client.configure(ServerProfile(displayName: "Error fixture", baseURLString: "https://error.fixture.invalid", caFingerprint: pin))
         do {
-            _ = try await client.fetchItem(id: "example", baseURL: url)
-            XCTFail("Expected the fixture server to reject this item")
+            _ = try await client.fetchHealth(baseURL: errorURL)
+            XCTFail("Expected the fixture server to reject this request")
         } catch let APIClientError.server(status, body) {
             XCTAssertEqual(status, 400)
             XCTAssertEqual(body.code, "INVALID_REQUEST")

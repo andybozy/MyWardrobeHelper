@@ -733,3 +733,7 @@ Notes:
 ## SEC-051 — Build the native Mac companion
 
 - MAC-001. Adapt shared UI and platform services and verify native Debug and Release and iOS regressions.
+
+## SEC-050 — Secure Apple connection profiles and sessions
+
+- IOS-002. Validate server profiles, pin trust for LAN, authorize requests and bound session recovery.

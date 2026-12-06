@@ -29,11 +29,7 @@ struct ContentView: View {
                 }
         }
         .task(id: scenePhase) {
-            if ApplePlatform.canMaintainSession(in: scenePhase) {
-                await viewModel.handleAppDidBecomeActive()
-            } else {
-                viewModel.suspendTrustedSessionHeartbeat()
-            }
+            await viewModel.updateScene(isActive: ApplePlatform.canMaintainSession(in: scenePhase))
         }
     }
 }

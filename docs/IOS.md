@@ -6,15 +6,7 @@ The repository contains a native SwiftUI companion app at:
 
 - `ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS.xcodeproj`
 
-The current iOS app still talks to the backend over the ordinary local JSON API, but it now layers a stronger trusted-device pairing and keepalive session flow on top of that API. The broader connection architecture is documented in [CONNECTIONS.md](CONNECTIONS.md).
-
-`SEC-038` is now in place:
-
-- the connection screen can request a short-lived pairing code from the backend
-- the user can complete pairing from iOS with a backend-issued certificate bundle
-- the paired-device certificate, private key, and CA bundle are stored in Keychain
-- the app can open a trusted-device session, keep it alive with heartbeats, and reconnect on foreground return
-- the app can explicitly disconnect the current session or forget the paired device
+The SwiftUI companion connects to the canonical Rust backend. The app verifies the LAN server's TLS identity, pairs with a local operator code and authenticates wardrobe requests with an expiring device session. See the [connection contract](V1_CONTRACT.md#trust-and-sessions) for details.
 
 `SEC-011` is now in place:
 
@@ -88,11 +80,11 @@ The current app focuses on local-network connection setup:
 - edit a stored backend base URL
 - save the profile in `UserDefaults`
 - test the connection against the backend JSON API
-- request a pairing approval from the backend
+- enter a pairing approval issued by the local operator
 - complete trusted-device pairing from iOS
-- store the paired-device bundle in Keychain
+- store the paired-device bundle in Keychain under the saved server origin and its CA fingerprint
 - maintain a trusted-device keepalive session with reconnect behavior
-- show backend health counts and runtime details after a successful test
+- show public health and load wardrobe counts after connecting a paired device
 - browse the backend item list
 - open item detail screens
 - create item records from iOS
@@ -127,32 +119,15 @@ The project targets iPhone and iPad from version 26.5 and uses the same SwiftUI 
 2. Choose an iPhone simulator or a physical iPhone/iPad.
 3. Build and run the app.
 
-Backend startup for local testing:
-
-```bash
-cargo run --release
-```
-
-If you only need same-Mac simulator testing, `cargo run -- serve` is still enough.
+Backend setup and operator access are described in [Connections](CONNECTIONS.md). Use the operator listener or CLI locally to issue a short-lived pairing approval.
 
 ## Base URL configuration
 
-The [v1 connection contract](V1_CONTRACT.md#trust-and-sessions) defines server verification, origin-scoped storage, signed session opens and the re-pair flow for the security upgrade. IOS-002 owns the client implementation.
+Enter only the scheme, host and optional port in Connection. For example, enter `https://wardrobe.local:8787` when the Mac's server certificate covers that name, or use its LAN IP when the certificate covers that address. A physical iPhone or iPad requires HTTPS and a reachable LAN address. The simulator and native Mac may also use a configured same-Mac loopback API.
 
-Recommended examples:
+For HTTPS, ask the operator for the server CA's SHA-256 fingerprint and enter it before saving. Save verifies trust for a changed origin or fingerprint. The app compares the public CA in the presented chain against the fingerprint and verifies the server name, expiry and chain. It sends secrets only after that verification. If the certificate changes, confirm the new fingerprint with the operator and pair again.
 
-- Simulator on the same Mac as the backend:
-  `http://127.0.0.1:8787`
-- Physical iPhone/iPad on the same LAN:
-  `http://192.168.x.x:8787`
-
-The app does not assume `localhost` on device. Manual URL entry is the current expected path.
-
-Important URL rules:
-
-- `127.0.0.1` and `localhost` are only valid on the same Mac, typically in the iOS simulator.
-- `0.0.0.0` is never a valid client URL for the app. It is only a backend bind address.
-- On a physical iPhone or iPad, use the Mac's actual LAN URL such as `http://192.168.x.x:8787`.
+Saving a new profile selects that origin and fingerprint. The app can reuse an existing credential when you reselect its original profile. Older unscoped credentials require a fresh pairing code. The app keeps the legacy record until the replacement has been saved and read back for its selected profile. Keychain stores device credentials. The app keeps session tokens in memory.
 
 ## Local network and transport settings
 
@@ -163,37 +138,13 @@ The Xcode project now includes:
 
 That keeps the MVP focused on trusted local-network connectivity without introducing a cloud auth stack.
 
-## Connection test behavior
+## Connection and session recovery
 
-The app runs:
+Test Connection reads public health. A paired Apple client can also read authenticated server info. Enter a pairing code from the local operator, complete pairing and connect. The session renews every 30 seconds in the foreground.
 
-- `GET /api/v1/health`
-- `GET /api/v1/server-info`
+When the connection drops, the app waits 1, 2, 4 and 8 seconds between reconnect attempts. If the attempts fail, reconnect manually. When a closed or expired lease is reported, the app can obtain one fresh lease. Revocation and pairing-required errors stop recovery. The app shows trust errors separately and retains the saved profile. Once you verify the server again with Test Connection, reconnect from Connection.
 
-Displayed information:
-
-- health status
-- item/location/trip counts
-- backend version
-- backend application name
-
-The same screen also exposes:
-
-- pairing-code request and code-entry controls
-- paired-device status and certificate fingerprint
-- current trusted-session heartbeat and expiry details
-- explicit reconnect, disconnect, and forget-device actions
-
-## Troubleshooting timeouts
-
-If the app says the request timed out, check these first:
-
-1. Make sure the backend is running in a LAN-accessible mode:
-   `cargo run --release`
-2. On a physical iPhone or iPad, do not use `127.0.0.1`, `localhost`, or `0.0.0.0`.
-3. Use the Mac's printed LAN URL instead, such as `http://192.168.x.x:8787`.
-4. Make sure the phone and the backend machine are on the same local network.
-5. If the backend is running with `cargo run -- serve`, remember that this stays loopback-only unless you explicitly supply a LAN-capable host.
+Disconnect closes the active session. Forget Device removes the saved credential for this profile from the app. The local operator can revoke a device to invalidate its server-side enrollment and sessions. Submit a failed item edit or upload again after restoring the session.
 
 ## Current limitations
 
@@ -201,7 +152,6 @@ If the app says the request timed out, check these first:
 - no Bonjour discovery yet
 - photo-based autocomplete depends on the backend machine having a working local `codex` CLI login
 - the manual ChatGPT import path still requires an intentional copy/paste handoff; there is no direct ChatGPT app integration
-- the trusted session currently rides on the normal local JSON API rather than full mutual TLS for every request
 
 ## Manual ChatGPT flow
 

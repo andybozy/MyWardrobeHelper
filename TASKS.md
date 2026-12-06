@@ -45,7 +45,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | WEB-001 | P1 | Correctness defect | BLOCKED | Server/web | DATA-004 | Expected web failures stay actionable and private |
 | ANALYZE-001 | P1 | Operability/security | BLOCKED | Server/Codex | WEB-001 | Bounded analysis work and scratch cleanup |
 | BACKUP-001 | P1 | Integrity risk | BLOCKED | Server/persistence | BASE-002, MEDIA-001 | Snapshot-consistent SQLite backup/export evidence |
-| IOS-002 | P1 | Required behavior | IN PROGRESS | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
+| IOS-002 | P1 | Required behavior | DONE | iOS/shared Apple | CON-002 | Safe URL/profile/session/retry behavior |
 | IOS-001 | P1 | Required behavior | BLOCKED | iOS | IOS-002, MEDIA-001 | Correct item/detail/navigation refresh behavior |
 | IOS-003 | P1 | Required behavior | BLOCKED | iOS | IOS-002, MEDIA-001 | Honest media errors and bounded upload UX |
 | MAC-002 | P1 | Required behavior | BLOCKED | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
@@ -554,13 +554,14 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### IOS-002 — Harden connection, profiles, and session recovery
 
-- Status: `IN PROGRESS` in SEC-050
+- Status: `DONE` in SEC-050
 - Owner: shared Apple transport owner
 - Affected paths: `ios/MyWardrobeHelperiOS/MyWardrobeHelperiOS/MyWardrobeHelperiOS/Networking/APIClient.swift`, Keychain/profile/session services, iOS-owned connection tests/docs; no API models, Xcode project, or MAC-001-owned view files
 - Dependencies: CON-002
 - Acceptance criteria: only HTTP(S) host URLs with safe components are accepted; credentials are bound per server/profile; session presentation, bounded retry/backoff, cancellation, expiry, and terminal recovery follow the frozen contract; stable error codes drive transport outcomes without English-message matching.
 - Verification: URL table tests, rapid-cancellation tests, multi-profile Keychain tests, mocked session expiry/recovery tests, and frozen contract fixtures. Loopback interoperability is rerun after AUTH-002 integrates.
 - Baseline evidence: arbitrary schemes/components accepted, work can trigger on typing, one immediate retry, fixed Keychain account.
+- Completion evidence: 2026-12-06, V-RUST, all four V-APPLE-BUILD commands and V-CONTRACT exited 0 on integration. Native macOS passed eighteen tests, and iOS passed seventeen. The real URLSession loopback test accepted the pinned CA and refused a wrong pin before transmitting any HTTP data. The authenticated loopback integration repeats after AUTH-002, as specified above.
 
 ### IOS-003 — Finish bounded media UX
 

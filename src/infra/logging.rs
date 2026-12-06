@@ -555,7 +555,13 @@ mod tests {
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir(&root).expect("create test root");
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&root).expect("create test root");
         root
     }
 
@@ -706,7 +712,7 @@ mod tests {
         let paths = LogPaths::from_data_dir(&root);
         let logger = AppLogger::new(paths.clone(), LogLevel::Info).unwrap();
         let other = root.join("unrelated-fixture");
-        fs::write(&other, "unchanged synthetic content").unwrap();
+        private_fs::write_new(&other, b"unchanged synthetic content").unwrap();
         let rotation = rotated_path(&paths.operations_log_file, 1);
         symlink(&other, &rotation).unwrap();
         open_log_file(&paths.operations_log_file, true)
@@ -733,14 +739,15 @@ mod tests {
     fn reads_recent_warn_and_failed_request_issues() {
         let root = test_root();
         let paths = LogPaths::from_data_dir(&root);
-        fs::create_dir_all(&paths.root).expect("create logs root");
-        fs::write(
+        private_fs::create_dir_all(&paths.root).expect("create logs root");
+        private_fs::write_new(
             &paths.operations_log_file,
             concat!(
                 "{\"timestamp_unix_ms\":1,\"stream\":\"operations\",\"surface\":\"api\",\"level\":\"info\",\"target\":\"http.request\",\"message\":\"HTTP request completed\",\"path\":\"/api/v1/items\",\"status\":200}\n",
                 "{\"timestamp_unix_ms\":2,\"stream\":\"operations\",\"surface\":\"api\",\"level\":\"warn\",\"target\":\"http.request\",\"message\":\"HTTP request completed\",\"request_id\":\"http-2\",\"method\":\"POST\",\"path\":\"/api/v1/items/analyze-photo\",\"status\":400,\"error_code\":\"NO_IMAGE_FILE\"}\n",
                 "{\"timestamp_unix_ms\":3,\"stream\":\"operations\",\"surface\":\"mcp\",\"level\":\"info\",\"target\":\"mcp.tool\",\"message\":\"Handled MCP tool call\",\"tool\":\"wardrobe.delete_item\",\"success\":false}\n"
-            ),
+            )
+            .as_bytes(),
         )
         .expect("write operations log");
 

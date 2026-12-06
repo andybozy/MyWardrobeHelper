@@ -788,9 +788,9 @@ mod tests {
         init_app(&config).await.expect("init should succeed");
 
         let layout = AppLayout::from_data_dir(config.data_dir.clone());
-        std::fs::write(
+        private_fs::write_new(
             &layout.operations_log_file,
-            "{\"timestamp_unix_ms\":1,\"stream\":\"operations\",\"surface\":\"api\",\"level\":\"warn\",\"target\":\"http.request\",\"message\":\"HTTP request completed\",\"request_id\":\"http-1\",\"method\":\"POST\",\"path\":\"/api/v1/items/analyze-photo\",\"status\":400,\"error_code\":\"NO_IMAGE_FILE\"}\n",
+            b"{\"timestamp_unix_ms\":1,\"stream\":\"operations\",\"surface\":\"api\",\"level\":\"warn\",\"target\":\"http.request\",\"message\":\"HTTP request completed\",\"request_id\":\"http-1\",\"method\":\"POST\",\"path\":\"/api/v1/items/analyze-photo\",\"status\":400,\"error_code\":\"NO_IMAGE_FILE\"}\n",
         )
         .expect("write operations log");
 
@@ -906,7 +906,7 @@ mod tests {
     #[test]
     fn concurrent_enrollment_uses_one_ca_and_never_rotates_an_incomplete_pair() {
         let sandbox = TestSandbox::new();
-        std::fs::create_dir_all(&sandbox.data_dir).unwrap();
+        private_fs::create_dir_all(&sandbox.data_dir).unwrap();
         let authority = TrustedDeviceAuthority::new(&sandbox.data_dir);
         let anchors: Vec<_> = std::thread::scope(|scope| {
             let callers: Vec<_> = (0..8)
@@ -973,9 +973,9 @@ mod tests {
         let config = sandbox.config();
         let layout = AppLayout::from_data_dir(config.data_dir.clone());
 
-        std::fs::create_dir_all(&layout.item_media_root).expect("create item media dir");
-        std::fs::create_dir_all(&layout.backups_root).expect("create backups dir");
-        std::fs::create_dir_all(&layout.exports_root).expect("create exports dir");
+        private_fs::create_dir_all(&layout.item_media_root).expect("create item media dir");
+        private_fs::create_dir_all(&layout.backups_root).expect("create backups dir");
+        private_fs::create_dir_all(&layout.exports_root).expect("create exports dir");
         TrustedDeviceAuthority::ensure_directory(&layout.root).expect("create certs dir");
 
         let options = SqliteConnectOptions::new()

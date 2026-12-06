@@ -202,9 +202,15 @@ mod tests {
     #[tokio::test]
     async fn media_recovery_upgrade_preserves_existing_shared_paths() {
         let mut connection = SqliteConnection::connect("sqlite::memory:").await.unwrap();
-        connection.ensure_migrations_table().await.unwrap();
+        connection
+            .ensure_migrations_table(&MIGRATOR.table_name)
+            .await
+            .unwrap();
         for migration in MIGRATOR.iter().filter(|migration| migration.version <= 5) {
-            connection.apply(migration).await.unwrap();
+            connection
+                .apply(&MIGRATOR.table_name, migration)
+                .await
+                .unwrap();
         }
         let previous = schema_status_with_connection(&mut connection)
             .await

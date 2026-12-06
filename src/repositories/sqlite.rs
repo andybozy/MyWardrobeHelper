@@ -111,7 +111,7 @@ impl SqliteWardrobeRepository {
         id: &str,
         input: &NewItem,
     ) -> AppResult<Item> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(static_sql(&[
             "INSERT INTO items (
                 id, name, category, subcategory, brand, size, color_primary, color_secondary,
                 material, season, usage_contexts_json, formality, status, lifecycle_state,
@@ -121,8 +121,9 @@ impl SqliteWardrobeRepository {
                 needs_repair, condition_level, condition_issues_json, fit_notes,
                 alteration_notes, notes
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             RETURNING {ITEM_SELECT_COLUMNS}"
-        ))
+             RETURNING ",
+            ITEM_SELECT_COLUMNS
+        ]))
         .bind(id)
         .bind(&input.name)
         .bind(&input.category)
@@ -166,8 +167,8 @@ impl SqliteWardrobeRepository {
 
     pub async fn list_items_filtered(&self, filter: &ItemFilter) -> AppResult<Vec<Item>> {
         let mut connection = self.connect().await?;
-        let mut query_builder =
-            QueryBuilder::new(format!("SELECT {ITEM_SELECT_COLUMNS} FROM items"));
+        let mut query_builder = QueryBuilder::new("SELECT ");
+        query_builder.push(ITEM_SELECT_COLUMNS).push(" FROM items");
 
         let mut has_clause = false;
         if let Some(query) = non_empty(filter.query.as_deref()) {
@@ -235,9 +236,11 @@ impl SqliteWardrobeRepository {
         connection: &mut SqliteConnection,
         id: &str,
     ) -> AppResult<Option<Item>> {
-        let row = sqlx::query(&format!(
-            "SELECT {ITEM_SELECT_COLUMNS} FROM items WHERE id = ?"
-        ))
+        let row = sqlx::query(static_sql(&[
+            "SELECT ",
+            ITEM_SELECT_COLUMNS,
+            " FROM items WHERE id = ?",
+        ]))
         .bind(id)
         .fetch_optional(connection)
         .await
@@ -258,7 +261,7 @@ impl SqliteWardrobeRepository {
         input: &UpdateItemInput,
         previous: Option<&UpdateItemInput>,
     ) -> AppResult<Option<Item>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(static_sql(&[
             "UPDATE items
              SET name = ?, category = ?, subcategory = ?, brand = ?, size = ?, color_primary = ?,
                  color_secondary = ?, material = ?, season = ?, usage_contexts_json = coalesce(?, usage_contexts_json),
@@ -270,8 +273,9 @@ impl SqliteWardrobeRepository {
                  needs_repair = ?, condition_level = ?, condition_issues_json = coalesce(?, condition_issues_json),
                  fit_notes = ?, alteration_notes = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
              WHERE id = ?
-             RETURNING {ITEM_SELECT_COLUMNS}"
-        ))
+             RETURNING ",
+            ITEM_SELECT_COLUMNS
+        ]))
         .bind(&input.name)
         .bind(&input.category)
         .bind(&input.subcategory)
@@ -535,12 +539,13 @@ impl SqliteWardrobeRepository {
         let current_item = Self::get_item_on(connection, item_id)
             .await?
             .ok_or(ITEM_MISSING)?;
-        let updated_item_row = sqlx::query(&format!(
+        let updated_item_row = sqlx::query(static_sql(&[
             "UPDATE items
              SET current_location_id = ?, updated_at = CURRENT_TIMESTAMP
              WHERE id = ?
-             RETURNING {ITEM_SELECT_COLUMNS}"
-        ))
+             RETURNING ",
+            ITEM_SELECT_COLUMNS,
+        ]))
         .bind(&input.to_location_id)
         .bind(item_id)
         .fetch_optional(&mut *connection)
@@ -1320,26 +1325,31 @@ impl SqliteWardrobeRepository {
             return Ok(None);
         }
 
-        sqlx::query(&format!(
+        sqlx::query(static_sql(&[
             "UPDATE device_sessions
-             SET status = CASE WHEN {DEVICE_SESSION_UNEXPIRED} THEN 'closed' ELSE 'expired' END,
+             SET status = CASE WHEN ",
+            DEVICE_SESSION_UNEXPIRED,
+            " THEN 'closed' ELSE 'expired' END,
                  ended_at = CURRENT_TIMESTAMP,
-                 end_reason = CASE WHEN {DEVICE_SESSION_UNEXPIRED}
+                 end_reason = CASE WHEN ",
+            DEVICE_SESSION_UNEXPIRED,
+            "
                                    THEN 'superseded-by-new-session' ELSE 'heartbeat-timeout' END
-             WHERE device_id = ? AND status = 'active'"
-        ))
+             WHERE device_id = ? AND status = 'active'",
+        ]))
         .bind(device_id)
         .execute(&mut *transaction)
         .await
         .map_err(|error| AppError::database("retire previous device session", error))?;
 
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(static_sql(&[
             "INSERT INTO device_sessions (
                 id, device_id, session_token_sha256, status, transport_kind, transport_address,
                 expires_at
              ) VALUES (?, ?, ?, 'active', ?, ?, datetime('now', '+90 seconds'))
-             RETURNING {DEVICE_SESSION_COLUMNS}"
-        ))
+             RETURNING ",
+            DEVICE_SESSION_COLUMNS,
+        ]))
         .bind(session_id)
         .bind(device_id)
         .bind(bearer_digest)
@@ -1359,11 +1369,13 @@ impl SqliteWardrobeRepository {
 
     pub async fn expire_stale_sessions(&self) -> AppResult<()> {
         let mut connection = self.connect().await?;
-        sqlx::query(&format!(
+        sqlx::query(static_sql(&[
             "UPDATE device_sessions
              SET status = 'expired', ended_at = CURRENT_TIMESTAMP, end_reason = 'heartbeat-timeout'
-             WHERE status = 'active' AND NOT ({DEVICE_SESSION_UNEXPIRED})"
-        ))
+             WHERE status = 'active' AND NOT (",
+            DEVICE_SESSION_UNEXPIRED,
+            ")",
+        ]))
         .execute(&mut connection)
         .await
         .map_err(|error| AppError::database("expire stale sessions", error))?;
@@ -1372,10 +1384,12 @@ impl SqliteWardrobeRepository {
 
     pub async fn list_device_sessions(&self) -> AppResult<Vec<DeviceSession>> {
         let mut connection = self.connect().await?;
-        let rows = sqlx::query(&format!(
-            "SELECT {DEVICE_SESSION_COLUMNS}
-             FROM device_sessions ORDER BY started_at DESC, id DESC"
-        ))
+        let rows = sqlx::query(static_sql(&[
+            "SELECT ",
+            DEVICE_SESSION_COLUMNS,
+            "
+             FROM device_sessions ORDER BY started_at DESC, id DESC",
+        ]))
         .fetch_all(&mut connection)
         .await
         .map_err(|error| AppError::database("list device sessions", error))?;
@@ -1390,12 +1404,16 @@ impl SqliteWardrobeRepository {
         bearer_digest: &str,
     ) -> AppResult<Option<DeviceSessionRecord>> {
         let mut connection = self.connect().await?;
-        let row = sqlx::query(&format!(
-            "SELECT {DEVICE_SESSION_COLUMNS},
-                    ({DEVICE_SESSION_UNEXPIRED}) AS unexpired,
+        let row = sqlx::query(static_sql(&[
+            "SELECT ",
+            DEVICE_SESSION_COLUMNS,
+            ",
+                    (",
+            DEVICE_SESSION_UNEXPIRED,
+            ") AS unexpired,
                     (SELECT status FROM trusted_devices WHERE id = device_sessions.device_id) AS device_status
              FROM device_sessions WHERE session_token_sha256 = ?"
-        ))
+        ]))
         .bind(bearer_digest)
         .fetch_optional(&mut connection)
         .await
@@ -1427,14 +1445,19 @@ impl SqliteWardrobeRepository {
             .begin()
             .await
             .map_err(|error| AppError::database("begin device heartbeat", error))?;
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(static_sql(&[
             "UPDATE device_sessions
              SET last_heartbeat_at = CURRENT_TIMESTAMP,
                  expires_at = min(datetime('now', '+90 seconds'), datetime(started_at, '+24 hours'))
              WHERE id = ? AND session_token_sha256 = ?
-                 AND {DEVICE_SESSION_ACTIVE} AND {DEVICE_SESSION_UNEXPIRED}
-             RETURNING {DEVICE_SESSION_COLUMNS}"
-        ))
+                 AND ",
+            DEVICE_SESSION_ACTIVE,
+            " AND ",
+            DEVICE_SESSION_UNEXPIRED,
+            "
+             RETURNING ",
+            DEVICE_SESSION_COLUMNS,
+        ]))
         .bind(session_id)
         .bind(bearer_digest)
         .fetch_optional(&mut *transaction)
@@ -1458,12 +1481,15 @@ impl SqliteWardrobeRepository {
         reason: &str,
     ) -> AppResult<bool> {
         let mut connection = self.connect().await?;
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(static_sql(&[
             "UPDATE device_sessions
              SET status = 'closed', ended_at = CURRENT_TIMESTAMP, end_reason = ?
              WHERE id = ? AND session_token_sha256 = ?
-                 AND {DEVICE_SESSION_ACTIVE} AND {DEVICE_SESSION_UNEXPIRED}"
-        ))
+                 AND ",
+            DEVICE_SESSION_ACTIVE,
+            " AND ",
+            DEVICE_SESSION_UNEXPIRED,
+        ]))
         .bind(reason)
         .bind(session_id)
         .bind(bearer_digest)
@@ -2038,7 +2064,12 @@ fn map_device_session_row(row: sqlx::sqlite::SqliteRow) -> AppResult<DeviceSessi
     })
 }
 
-fn push_where(query_builder: &mut QueryBuilder<'_, sqlx::Sqlite>, has_clause: &mut bool) {
+// Only SQL fragments fixed in the program can enter this statement. Request values use bind().
+fn static_sql(parts: &[&'static str]) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(parts.concat())
+}
+
+fn push_where(query_builder: &mut QueryBuilder<sqlx::Sqlite>, has_clause: &mut bool) {
     if *has_clause {
         query_builder.push(" AND ");
     } else {
@@ -2048,9 +2079,9 @@ fn push_where(query_builder: &mut QueryBuilder<'_, sqlx::Sqlite>, has_clause: &m
 }
 
 fn push_optional_eq(
-    query_builder: &mut QueryBuilder<'_, sqlx::Sqlite>,
+    query_builder: &mut QueryBuilder<sqlx::Sqlite>,
     has_clause: &mut bool,
-    column: &str,
+    column: &'static str,
     value: Option<&str>,
 ) {
     if let Some(value) = non_empty(value) {
@@ -2062,7 +2093,7 @@ fn push_optional_eq(
 }
 
 fn push_optional_usage_context(
-    query_builder: &mut QueryBuilder<'_, sqlx::Sqlite>,
+    query_builder: &mut QueryBuilder<sqlx::Sqlite>,
     has_clause: &mut bool,
     value: Option<&str>,
 ) {
@@ -2109,9 +2140,11 @@ fn parse_string_list(raw: String) -> AppResult<Vec<String>> {
     }
 }
 
-async fn count_rows(connection: &mut SqliteConnection, table_name: &str) -> AppResult<i64> {
-    let query = format!("SELECT COUNT(*) AS count FROM {table_name}");
-    sqlx::query_scalar::<_, i64>(&query)
+async fn count_rows(connection: &mut SqliteConnection, table_name: &'static str) -> AppResult<i64> {
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) AS count FROM ");
+    query.push(table_name);
+    query
+        .build_query_scalar::<i64>()
         .fetch_one(connection)
         .await
         .map_err(|error| AppError::database(format!("count rows in {table_name}"), error))

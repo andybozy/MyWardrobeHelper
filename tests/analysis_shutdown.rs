@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use serde_json::Value;
-use support::{Rest, Sandbox};
+use support::{Rest, Sandbox, fixture_command};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::time::{sleep, timeout};
@@ -87,9 +87,11 @@ fn reserve_adjacent_ports() -> u16 {
 }
 
 fn cli(data: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mywardrobehelper"));
+    let mut command = fixture_command(
+        env!("CARGO_BIN_EXE_mywardrobehelper"),
+        data.parent().unwrap(),
+    );
     command
-        .env_clear()
         .arg("--data-dir")
         .arg(data)
         .args(["--log-level", "info"])

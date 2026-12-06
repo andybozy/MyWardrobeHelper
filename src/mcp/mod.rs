@@ -1497,12 +1497,15 @@ fn tool_definition(
 mod tests {
     use std::env;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     use std::path::Path;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use crate::app::{AppContext, AppLayout, init_app, open_context};
+    use crate::app::AppLayout;
+    use crate::app::{AppContext, init_app, open_context};
     use crate::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
     use crate::domain::{NewItem, NewItemMediaInput, NewLocation, NewTrip};
     use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
@@ -1687,7 +1690,7 @@ mod tests {
     fn health_tool_returns_structured_content() {
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let sandbox = McpSandbox::new();
-        let context = runtime.block_on(sandbox.context());
+        let context = runtime.block_on(sandbox.context_with_missing_codex());
         let mut server = initialized_server(context);
 
         let response = runtime.block_on(server.handle_line(
@@ -1909,6 +1912,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn analyze_item_photo_tool_returns_structured_suggestion() {
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
@@ -1958,10 +1962,7 @@ mod tests {
     fn analyze_item_photo_tool_rejects_nonimages_and_oversize_local_files() {
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let sandbox = McpSandbox::new();
-        let context = runtime
-            .block_on(sandbox.context_with_fake_codex(
-                r#"{"summary":"Unexpected analysis call","warnings":[]}"#,
-            ));
+        let context = runtime.block_on(sandbox.context());
         let invalid = sandbox.root.join("invalid.png");
         fs::write(&invalid, b"plain text").unwrap();
         let oversize = sandbox.root.join("oversize.png");
@@ -2224,34 +2225,52 @@ mod tests {
             open_context(config).await.expect("open app context")
         }
 
-        async fn context_with_fake_codex(&self, payload: &str) -> AppContext {
-            let config = AppConfig {
+        fn config(&self) -> AppConfig {
+            AppConfig {
                 host: DEFAULT_HOST.to_string(),
                 port: DEFAULT_PORT,
                 data_dir: self.data_dir.clone(),
                 log_level: crate::infra::LogLevel::Info,
-            };
+            }
+        }
 
+        async fn context_with_command(&self, command_path: PathBuf) -> AppContext {
+            let config = self.config();
             init_app(&config).await.expect("initialize database");
+            Self::initialized_context(config, command_path)
+        }
 
+        async fn context_with_missing_codex(&self) -> AppContext {
+            self.context_with_command(self.root.join("missing-codex-command"))
+                .await
+        }
+
+        fn initialized_context(config: AppConfig, command_path: PathBuf) -> AppContext {
             let layout = AppLayout::from_data_dir(config.data_dir.clone());
             let repository = SqliteWardrobeRepository::new(layout.database_file.clone());
-            let script_path = write_fake_codex_script(&self.root, payload);
             let service = WardrobeService::new(
                 repository,
                 MediaStorage::new(layout.root.clone()),
-                CodexItemAnalyzer::with_command(layout.root.join("codex"), script_path),
+                CodexItemAnalyzer::with_command(layout.root.join("codex"), command_path),
                 TrustedDeviceAuthority::new(&layout.root),
             );
-
             AppContext {
                 config,
                 layout,
                 service,
             }
         }
+
+        #[cfg(unix)]
+        async fn context_with_fake_codex(&self, payload: &str) -> AppContext {
+            let config = self.config();
+            init_app(&config).await.expect("initialize database");
+            let script_path = write_fake_codex_script(&self.root, payload);
+            Self::initialized_context(config, script_path)
+        }
     }
 
+    #[cfg(unix)]
     fn write_fake_codex_script(root: &Path, payload: &str) -> PathBuf {
         let script_path = root.join("fake-codex.sh");
         let script = format!(

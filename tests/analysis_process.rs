@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use support::{Rest, Sandbox};
+use support::{Rest, Sandbox, fixture_command};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, MutexGuard};
@@ -54,7 +54,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ -r "$image" ] && [ -r "$schema" ] && [ -n "$output" ]
 case "$image" in /*) ;; *) image="$(pwd)/$image" ;; esac
-if [ "${OPENAI_API_KEY+x}" = x ] || [ "${SSH_AUTH_SOCK+x}" = x ] || [ "${MWH_ANALYSIS_FIXTURE_ENV+x}" = x ]; then
+if [ "${OPENAI_API_KEY+x}" = x ] || [ "${SSH_AUTH_SOCK+x}" = x ] || [ "${MWH_ANALYSIS_FIXTURE_ENV+x}" = x ] || [ "${LLVM_PROFILE_FILE+x}" = x ]; then
     printf 'unexpected environment\n' > "$control/environment-leak"
 fi
 IFS= read -r mode < "$control/mode"
@@ -144,8 +144,7 @@ impl Fixture {
         let executable = root.join("wardrobe-fixture");
         fs::copy(env!("CARGO_BIN_EXE_mywardrobehelper"), &executable).unwrap();
         let port = reserve_adjacent_ports();
-        let child = Command::new(&executable)
-            .env_clear()
+        let child = fixture_command(&executable, &root)
             .env("PATH", &bin)
             .env("OPENAI_API_KEY", ENV_VALUE)
             .env("SSH_AUTH_SOCK", root.join("synthetic-agent.sock"))
@@ -306,8 +305,8 @@ impl Fixture {
     }
 
     fn bridge(&self) -> Bridge {
-        let mut child = Command::new(&self.executable)
-            .env_clear()
+        let working_dir = Sandbox::new();
+        let mut child = fixture_command(&self.executable, working_dir.path())
             .env("PATH", &self.bin)
             .args([
                 "--host",
@@ -327,6 +326,7 @@ impl Fixture {
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
             _process: Process(child),
+            _working_dir: working_dir,
         };
         bridge.send(json!({
             "jsonrpc":"2.0","id":1,"method":"initialize","params":{
@@ -384,6 +384,7 @@ struct Bridge {
     _process: Process,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
+    _working_dir: Sandbox,
 }
 
 impl Bridge {

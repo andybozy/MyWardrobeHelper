@@ -19,3 +19,5 @@ bash -n scripts/verify_local.sh
 bash -n scripts/test_verify_local.sh
 scripts/test_verify_local.sh
 ```
+
+Run `scripts/verify_local.sh --apple-tests` for the two contract suites and the iOS UI tests on their own. The CI Apple phase combines them with release product inspection. Linux runs Rust coverage, migrations and transport tests, and Windows runs the native process-tree regression. [CI commands](CI.md)

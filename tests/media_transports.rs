@@ -3,7 +3,6 @@ mod support;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::process::Command;
 use std::time::Duration;
 use std::{future::poll_fn, io};
 
@@ -11,7 +10,7 @@ use axum::body::{Body, HttpBody, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
-use support::{Rest, Sandbox};
+use support::{Rest, Sandbox, fixture_command};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -629,8 +628,7 @@ fn photo_analysis_rejects_excess_overhead_before_starting_any_process() {
     let directory = Sandbox::new();
     let path = directory.path().join("no-analyzers");
     std::fs::create_dir(&path).unwrap();
-    let run = Command::new(std::env::current_exe().unwrap())
-        .env_clear()
+    let run = fixture_command(std::env::current_exe().unwrap(), directory.path())
         .env("PATH", &path)
         .env(ISOLATED_PATH, &path)
         .args([

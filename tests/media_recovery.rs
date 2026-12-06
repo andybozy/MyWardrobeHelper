@@ -309,10 +309,10 @@ async fn rejected_upload_transaction_cleans_every_file_in_a_multi_file_request()
         ("block_finalize", "DELETE", "media_publications", "1"),
     ] {
         let mut connection = fixture.connect().await;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER {name} BEFORE {operation} ON {table} WHEN {condition}
              BEGIN SELECT RAISE(ABORT, 'fixture rejects SQL write'); END"
-        ))
+        )))
         .execute(&mut connection)
         .await
         .unwrap();
@@ -348,7 +348,7 @@ async fn rejected_upload_transaction_cleans_every_file_in_a_multi_file_request()
         assert_eq!(response["error"]["code"], "INTERNAL_ERROR");
         assert_eq!(fixture.counts().await.0, 0);
 
-        sqlx::query(&format!("DROP TRIGGER {name}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TRIGGER {name}")))
             .execute(&mut fixture.connect().await)
             .await
             .unwrap();

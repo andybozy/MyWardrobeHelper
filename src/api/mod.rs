@@ -1980,6 +1980,7 @@ impl IntoResponse for ApiError {
 mod tests {
     use std::env;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::path::PathBuf;
@@ -1990,9 +1991,11 @@ mod tests {
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    use crate::app::{AppContext, AppLayout, init_app, open_context};
+    use crate::app::AppLayout;
+    use crate::app::{AppContext, init_app, open_context};
     use crate::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
-    use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
+    use crate::infra::MediaStorage;
+    use crate::infra::{CodexItemAnalyzer, TrustedDeviceAuthority};
     use crate::repositories::SqliteWardrobeRepository;
     use crate::services::WardrobeService;
 
@@ -2609,9 +2612,7 @@ mod tests {
     #[tokio::test]
     async fn analysis_admission_precedes_body_reading_and_does_not_limit_imports() {
         let sandbox = ApiSandbox::new();
-        let context = sandbox
-            .context_with_fake_codex(r#"{"summary":"Synthetic photo","warnings":[]}"#)
-            .await;
+        let context = sandbox.context_with_missing_codex().await;
         let _first = context.service.try_begin_photo_analysis().unwrap();
         let _second = context.service.try_begin_photo_analysis().unwrap();
         let app = loopback_router(context, PairingRateLimit::default());
@@ -2697,9 +2698,7 @@ mod tests {
     #[tokio::test]
     async fn stalled_analysis_upload_releases_its_permit_and_discards_stage() {
         let sandbox = ApiSandbox::new();
-        let context = sandbox
-            .context_with_fake_codex(r#"{"summary":"Synthetic photo","warnings":[]}"#)
-            .await;
+        let context = sandbox.context_with_missing_codex().await;
         let _held = context.service.try_begin_photo_analysis().unwrap();
 
         let error = analyze_item_photo_request(
@@ -2717,9 +2716,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_cancels_stalled_analysis_upload_and_discards_stage() {
         let sandbox = ApiSandbox::new();
-        let context = sandbox
-            .context_with_fake_codex(r#"{"summary":"Synthetic photo","warnings":[]}"#)
-            .await;
+        let context = sandbox.context_with_missing_codex().await;
         let scratch = context.layout.root.join("codex");
         let service = context.service.clone();
         let upload = tokio::spawn(async move {
@@ -2758,6 +2755,7 @@ mod tests {
         assert_only_analysis_recovery_lock(&scratch);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn item_photo_analysis_route_returns_suggestion() {
         let sandbox = ApiSandbox::new();
@@ -4097,6 +4095,39 @@ mod tests {
             open_context(config).await.expect("open app context")
         }
 
+        async fn context_with_command(&self, command_path: PathBuf) -> AppContext {
+            let config = AppConfig {
+                host: DEFAULT_HOST.to_string(),
+                port: DEFAULT_PORT,
+                data_dir: self.data_dir.clone(),
+                log_level: crate::infra::LogLevel::Info,
+            };
+            init_app(&config).await.expect("initialize database");
+            Self::initialized_context(config, command_path)
+        }
+
+        async fn context_with_missing_codex(&self) -> AppContext {
+            self.context_with_command(self.root.join("missing-codex-command"))
+                .await
+        }
+
+        fn initialized_context(config: AppConfig, command_path: PathBuf) -> AppContext {
+            let layout = AppLayout::from_data_dir(config.data_dir.clone());
+            let repository = SqliteWardrobeRepository::new(layout.database_file.clone());
+            let service = WardrobeService::new(
+                repository,
+                MediaStorage::new(layout.root.clone()),
+                CodexItemAnalyzer::with_command(layout.root.join("codex"), command_path),
+                TrustedDeviceAuthority::new(&layout.root),
+            );
+            AppContext {
+                config,
+                layout,
+                service,
+            }
+        }
+
+        #[cfg(unix)]
         async fn context_with_fake_codex(&self, payload: &str) -> AppContext {
             let config = AppConfig {
                 host: DEFAULT_HOST.to_string(),
@@ -4106,25 +4137,12 @@ mod tests {
             };
 
             init_app(&config).await.expect("initialize database");
-
-            let layout = AppLayout::from_data_dir(config.data_dir.clone());
-            let repository = SqliteWardrobeRepository::new(layout.database_file.clone());
             let script_path = write_fake_codex_script(&self.root, payload);
-            let service = WardrobeService::new(
-                repository,
-                MediaStorage::new(layout.root.clone()),
-                CodexItemAnalyzer::with_command(layout.root.join("codex"), script_path),
-                TrustedDeviceAuthority::new(&layout.root),
-            );
-
-            AppContext {
-                config,
-                layout,
-                service,
-            }
+            Self::initialized_context(config, script_path)
         }
     }
 
+    #[cfg(unix)]
     fn write_fake_codex_script(root: &Path, payload: &str) -> PathBuf {
         let script_path = root.join("fake-codex.sh");
         let script = format!(

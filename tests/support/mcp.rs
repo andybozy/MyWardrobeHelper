@@ -1,14 +1,17 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 
 use serde_json::{Value, json};
+
+use crate::support::{Sandbox, fixture_command};
 
 pub struct Mcp {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     request_id: u64,
+    _working_dir: Sandbox,
 }
 
 impl Mcp {
@@ -21,8 +24,8 @@ impl Mcp {
             std::fs::copy(executable, &private_executable)
                 .expect("copy the MCP fixture executable");
         }
-        let mut child = Command::new(private_executable)
-            .env_clear()
+        let working_dir = Sandbox::new();
+        let mut child = fixture_command(private_executable, working_dir.path())
             .arg("--data-dir")
             .arg(data)
             .args(["mcp", "serve"])
@@ -36,6 +39,7 @@ impl Mcp {
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
             request_id: 0,
+            _working_dir: working_dir,
         };
         let initialize = fixture.request(
             "initialize",

@@ -7,7 +7,6 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -21,7 +20,7 @@ use mywardrobehelper::infra::{LogLevel, init_global_logger, log_operation};
 use mywardrobehelper::services::operator_login;
 use mywardrobehelper::web::loopback_router;
 use serde_json::{Value, json};
-use support::{Rest, Sandbox};
+use support::{Rest, Sandbox, fixture_command};
 use tower::ServiceExt;
 
 const SYNTHETIC_ISSUE: &str = "Synthetic historical maintenance warning";
@@ -209,10 +208,10 @@ async fn check_operator_surfaces(codex_marker: &Path) {
         .await;
     assert!(item["current_location_id"].is_null());
 
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER reject_fixture_trip BEFORE INSERT ON trips
          BEGIN SELECT RAISE(ABORT, '{PRIVATE_SQL}'); END"
-    ))
+    )))
     .execute(&mut db::open_connection(&layout.database_file).await.unwrap())
     .await
     .unwrap();
@@ -340,8 +339,7 @@ fn operator_errors_are_actionable_and_ordinary_pages_keep_diagnostics_local() {
         .unwrap()
         .write_all(CODEX_SHIM)
         .unwrap();
-    let output = Command::new(std::env::current_exe().unwrap())
-        .env_clear()
+    let output = fixture_command(std::env::current_exe().unwrap(), sandbox.path())
         .env("PATH", &bin)
         .env(MARKER_ENV, &marker)
         .args([

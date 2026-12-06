@@ -51,7 +51,7 @@ Evidence must include date, exact command/probe, exit status, and result. A base
 | MAC-002 | P1 | Required behavior | DONE | macOS | MAC-001, IOS-002, MEDIA-001 | Documented Mac companion behavior and tests |
 | QA-001 | P1 | Tooling deficiency | DONE | Quality/infrastructure | CON-002 | Fail-fast local verification harness for frozen gates |
 | REL-001 | P1 | Release deficiency | DONE | Apple/release | MAC-002, IOS-001, IOS-002, IOS-003 | ATS, icons, support policy, signing, privacy validation |
-| CI-001 | P1 | Tooling deficiency | READY | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
+| CI-001 | P1 | Tooling deficiency | IN PROGRESS | Repository | QA-001, REL-001, ANALYZE-001, BACKUP-001 | Security, dependency, coverage, and contract automation |
 | DOC-001 | P1 | Documentation defect | BLOCKED | Documentation | CI-001 | Accurate commands/contracts/status without local links |
 | DEP-001 | P2 | Technical debt | DEFERRED | Server/dependencies | CI-001 | Deliberate dependency and package-metadata maintenance |
 | DISC-001 | P2 | Optional improvement | DEFERRED | Apple/networking | REL-001 | Bonjour discovery |
@@ -623,7 +623,7 @@ These exact commands are unavailable at baseline because `scripts/verify_local.s
 
 ### CI-001 — Add security, dependency, coverage, and contract maintenance gates
 
-- Status: `READY`
+- Status: `IN PROGRESS` in SEC-066
 - Owner: repository/tooling owner
 - Affected paths: CI/workflow config, Cargo policy files, scripts/docs
 - Dependencies: QA-001, REL-001, ANALYZE-001, BACKUP-001

@@ -1,7 +1,9 @@
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::Router;
@@ -21,6 +23,15 @@ use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
 use serde_json::Value;
 use tower::ServiceExt;
+
+pub fn fixture_command(executable: impl AsRef<OsStr>, working_dir: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command.env_clear().current_dir(working_dir);
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command
+}
 
 pub struct Sandbox(PathBuf);
 

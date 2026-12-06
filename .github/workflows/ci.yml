@@ -1,0 +1,73 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - completion/integration
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out complete history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned Rust toolchain and LLVM coverage tools
+        run: rustup toolchain install 1.95.0 --profile minimal --component clippy --component rustfmt --component llvm-tools-preview
+      - name: Lint automation
+        run: scripts/verify_ci.sh lint
+      - name: Verify dependencies, history, Rust and OpenAPI
+        run: scripts/verify_ci.sh rust "$RUNNER_TEMP/mywardrobehelper-coverage"
+      - name: Retain coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-coverage
+          path: ${{ runner.temp }}/mywardrobehelper-coverage
+          if-no-files-found: warn
+          retention-days: 7
+
+  apple:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Apple tests and verify release products
+        run: scripts/verify_ci.sh apple
+
+  windows-process:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Verify native process-tree timeout
+        shell: bash
+        run: |
+          set -o pipefail
+          output="$(mktemp)"
+          trap 'rm -f -- "$output"' EXIT
+          test_name=infra::codex_item_analyzer::process::windows::tests::timeout_kills_synthetic_descendant_tree
+          cargo test --locked --all-features --lib "$test_name" -- --exact | tee "$output" &&
+            grep -Fq "test $test_name ... ok" "$output"

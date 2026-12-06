@@ -1,0 +1,4 @@
+# GitHub-hosted arm64 label documented by actions/runner-images.
+# actionlint's label override uses this section for any label it does not yet know.
+self-hosted-runner:
+  labels: [xcode-27]

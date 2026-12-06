@@ -1285,18 +1285,23 @@ mod tests {
     use crate::error::SecurityError;
     use std::env;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     use std::path::Path;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use crate::app::{AppLayout, init_app, open_context};
     use crate::config::{AppConfig, DEFAULT_HOST, DEFAULT_PORT};
+    #[cfg(unix)]
+    use crate::domain::AnalyzeItemPhotoInput;
     use crate::domain::{
-        AnalyzeItemPhotoInput, ItemFilter, MoveItemInput, NewItem, NewItemMediaInput, NewLocation,
-        NewPhysicalTag, NewTrip, NewTripItem, ResolvePhysicalTagInput, UpdateItemInput,
-        UpdateTripInput, UpdateTripItemInput,
+        ItemFilter, MoveItemInput, NewItem, NewItemMediaInput, NewLocation, NewPhysicalTag,
+        NewTrip, NewTripItem, ResolvePhysicalTagInput, UpdateItemInput, UpdateTripInput,
+        UpdateTripItemInput,
     };
+    #[cfg(unix)]
     use crate::infra::{CodexItemAnalyzer, MediaStorage, TrustedDeviceAuthority};
     use crate::repositories::SqliteWardrobeRepository;
 
@@ -3733,6 +3738,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn dates_both_suggestion_paths_return_the_same_field_errors() {
         let sandbox = ServiceSandbox::new();
@@ -3778,6 +3784,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn analyze_item_photo_returns_structured_suggestion() {
         let sandbox = ServiceSandbox::new();
@@ -4091,6 +4098,7 @@ Hope that helps."#;
                 .service
         }
 
+        #[cfg(unix)]
         async fn service_with_fake_codex(&self, payload: &str) -> WardrobeService {
             let config = AppConfig {
                 host: DEFAULT_HOST.to_string(),
@@ -4114,6 +4122,7 @@ Hope that helps."#;
         }
     }
 
+    #[cfg(unix)]
     fn write_fake_codex_script(root: &Path, payload: &str) -> PathBuf {
         let script_path = root.join("fake-codex.sh");
         let script = format!(

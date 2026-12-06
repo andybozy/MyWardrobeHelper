@@ -401,10 +401,11 @@ async fn competing_reference_writes_and_item_deletes_leave_no_dangling_rows() {
     // by a presentation-layer filter.
     let mut connection = db::open_connection(&database).await.unwrap();
     for table in ["trip_items", "physical_tags", "items"] {
-        let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-            .fetch_one(&mut connection)
-            .await
-            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(&mut connection)
+                .await
+                .unwrap();
         assert_eq!(count, 0, "rows left in {table} after concurrent deletes");
     }
 }

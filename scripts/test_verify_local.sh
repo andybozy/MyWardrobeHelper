@@ -75,8 +75,9 @@ export VERIFY_TEST_TRACE="$fixture_root/trace"
 
 check_failure() {
     local expected="$1" diagnostic="$2" status=0
+    shift 2
     : > "$VERIFY_TEST_TRACE"
-    scripts/verify_local.sh > "$fixture_root/output" 2>&1 || status=$?
+    scripts/verify_local.sh "$@" > "$fixture_root/output" 2>&1 || status=$?
     if [[ "$status" -ne "$expected" ]] || ! grep -Fq "$diagnostic" "$fixture_root/output"; then
         cat "$fixture_root/output" >&2
         printf 'Expected exit %s and the child diagnostic, got exit %s.\n' "$expected" "$status" >&2
@@ -101,4 +102,10 @@ grep -Fxq 'xcrun simctl delete 33333333-3333-3333-3333-333333333333' "$VERIFY_TE
 export VERIFY_TEST_CASE=ui
 check_failure 74 'fixture UI test diagnostic'
 grep -Fxq 'xcrun simctl delete 33333333-3333-3333-3333-333333333333' "$VERIFY_TEST_TRACE"
-printf 'Verification failure propagation and cleanup passed.\n'
+check_failure 74 'fixture UI test diagnostic' --apple-tests
+if grep -Eq '^cargo |^xcodebuild .* build$' "$VERIFY_TEST_TRACE"; then
+    printf 'Apple test phase repeated Rust gates or a separate app build.\n' >&2
+    exit 1
+fi
+grep -Fxq 'xcrun simctl delete 33333333-3333-3333-3333-333333333333' "$VERIFY_TEST_TRACE"
+printf 'Verification failure propagation, Apple phase and cleanup passed.\n'

@@ -210,6 +210,8 @@ SQLite migrations live in `migrations/` and are applied during `init`. The curre
 
 ## Checks
 
+Run the local CI commands to check dependencies and their licenses, scan Git history, produce Rust coverage and exercise the native clients. The workflow also runs the process-tree test on Windows. [CI commands and update policy](docs/CI.md)
+
 Use Rust 1.95.0 with Clippy and rustfmt. Rustup selects the repository toolchain automatically. Run the following from the repository root.
 
 ```bash

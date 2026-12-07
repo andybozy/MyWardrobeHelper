@@ -5,7 +5,7 @@
 - Owner: completion coordinator; milestone owners are assigned below
 - Branch/worktree: integration on `completion/integration`; later component worktrees branch only where this plan permits
 - Created: 2026-07-15
-- Last updated: 2026-12-06
+- Last updated: 2026-12-07
 - First implementation unit: `SEC-045 — Stabilize shared API contracts`
 
 ## Purpose and observable result
@@ -618,6 +618,7 @@ The milestone owner appends actual evidence after execution. This plan does not 
 
 - 2026-12-06 | exit 0 | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features`, `cargo build --locked --release --all-features`, `cargo run --locked -- help`, `scripts/verify_local.sh`, `scripts/verify_apple_release.sh` and the lint, Rust and Apple CI phases. The three jobs passed on 883b3eb. [Hosted run and coverage artifact](https://github.com/andybozy/MyWardrobeHelper/actions/runs/47697193409)
 - 2026-12-06 | exit 0 | V-DOC-DIFF, the HTTP and combined HTTP/MCP command blocks on port 18787, the 19-guide link and snippet check, and live comparisons with the Release binary using disposable data. The checks matched 43 documented HTTP operations across 29 path patterns and the 26 MCP tools. `git diff --check` and `git diff --cached --check` passed. The final implementation register records the SEC-067 documentation scope.
+- 2026-12-07 | exit 0 | Xcode 27.2 built the Debug app from `6c5bd43` with the development team selected locally. On a physical iPhone 17 running iOS 27.2.1, `xcrun devicectl` installed and launched MyWardrobeHelper 1.0 (build 1). The device’s app and process listings confirmed the version and the running process.
 
 
 ## Rollback and recovery
@@ -656,4 +657,4 @@ Milestones M1 through M6 have integrated. The Rust server now validates tri-stat
 
 For M7, revision 883b3eb passed the hosted Linux, Apple and Windows jobs. The Linux job measured 91.60% Rust line coverage and the local macOS run measured 91.65%. On both systems, 246 ordinary Rust tests and a separate real 60-second timeout test passed. The native Apple suite passed 48 tests. The iOS simulator passed 43 contract and three UI tests, and four unsigned products passed inspection. Windows passed its native child-process termination test. [Hosted verification](https://github.com/andybozy/MyWardrobeHelper/actions/runs/47697193409)
 
-The operator and developer guides were checked against 43 HTTP operations and 26 MCP tools. Disposable data exercised login, device authority, both MCP transports, backup, export and snapshot recovery. All 117 local links and 51 anchors in the 19 checked guides resolved. Eleven P2 enhancements remain deferred in the backlog. The final two tracking and documentation units stay on the local integration branch. [Task index](TASKS.md)
+The operator and developer guides were checked against 43 HTTP operations and 26 MCP tools. Disposable data exercised login, device authority, both MCP transports, backup, export and snapshot recovery. All 117 local links and 51 anchors in the 19 checked guides resolved. Eleven P2 enhancements remain deferred in the backlog. The final two tracking and documentation units were local at the close of M7. [Task index](TASKS.md)
